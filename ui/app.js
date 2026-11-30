@@ -5801,6 +5801,7 @@ function applySettings() {
 
 function applyTerminalFontSize() {
   const px = fontSizePx();
+  document.documentElement.style.setProperty("--chat-font-size", `${px}px`);
   for (const s of sessions.values()) {
     if (!s.term) continue;
     s.term.options.fontSize = px;
