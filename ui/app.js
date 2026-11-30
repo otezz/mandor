@@ -234,6 +234,7 @@ let settings = {
   bellSoundFile: "", // custom sound file path; "" = built-in synth beep
   resumeOnStart: false, // after a full restart, resume all sessions (staggered)
   remoteByDefault: false,
+  chatByDefault: true, // new sessions open in chat view; terminal is the fallback
   suspendIdle: false, // auto-suspend sessions idle this long, freeing their memory
   suspendIdleHours: 3,
   customThemes: [],
@@ -1289,13 +1290,6 @@ function buildRow(s) {
     inc.title = "Incognito — isolated config dir, nothing saved to disk";
     row.append(inc);
   }
-  if (s.kind === "chat") {
-    const c = document.createElement("span");
-    c.className = "s-chat";
-    c.textContent = "💬";
-    c.title = "Chat view (experimental)";
-    row.append(c);
-  }
   if (s.wantYolo) {
     const y = document.createElement("span");
     y.className = "s-yolo";
@@ -2269,6 +2263,8 @@ window.addEventListener("blur", closeContextMenu);
 
 // --- session lifecycle ---
 
+const defaultKind = () => (settings.chatByDefault ? "chat" : "terminal");
+
 // Register a session record (no terminal, no PTY yet).
 function addSession(rec) {
   const s = {
@@ -3152,6 +3148,7 @@ async function spawnChat(s) {
     resume: null,
     sessionId: null,
     name: null,
+    worktree: false,
     model: null,
     profileId: PROFILE_ID,
     yolo: !!s.wantYolo,
@@ -3160,6 +3157,7 @@ async function spawnChat(s) {
   if (s.spawnMode === "new") {
     args.sessionId = s.id;
     args.name = s.name;
+    args.worktree = s.wantWorktree;
     args.model = s.wantModel || null;
     args.prompt = s.wantPrompt || null;
     s.wantPrompt = null;
@@ -3778,9 +3776,17 @@ async function restore() {
   const idleMsById = new Map(running.map((r) => [r.id, r.idleMs]));
   const startedAtById = new Map(running.map((r) => [r.id, r.startedAtMs]));
 
-  for (const rec of savedSessions) {
+  // Chat became the default view: move saved terminal sessions over once. A live
+  // terminal (webview reload) keeps its view until the next full restart.
+  const migrateToChat = settings.chatByDefault && !settings.chatMigrated;
+  let liveTerminals = false;
+  for (let rec of savedSessions) {
     if (sessions.has(rec.id)) continue;
     const live = liveIds.has(rec.id);
+    if (migrateToChat && rec.kind !== "chat" && !rec.incognito) {
+      if (live) liveTerminals = true;
+      else rec = { ...rec, kind: "chat" };
+    }
     // A suspended session's PTY was killed, so it won't be live; if one somehow
     // reconnected as live, it isn't suspended anymore.
     addSession({
@@ -3790,6 +3796,7 @@ async function restore() {
       suspended: !!rec.suspended && !live,
     });
   }
+  if (migrateToChat && !liveTerminals) settings.chatMigrated = true;
   // Live PTYs missing from storage: incognito ones (never persisted), or after a
   // storage wipe while the backend survived.
   for (const { id, cwd, incognito, kind } of running) {
@@ -4148,6 +4155,7 @@ const sessionTools = {
       cwd,
       name: fullName,
       groupId: g ? g.id : autoGroupFor(cwd),
+      kind: defaultKind(),
       spawnMode: "new",
       wantWorktree: worktree,
       wantModel: a.model || g?.model || "",
@@ -4413,17 +4421,19 @@ const nsRemote = document.getElementById("ns-remote");
 const nsIncognito = document.getElementById("ns-incognito");
 const nsYolo = document.getElementById("ns-yolo");
 const nsChat = document.getElementById("ns-chat");
-// A chat session runs `claude -p`, which has no worktree or incognito mode here.
+// Incognito needs a terminal session: its isolated config dir isn't wired up
+// for chat. Picking one unpicks the other.
 nsChat.addEventListener("change", () => {
-  for (const box of [nsWorktree, nsIncognito]) {
-    box.disabled = nsChat.checked;
-    if (nsChat.checked) box.checked = false;
+  if (nsChat.checked && nsIncognito.checked) {
+    nsIncognito.checked = false;
+    nsIncognito.dispatchEvent(new Event("change"));
   }
 });
 // Incognito shouldn't broadcast to the Claude app by default — turning it on
 // clears remote control; turning it off restores the configured default. Either
 // way the user can still toggle remote control manually afterward.
 nsIncognito.addEventListener("change", () => {
+  if (nsIncognito.checked) nsChat.checked = false;
   nsRemote.checked = nsIncognito.checked ? false : !!settings.remoteByDefault;
 });
 const nsCwdLabel = document.getElementById("ns-cwd-label");
@@ -4604,7 +4614,7 @@ function renderNsExisting() {
     }
     li.addEventListener("click", () => {
       closeNewModal();
-      startSession(s.cwd, { resume: s.id, name: s.name });
+      startSession(s.cwd, { resume: s.id, name: s.name, kind: defaultKind() });
     });
     nsExistingList.appendChild(li);
   }
@@ -4708,8 +4718,7 @@ function openNewSession(presetGroupId = null) {
   nsRemote.checked = !!settings.remoteByDefault;
   nsIncognito.checked = false;
   nsYolo.checked = false; // never sticky: opting out of permissions is deliberate
-  nsChat.checked = false;
-  nsWorktree.disabled = nsIncognito.disabled = false;
+  nsChat.checked = !!settings.chatByDefault;
   setCwdLabel();
   setGroupLabel();
   setModelLabel();
@@ -4831,7 +4840,7 @@ function renderResume(query) {
     li.append(folder, path, preview);
     li.addEventListener("click", () => {
       closeResume();
-      startSession(s.cwd, { resume: s.id, name: s.name });
+      startSession(s.cwd, { resume: s.id, name: s.name, kind: defaultKind() });
     });
     resumeList.appendChild(li);
   }
@@ -6206,6 +6215,8 @@ function openSettings() {
   setBellFileLabel();
   document.getElementById("set-remote-default").checked =
     !!settings.remoteByDefault;
+  document.getElementById("set-chat-default").checked =
+    !!settings.chatByDefault;
   setDefCwdLabelText();
   renderSettingsGroups();
   renderSettingsProfiles();
@@ -6420,6 +6431,10 @@ document
     settings.remoteByDefault = e.target.checked;
     persist();
   });
+document.getElementById("set-chat-default").addEventListener("change", (e) => {
+  settings.chatByDefault = e.target.checked;
+  persist();
+});
 document.getElementById("set-fontsize").addEventListener("change", (e) => {
   const n = parseInt(e.target.value, 10);
   settings.terminalFontSize = clampFontPt(isNaN(n) ? 11 : n);

@@ -80,6 +80,8 @@ struct Shared {
     init: Option<Value>,
     busy: bool,
     last_active: Option<Instant>,
+    // Where claude actually runs: a `-w` session moves into its worktree.
+    cwd: Option<String>,
 }
 
 type Sessions = Arc<Mutex<HashMap<String, ChatSession>>>;
@@ -148,6 +150,7 @@ struct SpawnOptions<'a> {
     resume: Option<&'a str>,
     session_id: Option<&'a str>,
     name: Option<&'a str>,
+    worktree: bool,
     model: Option<&'a str>,
     yolo: bool,
     mcp_config: Option<&'a str>,
@@ -187,6 +190,12 @@ fn build_args<'a>(o: &SpawnOptions<'a>) -> Vec<String> {
             }
             if let Some(n) = nonblank(o.name) {
                 push("-n", n);
+            }
+            if o.worktree {
+                args.push("-w".to_string());
+                if let Some(slug) = o.name.map(crate::pty::slugify).filter(|s| !s.is_empty()) {
+                    args.push(slug);
+                }
             }
         }
     }
@@ -356,7 +365,12 @@ fn observe(sh: &mut Shared, ev: &Value) -> bool {
             }
         }
         "result" => sh.busy = false,
-        "system" if ev.get("subtype").and_then(Value::as_str) == Some("init") => sh.busy = true,
+        "system" if ev.get("subtype").and_then(Value::as_str) == Some("init") => {
+            sh.busy = true;
+            if let Some(cwd) = ev.get("cwd").and_then(Value::as_str) {
+                sh.cwd = Some(cwd.to_string());
+            }
+        }
         _ => {}
     }
     true
@@ -373,6 +387,7 @@ pub fn open_chat(
     resume: Option<String>,
     session_id: Option<String>,
     name: Option<String>,
+    worktree: bool,
     model: Option<String>,
     profile_id: Option<String>,
     yolo: bool,
@@ -397,15 +412,21 @@ pub fn open_chat(
         resume: resume.as_deref(),
         session_id: session_id.as_deref(),
         name: name.as_deref(),
+        worktree,
         model: model.as_deref(),
         yolo,
         mcp_config: mcp_config.as_deref(),
     });
 
-    let history_offset = crate::sessions::find_transcript(&id, profile_id.as_deref())
+    let transcript = crate::sessions::find_transcript(&id, profile_id.as_deref());
+    let history_offset = transcript
+        .as_ref()
         .and_then(|p| std::fs::metadata(p).ok())
         .map(|m| m.len())
         .unwrap_or(0);
+    // claude reports its folder only with the first turn's init; until then a
+    // resumed worktree session's `!` commands still belong in the worktree.
+    let resumed_cwd = transcript.as_deref().and_then(crate::sessions::last_cwd);
 
     let mut cmd = Command::new(pty_state.claude_bin());
     cmd.args(&args)
@@ -458,6 +479,7 @@ pub fn open_chat(
 
     let shared = Arc::new(Mutex::new(Shared {
         last_active: Some(Instant::now()),
+        cwd: resumed_cwd,
         ..Default::default()
     }));
     let batch_app = app.clone();
@@ -763,7 +785,10 @@ pub async fn chat_bash(
     if command.is_empty() {
         return Err("no command to run".into());
     }
-    let (cwd, shared) = with_session(&state, &id, |s| Ok((s.cwd.clone(), s.shared.clone())))?;
+    let (cwd, shared) = with_session(&state, &id, |s| {
+        let actual = s.shared.lock().ok().and_then(|sh| sh.cwd.clone());
+        Ok((actual.unwrap_or_else(|| s.cwd.clone()), s.shared.clone()))
+    })?;
     publish_local(
         &app,
         &id,
@@ -918,6 +943,7 @@ mod tests {
             resume: None,
             session_id: None,
             name: None,
+            worktree: false,
             model: None,
             yolo: false,
             mcp_config: None,
@@ -1068,6 +1094,43 @@ mod tests {
         assert!(has_pair(&resumed, "--resume", "abc"));
         assert!(!resumed.contains(&"--session-id".to_string()));
         assert!(!resumed.contains(&"-n".to_string()));
+    }
+
+    #[test]
+    fn worktree_is_named_after_the_session_and_only_on_a_fresh_start() {
+        let fresh = build_args(&SpawnOptions {
+            session_id: Some("abc"),
+            name: Some("Fix Login Bug"),
+            worktree: true,
+            ..opts()
+        });
+        assert!(has_pair(&fresh, "-w", "fix-login-bug"));
+
+        let unnamed = build_args(&SpawnOptions {
+            name: Some("!!!"),
+            worktree: true,
+            ..opts()
+        });
+        assert_eq!(unnamed.last().map(String::as_str), Some("-w"));
+
+        let resumed = build_args(&SpawnOptions {
+            resume: Some("abc"),
+            name: Some("Fix Login Bug"),
+            worktree: true,
+            ..opts()
+        });
+        assert!(!resumed.contains(&"-w".to_string()));
+    }
+
+    #[test]
+    fn init_records_the_folder_claude_runs_in() {
+        let mut sh = Shared::default();
+        observe(
+            &mut sh,
+            &json!({"type": "system", "subtype": "init", "cwd": "/repo/.claude/worktrees/x"}),
+        );
+        assert_eq!(sh.cwd.as_deref(), Some("/repo/.claude/worktrees/x"));
+        assert!(sh.busy);
     }
 
     #[test]

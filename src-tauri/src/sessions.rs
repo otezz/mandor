@@ -182,7 +182,7 @@ pub(crate) fn find_transcript(id: &str, profile_id: Option<&str>) -> Option<Path
 
 /// The last `cwd` in a transcript, reading only its tail — transcripts run to
 /// many MB, and every entry carries the cwd at the time it was written.
-fn last_cwd(path: &Path) -> Option<String> {
+pub(crate) fn last_cwd(path: &Path) -> Option<String> {
     read_tail(path, 256 * 1024)?.lines().rev().find_map(|line| {
         let entry = serde_json::from_str::<Value>(line).ok()?;
         let cwd = entry.get("cwd")?.as_str()?;

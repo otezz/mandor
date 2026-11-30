@@ -398,7 +398,7 @@ pub struct RunningPty {
 /// Kebab-case a display name into a valid worktree segment: lowercase, runs of
 /// non-alphanumerics collapsed to single dashes, no leading/trailing dash.
 /// "Remove Auth0" -> "remove-auth0".
-fn slugify(name: &str) -> String {
+pub(crate) fn slugify(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {

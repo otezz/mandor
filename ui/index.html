@@ -485,8 +485,8 @@
           <label class="field-check">
             <input id="ns-chat" type="checkbox" />
             <span
-              >Chat view (experimental): messages and tool cards instead of a
-              terminal; easier over a slow connection</span
+              >Chat view: messages and tool cards instead of a terminal. Untick
+              for the terminal, e.g. if the chat view breaks</span
             >
           </label>
           <label class="field-check">
@@ -967,6 +967,20 @@
                 </span>
                 <input
                   id="set-remote-default"
+                  class="set-switch"
+                  type="checkbox"
+                />
+              </label>
+              <label class="set-row">
+                <span class="set-row-text">
+                  <span class="set-label">Chat view for new sessions</span>
+                  <span class="set-hint"
+                    >Turn off to start new and resumed sessions in the terminal
+                    instead. A session's menu switches between the two.</span
+                  >
+                </span>
+                <input
+                  id="set-chat-default"
                   class="set-switch"
                   type="checkbox"
                 />

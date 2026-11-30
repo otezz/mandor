@@ -2608,7 +2608,7 @@ body.active-chat .keybar {
     height: 9px;
   }
 
-  .session-row :is(.s-chat, .s-yolo, .s-pinned, .s-suspended, .s-incognito) {
+  .session-row :is(.s-yolo, .s-pinned, .s-suspended, .s-incognito) {
     font-size: 14px;
   }
 
@@ -2641,12 +2641,6 @@ body.active-chat .keybar {
 }
 
 /* --- chat sessions (chat.js) --- */
-.s-chat {
-  flex: none;
-  font-size: 10px;
-  line-height: 1;
-  opacity: 0.85;
-}
 
 .chat-root {
   position: absolute;
