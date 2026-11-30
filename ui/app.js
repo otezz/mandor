@@ -4320,8 +4320,13 @@ const sessionTools = {
     if (status === "working")
       throw new Error(`session "${target.name}" is working; try again later`);
     // needs-attention is also set by a finished turn the user hasn't seen, so
-    // only refuse when its screen shows one of claude's prompts.
-    if (/Esc to cancel/.test(target.term ? screenText(target.term, 25) : ""))
+    // only refuse when a prompt is open: an unanswered permission card in the
+    // chat view, or one of claude's prompts on the terminal screen.
+    const waiting =
+      target.kind === "chat"
+        ? target.term?.pendingPermissions() > 0
+        : /Esc to cancel/.test(target.term ? screenText(target.term, 25) : "");
+    if (waiting)
       throw new Error(
         `session "${target.name}" is waiting on a prompt; check it with read_session`,
       );
