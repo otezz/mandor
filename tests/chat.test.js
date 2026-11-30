@@ -562,6 +562,29 @@ describe("ChatView", () => {
     expect(log().querySelectorAll(".chat-msg.user").length).toBe(2);
   });
 
+  test("a task note shows only when no tool card covers it", () => {
+    view.applyEvents([
+      assistant("m1", [
+        { type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } },
+      ]),
+      {
+        type: "system",
+        subtype: "task_notification",
+        tool_use_id: "t1",
+        summary: "ls",
+      },
+      {
+        type: "system",
+        subtype: "task_notification",
+        summary: "Background job done",
+      },
+    ]);
+    const notes = [...log().querySelectorAll(".chat-note")].map(
+      (n) => n.textContent,
+    );
+    expect(notes).toEqual(["Background job done"]);
+  });
+
   test("live synthetic compaction summary is hidden", () => {
     view.applyEvents([
       { type: "user", isSynthetic: true, message: { content: "summary text" } },
