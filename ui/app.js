@@ -5390,6 +5390,9 @@ if (IS_REMOTE) {
   // keyboard; size the window to the visible part so the key bar and input line
   // sit above it. Skipped while pinch-zoomed, where the visible part is smaller
   // on purpose.
+  // iOS ignores user-scalable=no in the viewport meta; this blocks pinch.
+  document.addEventListener("gesturestart", (e) => e.preventDefault());
+
   const vv = window.visualViewport;
   if (vv) {
     const syncHeight = () => {

@@ -2478,6 +2478,9 @@ body.popout #sidebar {
 }
 
 /* Remote: follow the visible viewport (see the visualViewport sync in app.js) */
+body.remote {
+  touch-action: pan-x pan-y; /* no pinch or double-tap zoom */
+}
 body.remote .window {
   height: var(--vvh, 100dvh);
 }
