@@ -331,6 +331,10 @@ pub struct PtyState {
 }
 
 impl PtyState {
+    pub fn is_running(&self, id: &str) -> bool {
+        self.sessions.lock().is_ok_and(|m| m.contains_key(id))
+    }
+
     /// The `claude` executable: the configured override, else `claude` on PATH.
     pub fn claude_bin(&self) -> String {
         self.claude_bin
@@ -434,6 +438,7 @@ fn slugify(name: &str) -> String {
 #[allow(clippy::too_many_arguments)]
 pub fn open_pty(
     state: State<PtyState>,
+    chat_state: State<crate::chat::ChatState>,
     app: AppHandle,
     id: String,
     cwd: String,
@@ -450,6 +455,10 @@ pub fn open_pty(
     yolo: bool,
     prompt: Option<String>,
 ) -> Result<(), String> {
+    // Two processes resuming one transcript would corrupt it.
+    if chat_state.is_running(&id) {
+        return Err("this session is still running in chat view".into());
+    }
     let pair = native_pty_system()
         .openpty(PtySize {
             rows,

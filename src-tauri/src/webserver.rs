@@ -353,6 +353,7 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
         "open_pty" => {
             pty::open_pty(
                 pty_state,
+                chat_state,
                 app.clone(),
                 req_str(&args, "id")?,
                 req_str(&args, "cwd")?,

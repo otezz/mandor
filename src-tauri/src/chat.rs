@@ -85,6 +85,10 @@ pub struct ChatState {
 }
 
 impl ChatState {
+    pub fn is_running(&self, id: &str) -> bool {
+        self.sessions.lock().is_ok_and(|m| m.contains_key(id))
+    }
+
     /// The session (id, profile) whose session-tools key this is.
     pub fn session_for_key(&self, key: &str) -> Option<(String, Option<String>)> {
         if key.is_empty() {
@@ -355,6 +359,9 @@ pub fn open_chat(
         .contains_key(&id)
     {
         return Ok(());
+    }
+    if pty_state.is_running(&id) {
+        return Err("this session is still running in terminal view".into());
     }
     let profile_id = profile_id.filter(|p| !p.is_empty());
     let config_dir = profile_id.as_deref().and_then(crate::pty::profile_dir);

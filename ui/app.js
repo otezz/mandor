@@ -893,6 +893,7 @@ function migrateLegacyStore() {
 // store (persist() excludes them) so they're untouched by this reconciliation.
 function reconcileSessionsFromStore(remoteList) {
   const remoteIds = new Set(remoteList.map((r) => r.id));
+  let viewSwitched = false;
   for (const rec of remoteList) {
     const s = sessions.get(rec.id);
     if (!s) {
@@ -912,6 +913,19 @@ function reconcileSessionsFromStore(remoteList) {
     // A session suspended on ANOTHER client has no PTY anywhere — reflect that
     // here too, but never wake a session THIS client currently has live.
     if (rec.suspended && !s.live) s.suspended = true;
+    const kind = rec.kind === "chat" ? "chat" : "terminal";
+    if (kind !== s.kind && !s.incognito) {
+      // Switched view on another client: this view belongs to the old process.
+      if (s.term) s.term.dispose();
+      if (s.el) s.el.remove();
+      s.term = null;
+      s.el = null;
+      s.kind = kind;
+      s.live = false;
+      s.exited = false;
+      s.ptyStartedAt = undefined;
+      viewSwitched = true;
+    }
   }
   for (const id of [...sessionOrder]) {
     const s = sessions.get(id);
@@ -926,6 +940,9 @@ function reconcileSessionsFromStore(remoteList) {
     dropFromSplit(id);
     if (activeId === id) activeId = pickNextActive(id);
   }
+  // The switching client saves only once the new process is up; adopt it now
+  // rather than on the next poll (the desktop window has none).
+  if (viewSwitched && !POPOUT) syncRemoteLiveState();
 }
 
 function addRecentDir(dir) {
@@ -2062,6 +2079,13 @@ function openContextMenu(e, kind, id) {
       label: s.live ? "Restart session" : "Start session",
       run: () => restartSession(id),
     });
+    if (!s.incognito) {
+      items.push({
+        label:
+          s.kind === "chat" ? "Switch to terminal view" : "Switch to chat view",
+        run: () => switchView(id),
+      });
+    }
     if (!s.incognito) {
       items.push({
         label: "Never auto-suspend",
@@ -3587,6 +3611,48 @@ async function restartSession(id) {
   persist();
 }
 
+// Reopen a session in the other view (terminal <-> chat), resuming the same
+// transcript. The old process must be gone first: two processes resuming one
+// transcript would corrupt it, so the backend refuses to start the second.
+async function switchView(id) {
+  const s = sessions.get(id);
+  if (!s || s.incognito) return;
+  const wasLive = s.live;
+  if (wasLive) {
+    s.suspending = true; // an intentional close, not a crash
+    s.spawning = true; // keep syncRemoteLiveState off it until the respawn
+    try {
+      await closeBackend(s);
+    } catch (e) {
+      console.error(e);
+    }
+    s.live = false;
+    await waitUntilStopped(id);
+  }
+  if (s.term) s.term.dispose();
+  if (s.el) s.el.remove();
+  s.term = null;
+  s.el = null;
+  s.kind = s.kind === "chat" ? "terminal" : "chat";
+  s.exited = false;
+  if (wasLive || visibleIds().includes(id)) {
+    attachTerminal(s);
+    renderView();
+    s.fit.fit(); // size before spawn so a PTY opens at the pane's dimensions
+    await spawnSession(s);
+  }
+  renderSessionList();
+  persist();
+}
+
+async function waitUntilStopped(id) {
+  for (let i = 0; i < 50; i++) {
+    const running = await runningSessions().catch(() => []);
+    if (!running.some((r) => r.id === id)) return;
+    await sleep(100);
+  }
+}
+
 // Suspend a session: kill its live `claude` (reclaiming ~250 MB) but keep it as a
 // cold, resumable entry in the sidebar. Clicking it re-materializes via --resume,
 // exactly like a session restored after a restart — the conversation history
@@ -3836,6 +3902,7 @@ async function syncRemoteLiveState() {
       if (s.term) s.term.reset();
       else attachTerminal(s);
       if (s.kind === "chat") {
+        if (visibleIds().includes(s.id)) renderView();
         syncChat(s);
         changed = true;
         return;
@@ -3852,9 +3919,11 @@ async function syncRemoteLiveState() {
     // Sessions unknown here are deliberately ignored: persisted ones reach this
     // tab as cold pills via store-update (and are adopted on the next pass),
     // and incognito ones are never shared between clients.
-    for (const { id, idleMs, startedAtMs } of running) {
+    for (const { id, idleMs, startedAtMs, kind } of running) {
       const s = sessions.get(id);
       if (!s || s.spawning) continue;
+      // Mid view switch: the store hasn't told this client the new kind yet.
+      if ((kind === "chat") !== (s.kind === "chat")) continue;
       if (!s.live) adopt(s, startedAtMs, idleMs);
       else if (s.ptyStartedAt === undefined) s.ptyStartedAt = startedAtMs;
       else if (s.ptyStartedAt !== startedAtMs) adopt(s, startedAtMs, idleMs);
