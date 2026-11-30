@@ -46,6 +46,8 @@ const ICONS = {
   todo: '<path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect x="3" y="4" width="6" height="6" rx="1"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
   chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  layers:
+    '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
   arrowDown: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
   copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   send: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
@@ -630,6 +632,9 @@ export class ChatView {
   // The last `count` lines of the conversation as plain text.
   text(count) {
     const parts = [...this.log.children]
+      .flatMap((el) =>
+        el.matches(".chat-group") ? [...el.lastChild.children] : [el],
+      )
       .map((el) => el.dataset.plain ?? el.textContent)
       .filter(Boolean);
     return parts.join("\n\n").split("\n").slice(-count).join("\n");
@@ -739,8 +744,33 @@ export class ChatView {
 
   add(el, plain) {
     if (plain != null) el.dataset.plain = plain;
-    this.log.append(el);
+    if (el.matches(".chat-tool, .chat-thinking")) this.addAction(el);
+    else this.log.append(el);
     return el;
+  }
+
+  // Back-to-back tool calls and thinking share a group. Collapsed, it shows
+  // only the latest action, so a running turn still shows what it is doing.
+  addAction(el) {
+    let group = this.log.lastElementChild;
+    if (!group?.matches(".chat-group")) {
+      group = h("div", "chat-group single");
+      const head = h("button", "chat-group-head");
+      head.type = "button";
+      head.append(
+        icon("layers"),
+        h("span", "chat-tool-name"),
+        icon("chevron", "chat-chevron"),
+      );
+      head.addEventListener("click", () => group.classList.toggle("open"));
+      group.append(head, h("div", "chat-group-body"));
+      this.log.append(group);
+    }
+    const body = group.lastChild;
+    body.append(el);
+    const n = body.children.length;
+    group.classList.toggle("single", n < 2);
+    group.querySelector(".chat-tool-name").textContent = `${n} actions`;
   }
 
   note(text, cls = "") {

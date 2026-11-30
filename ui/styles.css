@@ -2937,8 +2937,44 @@ body.active-chat .keybar {
   opacity: 0.7;
   transition: transform 0.2s;
 }
-details[open] > summary > .chat-chevron {
+details[open] > summary > .chat-chevron,
+.chat-group.open > .chat-group-head > .chat-chevron {
   transform: rotate(90deg);
+}
+.chat-group,
+.chat-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.chat-group-head {
+  cursor: pointer;
+  min-height: 26px;
+  padding: 1px 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-dim);
+  font: inherit;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  text-align: start;
+}
+.chat-group-head:hover {
+  background: var(--chat-hover);
+}
+.chat-group.single > .chat-group-head {
+  display: none;
+}
+.chat-group:not(.open) > .chat-group-body > :not(:last-child) {
+  display: none;
+}
+.chat-group.open:not(.single) > .chat-group-body {
+  margin-inline-start: 11px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--chat-hairline);
 }
 .chat-tool-name {
   flex: none;

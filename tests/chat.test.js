@@ -786,6 +786,35 @@ describe("ChatView", () => {
     expect(view.text(100)).toBe("> q\n\na1\na2");
   });
 
+  test("back-to-back tool calls share a collapsible group", () => {
+    const bash = (id, command) => ({
+      type: "tool_use",
+      id,
+      name: "Bash",
+      input: { command },
+    });
+    view.applyEvents([
+      assistant("m1", [bash("t1", "ls")]),
+      assistant("m2", [bash("t2", "pwd"), bash("t3", "whoami")]),
+      assistant("m3", [{ type: "text", text: "Done." }]),
+      assistant("m4", [bash("t4", "date")]),
+    ]);
+    const groups = log().querySelectorAll(".chat-group");
+    expect(groups.length).toBe(2);
+    const [first, second] = groups;
+    expect(first.querySelectorAll(".chat-tool").length).toBe(3);
+    expect(first.querySelector(".chat-group-head").textContent).toBe(
+      "3 actions",
+    );
+    expect(first.classList.contains("single")).toBe(false);
+    expect(second.classList.contains("single")).toBe(true);
+    expect(first.nextElementSibling.textContent.trim()).toBe("Done.");
+    first.querySelector(".chat-group-head").click();
+    expect(first.classList.contains("open")).toBe(true);
+    expect(view.text(100)).toContain("[Bash] pwd");
+    expect(view.text(100)).not.toContain("actions");
+  });
+
   describe("following new output", () => {
     // happy-dom has no layout: fake a 500px viewport over content that grows
     // by 100px per batch, with a browser-style clamped scrollTop. Scroll
