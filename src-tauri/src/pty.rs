@@ -331,6 +331,20 @@ pub struct PtyState {
 }
 
 impl PtyState {
+    pub fn is_running(&self, id: &str) -> bool {
+        self.sessions.lock().is_ok_and(|m| m.contains_key(id))
+    }
+
+    /// The `claude` executable: the configured override, else `claude` on PATH.
+    pub fn claude_bin(&self) -> String {
+        self.claude_bin
+            .lock()
+            .ok()
+            .and_then(|b| b.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "claude".to_string())
+    }
+
     /// The session (id, profile) whose session-tools key this is.
     pub fn session_for_key(&self, key: &str) -> Option<(String, Option<String>)> {
         if key.is_empty() {
@@ -384,7 +398,7 @@ pub struct RunningPty {
 /// Kebab-case a display name into a valid worktree segment: lowercase, runs of
 /// non-alphanumerics collapsed to single dashes, no leading/trailing dash.
 /// "Remove Auth0" -> "remove-auth0".
-fn slugify(name: &str) -> String {
+pub(crate) fn slugify(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
@@ -424,6 +438,7 @@ fn slugify(name: &str) -> String {
 #[allow(clippy::too_many_arguments)]
 pub fn open_pty(
     state: State<PtyState>,
+    chat_state: State<crate::chat::ChatState>,
     app: AppHandle,
     id: String,
     cwd: String,
@@ -440,6 +455,10 @@ pub fn open_pty(
     yolo: bool,
     prompt: Option<String>,
 ) -> Result<(), String> {
+    // Two processes resuming one transcript would corrupt it.
+    if chat_state.is_running(&id) {
+        return Err("this session is still running in chat view".into());
+    }
     let pair = native_pty_system()
         .openpty(PtySize {
             rows,
@@ -455,15 +474,7 @@ pub fn open_pty(
         .filter(|n| !n.is_empty())
         .map(str::to_string);
 
-    let bin = state
-        .claude_bin
-        .lock()
-        .ok()
-        .and_then(|b| b.clone())
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "claude".to_string());
-
-    let mut cmd = CommandBuilder::new(bin);
+    let mut cmd = CommandBuilder::new(state.claude_bin());
     cmd.cwd(&cwd);
     // Inherited env carries our merged PATH; TERM isn't inherited on a GUI launch.
     cmd.env("TERM", "xterm-256color");

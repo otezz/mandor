@@ -3,6 +3,7 @@
 
 #[cfg(target_os = "linux")]
 mod appicon;
+mod chat;
 mod mcp;
 mod pty;
 mod push;
@@ -889,9 +890,12 @@ fn main() {
     // "Error 71 (Protocol error) dispatching to Wayland display" before any
     // window appears. Confirmed via WAYLAND_DEBUG=1: "Explicit Sync only
     // supported on dmabuf buffers". Seen on NVIDIA, whose explicit-sync/dmabuf
-    // support under WebKitGTK is still immature. Force the stable SHM renderer.
+    // support under WebKitGTK is still immature. Force the stable SHM renderer,
+    // unless MANDOR_DMABUF=1 asks to try the GPU renderer (SHM scrolls slower).
     #[cfg(target_os = "linux")]
-    std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    if std::env::var_os("MANDOR_DMABUF").is_none_or(|v| v != "1") {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
 
     #[cfg(unix)]
     ensure_tools_on_path();
@@ -935,6 +939,7 @@ fn main() {
                 .build(),
         )
         .manage(PtyState::default())
+        .manage(chat::ChatState::default())
         .manage(mcp::McpState::default())
         .manage(webeditor::WebEditor::default())
         .manage(store::StoreState::default())
@@ -1092,6 +1097,16 @@ fn main() {
             claim_control,
             close_pty,
             running_ptys,
+            chat::open_chat,
+            chat::chat_send,
+            chat::chat_bash,
+            chat::chat_control,
+            chat::chat_permission,
+            chat::close_chat,
+            chat::running_chats,
+            chat::chat_snapshot,
+            chat::chat_history,
+            chat::chat_location,
             set_claude_path,
             list_sessions,
             store::get_store,
@@ -1112,6 +1127,9 @@ fn main() {
         .run(|app, event| {
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 if let Some(state) = app.try_state::<PtyState>() {
+                    state.kill_all();
+                }
+                if let Some(state) = app.try_state::<chat::ChatState>() {
                     state.kill_all();
                 }
                 if let Some(editor) = app.try_state::<webeditor::WebEditor>() {

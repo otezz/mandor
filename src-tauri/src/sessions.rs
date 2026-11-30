@@ -167,7 +167,7 @@ pub async fn session_cwd(id: String, profile_id: Option<String>) -> Result<Optio
     .map_err(|e| e.to_string())
 }
 
-fn find_transcript(id: &str, profile_id: Option<&str>) -> Option<PathBuf> {
+pub(crate) fn find_transcript(id: &str, profile_id: Option<&str>) -> Option<PathBuf> {
     // A session id is a UUID; refuse anything else before it reaches a path.
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
         return None;
@@ -182,7 +182,7 @@ fn find_transcript(id: &str, profile_id: Option<&str>) -> Option<PathBuf> {
 
 /// The last `cwd` in a transcript, reading only its tail — transcripts run to
 /// many MB, and every entry carries the cwd at the time it was written.
-fn last_cwd(path: &Path) -> Option<String> {
+pub(crate) fn last_cwd(path: &Path) -> Option<String> {
     read_tail(path, 256 * 1024)?.lines().rev().find_map(|line| {
         let entry = serde_json::from_str::<Value>(line).ok()?;
         let cwd = entry.get("cwd")?.as_str()?;

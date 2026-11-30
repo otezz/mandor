@@ -1,0 +1,1337 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
+
+GlobalRegistrator.register();
+globalThis.marked = (await import("marked")).marked;
+globalThis.DOMPurify = (await import("dompurify")).default;
+const {
+  ChatView,
+  classifyUserText,
+  fitWithin,
+  isImageFile,
+  lineDiff,
+  matchCommands,
+  toolArg,
+  toolIcon,
+} = await import("../ui/chat.js");
+
+describe("matchCommands", () => {
+  const cmds = [
+    "jiraless",
+    "work-on-jira",
+    "plugin:jira-sync",
+    "majira",
+    "just-in-review-again",
+    "compact",
+  ].map((name) => ({ name }));
+  const names = (q) => matchCommands(cmds, q).map((c) => c.name);
+
+  test("ranks prefix, word start, substring, then letters in order", () => {
+    expect(names("jira")).toEqual([
+      "jiraless",
+      "work-on-jira",
+      "plugin:jira-sync",
+      "majira",
+      "just-in-review-again",
+    ]);
+  });
+
+  test("is case-insensitive and drops non-matches", () => {
+    expect(names("WOJ")).toEqual(["work-on-jira"]);
+    expect(names("zzz")).toEqual([]);
+  });
+
+  test("an empty query keeps every command in order", () => {
+    expect(names("")).toEqual(cmds.map((c) => c.name));
+  });
+});
+
+describe("toolIcon", () => {
+  test("maps tools to their kind, with fallbacks", () => {
+    expect(toolIcon("Read")).toBe("eye");
+    expect(toolIcon("MultiEdit")).toBe("pen");
+    expect(toolIcon("Bash")).toBe("terminal");
+    expect(toolIcon("Glob")).toBe("search");
+    expect(toolIcon("WebFetch")).toBe("globe");
+    expect(toolIcon("Task")).toBe("bot");
+    expect(toolIcon("TodoWrite")).toBe("todo");
+    expect(toolIcon("mcp__mandor__list_sessions")).toBe("hammer");
+    expect(toolIcon("SomethingNew")).toBe("wrench");
+    expect(toolIcon(undefined)).toBe("wrench");
+  });
+});
+
+describe("image helpers", () => {
+  test("fitWithin scales the longest edge down, never up", () => {
+    expect(fitWithin(4000, 2000, 2000)).toEqual([2000, 1000]);
+    expect(fitWithin(1000, 3000, 1500)).toEqual([500, 1500]);
+    expect(fitWithin(800, 600, 2000)).toEqual([800, 600]);
+    expect(fitWithin(5000, 1, 100)).toEqual([100, 1]);
+    expect(fitWithin(0, 0, 100)).toEqual([1, 1]);
+  });
+
+  test("isImageFile goes by MIME type", () => {
+    expect(isImageFile({ type: "image/png" })).toBe(true);
+    expect(isImageFile({ type: "application/pdf" })).toBe(false);
+    expect(isImageFile({ type: "" })).toBe(false);
+    expect(isImageFile(null)).toBe(false);
+  });
+});
+
+describe("lineDiff", () => {
+  test("marks a changed line with context around it", () => {
+    const before = "a\nb\nc\nd\ne\nf\ng\nh";
+    const after = "a\nb\nc\nd\nE\nf\ng\nh";
+    expect(lineDiff(before, after)).toEqual([
+      [" ", "b"],
+      [" ", "c"],
+      [" ", "d"],
+      ["-", "e"],
+      ["+", "E"],
+      [" ", "f"],
+      [" ", "g"],
+      [" ", "h"],
+    ]);
+  });
+
+  test("pure insertion and deletion", () => {
+    expect(lineDiff("a\nc", "a\nb\nc")).toEqual([
+      [" ", "a"],
+      ["+", "b"],
+      [" ", "c"],
+    ]);
+    expect(lineDiff("a\nb\nc", "a\nc")).toEqual([
+      [" ", "a"],
+      ["-", "b"],
+      [" ", "c"],
+    ]);
+  });
+
+  test("keeps unchanged lines inside the changed region", () => {
+    const ops = lineDiff("x\nkeep\ny", "X\nkeep\nY").map(([op]) => op);
+    expect(ops).toEqual(["-", "+", " ", "-", "+"]);
+  });
+
+  test("empty and missing inputs", () => {
+    expect(lineDiff("", "new")).toEqual([
+      ["-", ""],
+      ["+", "new"],
+    ]);
+    expect(lineDiff(undefined, undefined)).toEqual([[" ", ""]]);
+    expect(lineDiff("same", "same")).toEqual([[" ", "same"]]);
+  });
+
+  test("falls back to remove-all/add-all for huge changes", () => {
+    const a = Array.from({ length: 600 }, (_, i) => `a${i}`).join("\n");
+    const b = Array.from({ length: 600 }, (_, i) => `b${i}`).join("\n");
+    const out = lineDiff(a, b);
+    expect(out.length).toBe(1200);
+    expect(out[0]).toEqual(["-", "a0"]);
+    expect(out[600]).toEqual(["+", "b0"]);
+  });
+});
+
+describe("classifyUserText", () => {
+  test("typed text", () => {
+    expect(classifyUserText("fix the bug")).toEqual({
+      kind: "text",
+      text: "fix the bug",
+    });
+  });
+
+  test("slash command echo with and without args", () => {
+    expect(
+      classifyUserText(
+        "<command-name>/model</command-name><command-message>model</command-message><command-args>haiku</command-args>",
+      ),
+    ).toEqual({ kind: "command", text: "/model haiku" });
+    expect(
+      classifyUserText(
+        "<command-name>/context</command-name><command-args></command-args>",
+      ),
+    ).toEqual({ kind: "command", text: "/context" });
+  });
+
+  test("local command output, empty output and caveats", () => {
+    expect(
+      classifyUserText(
+        "<local-command-stdout>Set model\n</local-command-stdout>",
+      ),
+    ).toEqual({ kind: "output", text: "Set model" });
+    expect(
+      classifyUserText("<local-command-stdout></local-command-stdout>"),
+    ).toEqual({ kind: "hidden" });
+    expect(
+      classifyUserText(
+        "<local-command-caveat>Caveat: generated by local commands</local-command-caveat>",
+      ),
+    ).toEqual({ kind: "hidden" });
+  });
+
+  test("bash mode input and output", () => {
+    expect(classifyUserText("<bash-input>ls</bash-input>")).toEqual({
+      kind: "command",
+      text: "! ls",
+    });
+    expect(
+      classifyUserText(
+        "<bash-stdout>a.txt</bash-stdout><bash-stderr>warn</bash-stderr>",
+      ),
+    ).toEqual({ kind: "output", text: "a.txt\nwarn" });
+    expect(
+      classifyUserText(
+        "<bash-stdout>\n M a.js\n M b.js\n\n</bash-stdout><bash-stderr></bash-stderr>",
+      ),
+    ).toEqual({ kind: "output", text: " M a.js\n M b.js" });
+    expect(
+      classifyUserText(
+        "<bash-stdout> \n</bash-stdout><bash-stderr></bash-stderr>",
+      ),
+    ).toEqual({ kind: "hidden" });
+  });
+
+  test("interrupt markers", () => {
+    expect(classifyUserText("[Request interrupted by user]").kind).toBe("note");
+    expect(
+      classifyUserText("[Request interrupted by user for tool use]").kind,
+    ).toBe("note");
+  });
+
+  test("non-string input", () => {
+    expect(classifyUserText(null)).toEqual({ kind: "text", text: "" });
+  });
+});
+
+describe("toolArg", () => {
+  test("picks the meaningful field and trims the cwd", () => {
+    expect(toolArg("Read", { file_path: "/w/p/src/a.rs" }, "/w/p")).toBe(
+      "src/a.rs",
+    );
+    expect(toolArg("Bash", { command: "ls\necho hi" })).toBe("ls");
+    expect(toolArg("Grep", { pattern: "foo" })).toBe("foo");
+    expect(toolArg("X", null)).toBe("");
+  });
+
+  test("does not trim a sibling directory sharing the prefix", () => {
+    expect(toolArg("Read", { file_path: "/w/p2/a" }, "/w/p")).toBe("/w/p2/a");
+  });
+});
+
+describe("ChatView", () => {
+  let host;
+  let view;
+  let calls;
+
+  beforeAll(() => {
+    host = document.createElement("div");
+    document.body.append(host);
+  });
+
+  beforeEach(() => {
+    view?.dispose();
+    calls = [];
+    view = new ChatView(host, {
+      cwd: "/w",
+      hooks: {
+        send: (t, images) =>
+          calls.push(images?.length ? ["send", t, images] : ["send", t]),
+        bash: (c) => calls.push(["bash", c]),
+        interrupt: () => calls.push(["interrupt"]),
+        answer: (id, r) => calls.push(["answer", id, r]),
+        control: (r) => calls.push(["control", r]),
+        openUrl: (u) => calls.push(["open", u]),
+        copy: (t) => calls.push(["copy", t]),
+      },
+    });
+  });
+
+  const assistant = (id, content, extra = {}) => ({
+    type: "assistant",
+    message: { id, content },
+    ...extra,
+  });
+  const partial = (event) => ({ type: "stream_event", event });
+  const log = () => view.log;
+
+  test("streamed text is replaced by the final block, not duplicated", () => {
+    view.applyEvents([
+      { type: "mandor_user", text: "hi", seq: 1 },
+      partial({ type: "message_start", message: { id: "m1" } }),
+      partial({
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text" },
+      }),
+      partial({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "Hel" },
+      }),
+      assistant("m1", [{ type: "text", text: "Hello **there**" }], { seq: 2 }),
+    ]);
+    const msgs = log().querySelectorAll(".chat-msg.assistant");
+    expect(msgs.length).toBe(1);
+    expect(msgs[0].innerHTML).toContain("<strong>there</strong>");
+    expect(view.busy).toBe(true);
+    view.applyEvents([{ type: "result", subtype: "success", seq: 3 }]);
+    expect(view.busy).toBe(false);
+    expect(log().querySelector(".streaming")).toBeNull();
+  });
+
+  test("events are de-duplicated by seq", () => {
+    const evs = [
+      { type: "mandor_user", text: "one", seq: 1 },
+      { type: "mandor_user", text: "two", seq: 2 },
+    ];
+    view.applyEvents(evs);
+    view.applyEvents(evs);
+    expect(log().querySelectorAll(".chat-msg.user").length).toBe(2);
+  });
+
+  // happy-dom is too incomplete for DOMPurify to sanitize correctly, so this
+  // only checks that rendered markdown goes through it.
+  test("markdown is passed through DOMPurify", () => {
+    const real = DOMPurify.sanitize;
+    const seen = [];
+    DOMPurify.sanitize = (html) => (seen.push(html), "<p>clean</p>");
+    try {
+      view.applyEvents([assistant("m", [{ type: "text", text: "**x**" }])]);
+    } finally {
+      DOMPurify.sanitize = real;
+    }
+    expect(seen).toEqual(["<p><strong>x</strong></p>\n"]);
+    expect(log().querySelector(".chat-md").innerHTML).toBe("<p>clean</p>");
+  });
+
+  test("tool card gets its result and an Edit shows a diff", () => {
+    view.applyEvents([
+      assistant("m", [
+        {
+          type: "tool_use",
+          id: "t1",
+          name: "Edit",
+          input: { file_path: "/w/a.js", old_string: "a", new_string: "b" },
+        },
+      ]),
+    ]);
+    const card = log().querySelector(".chat-tool");
+    expect(card.open).toBe(false);
+    expect(card.classList.contains("pending")).toBe(true);
+    expect(card.querySelector(".chat-tool-arg").textContent).toBe("a.js");
+    expect(card.querySelector(".chat-diff .del").textContent).toBe("- a");
+    view.applyEvents([
+      {
+        type: "user",
+        message: {
+          content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }],
+        },
+      },
+    ]);
+    expect(card.classList.contains("done")).toBe(true);
+    expect(card.querySelector(".chat-tool-result").textContent).toBe("ok");
+  });
+
+  test("an interrupted turn marks pending tools stopped", () => {
+    view.applyEvents([
+      assistant("m", [
+        {
+          type: "tool_use",
+          id: "t1",
+          name: "Bash",
+          input: { command: "sleep 9" },
+        },
+      ]),
+      { type: "result", subtype: "error_during_execution", is_error: true },
+    ]);
+    expect(
+      log().querySelector(".chat-tool").classList.contains("stopped"),
+    ).toBe(true);
+    expect(log().textContent).toContain("Interrupted");
+  });
+
+  test("an interrupt marker followed by its result notes it once", () => {
+    view.applyEvents([
+      assistant("m", [{ type: "text", text: "partial" }]),
+      {
+        type: "user",
+        message: {
+          content: [{ type: "text", text: "[Request interrupted by user]" }],
+        },
+      },
+      { type: "result", subtype: "error_during_execution", is_error: true },
+    ]);
+    const notes = [...log().querySelectorAll(".chat-note")].map(
+      (n) => n.textContent,
+    );
+    expect(notes).toEqual(["Interrupted"]);
+  });
+
+  test("subagent events go inside the parent tool card", () => {
+    view.applyEvents([
+      assistant("m", [
+        {
+          type: "tool_use",
+          id: "t1",
+          name: "Task",
+          input: { description: "look" },
+        },
+      ]),
+      assistant(
+        "s",
+        [{ type: "tool_use", id: "t2", name: "Grep", input: { pattern: "x" } }],
+        { parent_tool_use_id: "t1" },
+      ),
+    ]);
+    expect(log().querySelectorAll(".chat-tool").length).toBe(1);
+    expect(log().querySelector(".chat-tool-sub").textContent).toBe("Grep x");
+  });
+
+  test("permission prompt: allow, always allow, deny with feedback", () => {
+    const request = {
+      subtype: "can_use_tool",
+      tool_name: "Bash",
+      input: { command: "rm x" },
+      permission_suggestions: [{ type: "addRules" }],
+    };
+    view.applyEvents([{ type: "control_request", request_id: "r1", request }]);
+    const card = log().querySelector(".chat-perm");
+    expect(card.querySelectorAll(".chat-copy").length).toBe(1);
+    const buttons = [...card.querySelectorAll("button:not(.chat-copy)")];
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "Allow",
+      "Always allow",
+      "Deny",
+    ]);
+    buttons[1].click();
+    expect(calls.at(-1)).toEqual([
+      "answer",
+      "r1",
+      {
+        behavior: "allow",
+        updatedInput: { command: "rm x" },
+        updatedPermissions: [{ type: "addRules" }],
+      },
+    ]);
+    card.querySelector(".chat-perm-feedback").value = "use trash";
+    buttons[2].click();
+    expect(calls.at(-1)[2]).toEqual({ behavior: "deny", message: "use trash" });
+    expect(view.pendingPermissions()).toBe(1);
+    view.applyEvents([
+      { type: "mandor_resolved", request_id: "r1", behavior: "deny" },
+    ]);
+    expect(view.pendingPermissions()).toBe(0);
+    expect(card.querySelector(".chat-perm-state").textContent).toBe("Denied");
+    expect(buttons.every((b) => b.disabled)).toBe(true);
+  });
+
+  test("a repeated permission request isn't drawn twice", () => {
+    const ev = {
+      type: "control_request",
+      request_id: "r1",
+      request: { subtype: "can_use_tool", tool_name: "Read", input: {} },
+    };
+    view.applyEvents([ev]);
+    view.applyEvents([ev]);
+    expect(log().querySelectorAll(".chat-perm").length).toBe(1);
+  });
+
+  test("AskUserQuestion answers by question text", () => {
+    const input = {
+      questions: [
+        {
+          question: "Color?",
+          multiSelect: false,
+          options: [{ label: "Red" }, { label: "Blue" }],
+        },
+      ],
+    };
+    view.applyEvents([
+      {
+        type: "control_request",
+        request_id: "q1",
+        request: {
+          subtype: "can_use_tool",
+          tool_name: "AskUserQuestion",
+          input,
+        },
+      },
+    ]);
+    const card = log().querySelector(".chat-perm");
+    const opts = [...card.querySelectorAll(".chat-option")];
+    opts[0].click();
+    opts[1].click(); // single select: Blue replaces Red
+    [...card.querySelectorAll("button")]
+      .find((b) => b.textContent === "Submit")
+      .click();
+    expect(calls.at(-1)[2]).toEqual({
+      behavior: "allow",
+      updatedInput: { ...input, answers: { "Color?": "Blue" } },
+    });
+  });
+
+  test("history renders commands, output and hides bookkeeping", () => {
+    view.loadHistory([
+      {
+        type: "user",
+        message: { content: "<local-command-caveat>c</local-command-caveat>" },
+      },
+      {
+        type: "user",
+        message: { content: "<command-name>/model</command-name>" },
+      },
+      {
+        type: "user",
+        message: {
+          content: "<local-command-stdout>Set</local-command-stdout>",
+        },
+      },
+      { type: "user", isMeta: true, message: { content: "meta" } },
+      {
+        type: "user",
+        isCompactSummary: true,
+        message: { content: "long summary" },
+      },
+      { type: "user", message: { content: "hello" } },
+    ]);
+    const text = log().textContent;
+    expect(text).toContain("/model");
+    expect(text).toContain("Set");
+    expect(text).toContain("Conversation compacted");
+    expect(text).not.toContain("long summary");
+    expect(text).not.toContain("meta");
+    expect(log().querySelectorAll(".chat-msg.user").length).toBe(2);
+  });
+
+  test("live synthetic compaction summary is hidden", () => {
+    view.applyEvents([
+      { type: "user", isSynthetic: true, message: { content: "summary text" } },
+    ]);
+    expect(log().textContent).not.toContain("summary text");
+  });
+
+  test("compose: Enter sends, Shift+Enter doesn't, /clear is refused", () => {
+    const key = (k, opts = {}) =>
+      view.input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: k, bubbles: true, ...opts }),
+      );
+    view.input.value = "line";
+    key("Enter", { shiftKey: true });
+    expect(calls).toEqual([]);
+    key("Enter");
+    expect(calls).toEqual([["send", "line"]]);
+    expect(view.input.value).toBe("");
+    view.input.value = "/clear";
+    key("Enter");
+    expect(calls.length).toBe(1);
+    expect(log().textContent).toContain("/clear isn't supported");
+  });
+
+  const fakeAttachment = (ready) => {
+    const chip = document.createElement("div");
+    view.attachEl.append(chip);
+    view.attachEl.hidden = false;
+    const att = { chip, ready };
+    view.attachments.push(att);
+    return att;
+  };
+  const img = {
+    media_type: "image/png",
+    data: "QUJD",
+    thumb: "data:image/jpeg;base64,QUJD",
+  };
+
+  test("compose: images send with the text, and alone", async () => {
+    fakeAttachment(Promise.resolve(img));
+    view.input.value = "what is this";
+    await view.submit();
+    expect(calls).toEqual([["send", "what is this", [img]]]);
+    expect(view.attachments).toEqual([]);
+    expect(view.attachEl.hidden).toBe(true);
+    expect(view.attachEl.children.length).toBe(0);
+
+    fakeAttachment(Promise.resolve(img));
+    await view.submit();
+    expect(calls[1]).toEqual(["send", "", [img]]);
+    expect(view.sent).toEqual(["what is this"]);
+  });
+
+  test("compose: nothing is sent when every image failed and there's no text", async () => {
+    const failed = Promise.reject(new Error("bad"));
+    failed.catch(() => {});
+    fakeAttachment(failed);
+    await view.submit();
+    expect(calls).toEqual([]);
+    await view.submit(); // empty compose: no-op
+    expect(calls).toEqual([]);
+  });
+
+  test("autosize keeps the box height while measuring and the input's scroll", () => {
+    const box = view.input.parentElement;
+    let heldDuringMeasure;
+    Object.defineProperty(view.input, "scrollHeight", {
+      get: () => ((heldDuringMeasure = box.style.minHeight), 400),
+      configurable: true,
+    });
+    view.input.scrollTop = 120;
+    view.input.value = "many\nlines";
+    view.autosize();
+    expect(heldDuringMeasure).not.toBe("");
+    expect(box.style.minHeight).toBe("");
+    expect(view.input.style.height).toBe("240px");
+    expect(view.input.scrollTop).toBe(120);
+  });
+
+  test("compose: ! runs a shell command and keeps the attachments", async () => {
+    const att = fakeAttachment(Promise.resolve(img));
+    view.input.value = "!  git status ";
+    view.autosize();
+    expect(view.input.classList.contains("bash")).toBe(true);
+    await view.submit();
+    expect(calls).toEqual([["bash", "git status"]]);
+    expect(view.input.value).toBe("");
+    expect(view.input.classList.contains("bash")).toBe(false);
+    expect(view.attachments).toEqual([att]);
+    expect(view.sent).toEqual(["!  git status"]);
+    view.input.value = "!";
+    await view.submit();
+    expect(calls.length).toBe(1);
+  });
+
+  test("! commands and their output render live", () => {
+    view.applyEvents([
+      { type: "mandor_bash", command: "ls", seq: 1 },
+      {
+        type: "mandor_bash_output",
+        stdout: "a\n",
+        stderr: "warn\n",
+        code: 2,
+        timed_out: false,
+        seq: 2,
+      },
+      { type: "mandor_bash", command: "true", seq: 3 },
+      { type: "mandor_bash_output", stdout: "", stderr: "", code: 0, seq: 4 },
+    ]);
+    expect(log().querySelector(".chat-bubble").textContent).toBe("! ls");
+    expect(log().querySelector(".chat-output").textContent).toBe("a\nwarn");
+    expect(log().textContent).toContain("Exit code 2");
+    expect(log().textContent).toContain("No output");
+    expect(log().textContent.match(/Exit code/g).length).toBe(1);
+    expect(view.busy).toBeFalsy();
+  });
+
+  test("! context sent ahead of a message renders from history", () => {
+    view.loadHistory([
+      {
+        type: "user",
+        message: {
+          role: "user",
+          content: [
+            { type: "text", text: "<bash-input>ls</bash-input>" },
+            {
+              type: "text",
+              text: "<bash-stdout>a</bash-stdout><bash-stderr></bash-stderr>",
+            },
+            { type: "text", text: "what is a?" },
+          ],
+        },
+      },
+    ]);
+    const bubbles = [...log().querySelectorAll(".chat-bubble")].map(
+      (b) => b.textContent,
+    );
+    expect(bubbles).toEqual(["! ls", "what is a?"]);
+    expect(log().querySelector(".chat-output").textContent).toBe("a");
+  });
+
+  test("a removed attachment isn't sent", async () => {
+    const att = fakeAttachment(Promise.resolve(img));
+    view.dropAttachment(att);
+    expect(view.attachEl.hidden).toBe(true);
+    view.input.value = "hi";
+    await view.submit();
+    expect(calls).toEqual([["send", "hi"]]);
+  });
+
+  test("addImages hands back files that aren't images", () => {
+    const pdf = new File(["x"], "a.pdf", { type: "application/pdf" });
+    expect(view.addImages([pdf])).toEqual([pdf]);
+    expect(view.attachments.length).toBe(0);
+    expect(view.attachEl.hidden).toBe(true);
+  });
+
+  test("user message shows image previews; transcript images get a placeholder", () => {
+    view.applyEvents([
+      { type: "mandor_user", text: "look", images: [img.thumb, null] },
+    ]);
+    const bubble = log().querySelector(".chat-bubble");
+    expect(bubble.querySelector("img.chat-thumb").src).toBe(img.thumb);
+    expect(bubble.querySelector(".chat-thumb-none").textContent).toBe("Image");
+    expect(bubble.querySelector(".chat-bubble-text").textContent).toBe("look");
+    expect(view.text(5)).toBe("> [image] [image] look");
+
+    view.reset();
+    view.loadHistory([
+      {
+        type: "user",
+        message: {
+          content: [
+            { type: "image" },
+            { type: "image" },
+            { type: "text", text: "two shots" },
+          ],
+        },
+      },
+    ]);
+    const msgs = log().querySelectorAll(".chat-msg.user");
+    expect(msgs.length).toBe(1);
+    expect(msgs[0].querySelectorAll(".chat-thumb-none").length).toBe(2);
+    expect(msgs[0].textContent).toContain("two shots");
+  });
+
+  test("a preview that isn't an image data URL isn't loaded", () => {
+    view.applyEvents([
+      { type: "mandor_user", text: "", images: ["https://example.com/x.png"] },
+    ]);
+    expect(log().querySelector("img")).toBeNull();
+    expect(log().querySelector(".chat-thumb-none")).not.toBeNull();
+  });
+
+  test("Escape interrupts only while busy", () => {
+    const esc = () =>
+      view.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    esc();
+    expect(calls).toEqual([]);
+    view.setBusy(true);
+    esc();
+    expect(calls).toEqual([["interrupt"]]);
+  });
+
+  test("slash autocomplete matches a word inside the name", () => {
+    view.setInit({
+      commands: [{ name: "jira-report" }, { name: "work-on-jira" }],
+    });
+    view.input.value = "/work";
+    view.input.dispatchEvent(new Event("input"));
+    expect([...view.suggestEl.children].map((r) => r.dataset.name)).toEqual([
+      "work-on-jira",
+    ]);
+    view.input.value = "/wjira";
+    view.input.dispatchEvent(new Event("input"));
+    view.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+    expect(view.input.value).toBe("/work-on-jira ");
+  });
+
+  test("code blocks, commands and ! output get a copy button", () => {
+    view.applyEvents([
+      assistant("m1", [{ type: "text", text: "Run:\n\n```sh\nls -la\n```" }]),
+      assistant("m2", [
+        {
+          type: "tool_use",
+          id: "t1",
+          name: "Bash",
+          input: { command: "git log" },
+        },
+      ]),
+      { type: "mandor_bash_output", stdout: "out\n", stderr: "", code: 0 },
+    ]);
+    const buttons = [...log().querySelectorAll(".chat-copy")];
+    expect(buttons.length).toBe(3);
+    for (const b of buttons) b.click();
+    expect(calls).toEqual([
+      ["copy", "ls -la"],
+      ["copy", "git log"],
+      ["copy", "out"],
+    ]);
+    expect(log().querySelector("pre code").textContent).toBe("ls -la");
+    expect(view.text(100)).not.toContain("Copy");
+  });
+
+  test("a code block header shows the language and toggles wrapping", () => {
+    // happy-dom's DOMPurify drops the language class.
+    const real = DOMPurify.sanitize;
+    DOMPurify.sanitize = (html) => html;
+    try {
+      view.applyEvents([
+        assistant("m1", [
+          { type: "text", text: "```sh\nls\n```\n\n```\nplain\n```" },
+        ]),
+      ]);
+    } finally {
+      DOMPurify.sanitize = real;
+    }
+    const [sh, plain] = log().querySelectorAll(".chat-code");
+    const lang = (b) => b.querySelector(".chat-code-lang").textContent;
+    expect(lang(sh)).toBe("sh");
+    expect(lang(plain)).toBe("text");
+    const toggle = sh.querySelector(".chat-wrap");
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    toggle.click();
+    expect(sh.classList.contains("nowrap")).toBe(true);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    toggle.click();
+    expect(sh.classList.contains("nowrap")).toBe(false);
+    view.search.findNext("text");
+    expect(view.search.matches("text").length).toBe(0);
+  });
+
+  test("a streamed code block keeps its copy button after re-render", async () => {
+    view.applyEvents([
+      {
+        type: "stream_event",
+        event: { type: "message_start", message: { id: "s1" } },
+      },
+      {
+        type: "stream_event",
+        event: {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        },
+      },
+      {
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "Run:\n\n```\nnpm ci\n```" },
+        },
+      },
+    ]);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(log().querySelectorAll(".chat-copy").length).toBe(1);
+  });
+
+  test("slash autocomplete from the init command list", () => {
+    view.setInit({
+      commands: [
+        { name: "compact", description: "Compact" },
+        { name: "context", description: "Context" },
+        { name: "model", description: "Model" },
+      ],
+    });
+    view.input.value = "/co";
+    view.input.dispatchEvent(new Event("input"));
+    const rows = [...view.suggestEl.children].map((r) => r.dataset.name);
+    expect(rows).toEqual(["compact", "context"]);
+    view.input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown" }),
+    );
+    view.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+    expect(view.input.value).toBe("/context ");
+    expect(view.suggestEl.hidden).toBe(true);
+  });
+
+  test("text() returns the newest lines for read_session", () => {
+    view.applyEvents([
+      { type: "mandor_user", text: "q", seq: 1 },
+      assistant("m", [{ type: "text", text: "a1\na2" }], { seq: 2 }),
+    ]);
+    expect(view.text(2)).toBe("a1\na2");
+    expect(view.text(100)).toBe("> q\n\na1\na2");
+  });
+
+  test("back-to-back tool calls share a collapsible group", () => {
+    const bash = (id, command) => ({
+      type: "tool_use",
+      id,
+      name: "Bash",
+      input: { command },
+    });
+    view.applyEvents([
+      assistant("m1", [bash("t1", "ls")]),
+      assistant("m2", [bash("t2", "pwd"), bash("t3", "whoami")]),
+      assistant("m3", [{ type: "text", text: "Done." }]),
+      assistant("m4", [bash("t4", "date")]),
+    ]);
+    const groups = log().querySelectorAll(".chat-group");
+    expect(groups.length).toBe(2);
+    const [first, second] = groups;
+    expect(first.querySelectorAll(".chat-tool").length).toBe(3);
+    expect(first.querySelector(".chat-group-head").textContent).toBe(
+      "3 actions",
+    );
+    expect(first.classList.contains("single")).toBe(false);
+    expect(second.classList.contains("single")).toBe(true);
+    expect(first.nextElementSibling.textContent.trim()).toBe("Done.");
+    first.querySelector(".chat-group-head").click();
+    expect(first.classList.contains("open")).toBe(true);
+    expect(view.text(100)).toContain("[Bash] pwd");
+    expect(view.text(100)).not.toContain("actions");
+  });
+
+  describe("following new output", () => {
+    // happy-dom has no layout: fake a 500px viewport over content that grows
+    // by 100px per batch, with a browser-style clamped scrollTop. Scroll
+    // events are dispatched by hand, as the browser does a frame later.
+    let height, top, scroller;
+    const fire = () => scroller.dispatchEvent(new Event("scroll"));
+    const grow = () => {
+      height += 100;
+      view.applyEvents([{ type: "mandor_bash_output", stdout: "x", code: 0 }]);
+    };
+    beforeEach(() => {
+      scroller = view.scroller;
+      height = 2000;
+      top = 0;
+      Object.defineProperties(scroller, {
+        scrollHeight: { get: () => height, configurable: true },
+        clientHeight: { get: () => 500, configurable: true },
+        scrollTop: {
+          get: () => top,
+          set: (v) => (top = Math.max(0, Math.min(v, height - 500))),
+          configurable: true,
+        },
+      });
+      view.scrollToEnd();
+      fire();
+    });
+
+    test("streaming keeps the view at the bottom", () => {
+      grow();
+      fire();
+      grow();
+      expect(top).toBe(height - 500);
+    });
+
+    test("a small wheel scroll up is not undone by the next batch", () => {
+      scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -40 }));
+      grow(); // lands before the scroll is applied
+      top -= 40;
+      grow();
+      fire();
+      grow();
+      expect(view.follow).toBe(false);
+      expect(top).toBe(1460);
+    });
+
+    test("a scrollbar drag up stops following", () => {
+      top -= 300;
+      fire();
+      grow();
+      expect(top).toBe(1200);
+    });
+
+    test("scrolling back down to near the bottom resumes following", () => {
+      top -= 300;
+      fire();
+      grow();
+      top = height - 500;
+      grow(); // the log grew before the scroll event arrived
+      fire();
+      grow();
+      expect(view.follow).toBe(true);
+      expect(top).toBe(height - 500);
+    });
+
+    test("scrolling down a little after much output does not resume", () => {
+      top -= 300;
+      fire();
+      for (let i = 0; i < 10; i++) grow();
+      top += 200;
+      fire();
+      grow();
+      expect(view.follow).toBe(false);
+      expect(top).toBe(1400);
+    });
+
+    test("scrolling down a little with no new output does not resume", () => {
+      top -= 300;
+      fire();
+      top += 100;
+      fire();
+      grow();
+      expect(view.follow).toBe(false);
+      expect(top).toBe(1300);
+    });
+
+    test("a shrinking log keeps its end in view only while following", () => {
+      height += 200;
+      view.keepEnd(); // e.g. the composer grew
+      expect(top).toBe(height - 500);
+      top -= 300;
+      fire();
+      const kept = top;
+      view.keepEnd();
+      expect(top).toBe(kept);
+    });
+
+    test("the scroll-to-bottom button shows only away from the bottom", () => {
+      expect(view.toBottom.hidden).toBe(true);
+      top -= 300;
+      fire();
+      expect(view.toBottom.hidden).toBe(false);
+      grow();
+      expect(view.toBottom.hidden).toBe(false);
+      view.toBottom.click();
+      expect(top).toBe(height - 500);
+      expect(view.follow).toBe(true);
+      fire();
+      expect(view.toBottom.hidden).toBe(true);
+      grow();
+      expect(top).toBe(height - 500);
+    });
+
+    test("content shrinking at the bottom keeps following", () => {
+      height -= 50;
+      top = top; // the browser clamps
+      fire();
+      grow();
+      expect(top).toBe(height - 500);
+    });
+
+    test("sending a message jumps back to the bottom", () => {
+      top -= 300;
+      fire();
+      view.applyEvents([{ type: "mandor_user", text: "next" }]);
+      expect(top).toBe(height - 500);
+    });
+  });
+
+  describe("find in conversation", () => {
+    let results;
+    beforeEach(() => {
+      results = [];
+      view.search.onDidChangeResults((r) => results.push(r));
+      view.log.innerHTML = `
+        <div class="chat-msg">Alpha beta ALPHA (a.b)</div>
+        <button>alpha</button>
+        <div class="chat-group single"><div class="chat-group-body">
+          <details class="chat-tool"><summary>Bash</summary>
+            <pre>alpha inside a tool</pre></details>
+          <div>last</div></div></div>`;
+    });
+    const last = () => results.at(-1);
+
+    test("counts case-insensitive matches outside buttons and cycles", () => {
+      view.search.findNext("alpha");
+      expect(last()).toEqual({ resultIndex: 0, resultCount: 3 });
+      view.search.findNext("alpha");
+      view.search.findNext("alpha");
+      expect(last().resultIndex).toBe(2);
+      view.search.findNext("alpha");
+      expect(last().resultIndex).toBe(0);
+      view.search.findPrevious("alpha");
+      expect(last().resultIndex).toBe(2);
+    });
+
+    test("treats the query as plain text", () => {
+      view.search.findNext("(a.b)");
+      expect(last().resultCount).toBe(1);
+      view.search.findNext("a.c");
+      expect(last()).toEqual({ resultIndex: -1, resultCount: 0 });
+    });
+
+    test("opens the collapsed tool and group holding the current match", () => {
+      const details = view.log.querySelector("details");
+      const group = view.log.querySelector(".chat-group");
+      view.search.findNext("inside");
+      expect(details.open).toBe(true);
+      expect(group.classList.contains("open")).toBe(true);
+    });
+
+    test("a changed query starts over; clearing resets", () => {
+      view.search.findNext("alpha");
+      view.search.findNext("alpha");
+      view.search.findNext("alph");
+      expect(last().resultIndex).toBe(0);
+      view.search.clearDecorations();
+      view.search.findNext("alph");
+      expect(last().resultIndex).toBe(0);
+    });
+  });
+
+  test("links open through the hook, not in the webview", () => {
+    view.applyEvents([
+      assistant("m", [{ type: "text", text: "[x](https://e.com/a)" }]),
+    ]);
+    log().querySelector("a").click();
+    expect(calls).toEqual([["open", "https://e.com/a"]]);
+  });
+
+  const menuValues = (picker) =>
+    [...picker.menu.children].map((b) => b.dataset.value);
+
+  test("an unlisted permission mode is added once", () => {
+    view.setMode("bypassPermissions");
+    view.setMode("bypassPermissions");
+    const values = menuValues(view.modePicker);
+    expect(values.filter((v) => v === "bypassPermissions").length).toBe(1);
+    expect(view.modePicker.label.textContent).toBe("bypassPermissions");
+  });
+
+  test("auto is a listed permission mode", () => {
+    const n = menuValues(view.modePicker).length;
+    view.setMode("auto");
+    expect(menuValues(view.modePicker).length).toBe(n);
+    expect(view.modePicker.label.textContent).toBe("Auto");
+  });
+
+  test("picking a permission mode sends set_permission_mode", () => {
+    view.modePicker.button.click();
+    expect(view.modePicker.menu.hidden).toBe(false);
+    view.modePicker.menu.querySelector('[data-value="plan"]').click();
+    expect(view.modePicker.menu.hidden).toBe(true);
+    expect(view.modePicker.label.textContent).toBe("Plan");
+    expect(calls).toEqual([
+      ["control", { subtype: "set_permission_mode", mode: "plan" }],
+    ]);
+  });
+
+  const MODELS = [
+    {
+      value: "default",
+      displayName: "Default (recommended)",
+      description: "Opus 5.5",
+      resolvedModel: "claude-opus-5-5",
+    },
+    {
+      value: "opus",
+      displayName: "Opus 5.5",
+      resolvedModel: "claude-opus-5-5",
+    },
+    {
+      value: "sonnet",
+      displayName: "Sonnet 5.5",
+      resolvedModel: "claude-sonnet-5-5",
+    },
+    {
+      value: "haiku",
+      displayName: "Haiku 5.5",
+      resolvedModel: "claude-haiku-5-5",
+      supportsEffort: false,
+    },
+  ];
+  const GET_SETTINGS = ["control", { subtype: "get_settings" }];
+  const GET_CONTEXT = ["control", { subtype: "get_context_usage" }];
+  const settings = (effort) => ({
+    type: "control_response",
+    response: {
+      subtype: "success",
+      request_id: "mandor_x",
+      response: { effective: {}, applied: { model: "opus", effort } },
+    },
+  });
+
+  test("the model menu comes from init and picking sends set_model", () => {
+    view.setInit({ models: MODELS });
+    expect(menuValues(view.modelPicker)).toEqual([
+      "default",
+      "opus",
+      "sonnet",
+      "haiku",
+    ]);
+    expect(view.modelPicker.label.textContent).toBe("Opus 5.5");
+    view.modelPicker.button.click();
+    view.modelPicker.menu.querySelector('[data-value="sonnet"]').click();
+    expect(calls).toEqual([
+      GET_SETTINGS,
+      GET_CONTEXT,
+      ["control", { subtype: "set_model", model: "sonnet" }],
+      GET_SETTINGS,
+    ]);
+    expect(view.modelPicker.label.textContent).toBe("Sonnet 5.5");
+  });
+
+  test("a resolved model id maps to its alias, keeping a matching pick", () => {
+    view.setInit({ models: MODELS });
+    view.applyEvents([
+      { type: "system", subtype: "init", model: "claude-opus-5-5" },
+    ]);
+    expect(view.modelPicker.value).toBe("default");
+    view.applyEvents([
+      {
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: "x",
+          response: { model: "claude-sonnet-5-5" },
+        },
+      },
+    ]);
+    expect(view.modelPicker.value).toBe("sonnet");
+    view.showModel("claude-opus-5-5");
+    expect(view.modelPicker.value).toBe("opus");
+    view.showModel("claude-unknown-1");
+    expect(view.modelPicker.label.textContent).toBe("claude-unknown-1");
+  });
+
+  test("the model passed at open is shown until init names it", () => {
+    const el = document.createElement("div");
+    const v = new ChatView(el, { model: "sonnet", hooks: {} });
+    expect(v.modelPicker.label.textContent).toBe("sonnet");
+    v.setInit({ models: MODELS });
+    expect(v.modelPicker.label.textContent).toBe("Sonnet 5.5");
+    expect(menuValues(v.modelPicker)).toEqual([
+      "default",
+      "opus",
+      "sonnet",
+      "haiku",
+    ]);
+  });
+
+  test("the effort picker stays hidden until settings report the effort", () => {
+    view.setInit({ models: MODELS });
+    expect(calls).toEqual([GET_SETTINGS, GET_CONTEXT]);
+    expect(view.effortPicker.el.hidden).toBe(true);
+    view.applyEvents([settings("high")]);
+    expect(view.effortPicker.el.hidden).toBe(false);
+    expect(view.effortPicker.label.textContent).toBe("High");
+    expect(menuValues(view.effortPicker)).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    expect(log().children.length).toBe(0);
+  });
+
+  test("picking an effort applies it as a flag setting", () => {
+    view.setInit({ models: MODELS });
+    view.applyEvents([settings("medium")]);
+    calls.length = 0;
+    view.effortPicker.button.click();
+    view.effortPicker.menu.querySelector('[data-value="xhigh"]').click();
+    expect(view.effortPicker.label.textContent).toBe("Extra high");
+    expect(calls).toEqual([
+      [
+        "control",
+        { subtype: "apply_flag_settings", settings: { effortLevel: "xhigh" } },
+      ],
+    ]);
+  });
+
+  test("effort levels follow the model and hide when it has none", () => {
+    const models = MODELS.map((m) =>
+      m.value === "sonnet"
+        ? { ...m, supportsEffort: true, supportedEffortLevels: ["low", "high"] }
+        : m,
+    );
+    view.setInit({ models });
+    view.applyEvents([settings("high")]);
+    view.modelPicker.pick("sonnet");
+    expect(menuValues(view.effortPicker)).toEqual(["low", "high"]);
+    view.modelPicker.pick("haiku");
+    expect(view.effortPicker.el.hidden).toBe(true);
+    view.modelPicker.pick("opus");
+    expect(view.effortPicker.el.hidden).toBe(false);
+  });
+
+  test("the default model is named after what it resolves to", () => {
+    const el = document.createElement("div");
+    const v = new ChatView(el, { hooks: {} });
+    expect(v.modelPicker.el.hidden).toBe(true);
+    v.setInit({ models: MODELS });
+    expect(v.modelPicker.el.hidden).toBe(false);
+    expect(v.modelPicker.label.textContent).toBe("Opus 5.5");
+    const menu = [...v.modelPicker.menu.children].map((b) => b.textContent);
+    expect(menu[0]).toContain("Default (recommended)");
+  });
+
+  test("context and rate limits show below the composer", () => {
+    expect(view.usageEl.hidden).toBe(true);
+    const resets = new Date(2026, 10, 30, 22, 30).getTime() / 1000;
+    view.applyEvents([
+      {
+        type: "rate_limit_event",
+        rate_limit_info: {
+          unifiedWindows: {
+            five_hour: { utilization: 0.28, resetsAt: resets },
+            seven_day: { utilization: 0.5 },
+          },
+        },
+      },
+      {
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: "mandor_x",
+          response: { contextUsage: { percentage: 16 } },
+        },
+      },
+    ]);
+    expect(view.usageEl.hidden).toBe(false);
+    const text = view.usageEl.textContent;
+    expect(text).toStartWith("ctx 16% · 5h 28% → ");
+    expect(text).toContain("22:30");
+    expect(text).toEndWith(" · 7d 50%");
+    expect(log().children.length).toBe(0);
+  });
+
+  test("a finished turn asks for context usage, a replayed one doesn't", () => {
+    view.applyEvents([{ type: "result", subtype: "success" }]);
+    expect(calls).toEqual([GET_CONTEXT]);
+    calls.length = 0;
+    view.applySnapshot({ events: [{ type: "result", subtype: "success" }] });
+    expect(calls).toEqual([]);
+  });
+
+  test("clicking an image preview opens it full size; a click closes it", () => {
+    const thumb = "data:image/jpeg;base64,AAAA";
+    view.fullImages.set(thumb, "data:image/png;base64,FULL");
+    view.applyEvents([{ type: "mandor_user", text: "see", images: [thumb] }]);
+    log().querySelector("img.chat-thumb").click();
+    const box = view.root.querySelector(".chat-lightbox");
+    expect(box.querySelector("img").getAttribute("src")).toBe(
+      "data:image/png;base64,FULL",
+    );
+    box.click();
+    expect(view.root.querySelector(".chat-lightbox")).toBe(null);
+    view.applyEvents([
+      {
+        type: "mandor_user",
+        text: "old",
+        images: ["data:image/jpeg;base64,B"],
+      },
+    ]);
+    log().querySelectorAll("img.chat-thumb")[1].click();
+    const img = view.root.querySelector(".chat-lightbox img");
+    expect(img.getAttribute("src")).toBe("data:image/jpeg;base64,B");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(view.root.querySelector(".chat-lightbox")).toBe(null);
+  });
+
+  test("Escape and an outside click close the menu", () => {
+    document.body.append(view.root);
+    view.modelPicker.button.click();
+    view.modelPicker.el.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    expect(view.modelPicker.menu.hidden).toBe(true);
+    view.modelPicker.button.click();
+    document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(view.modelPicker.menu.hidden).toBe(true);
+    view.root.remove();
+  });
+
+  test("the live init response fills commands, mode and asks for usage", () => {
+    view.applyEvents([
+      {
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: "mandor_init",
+          response: {
+            commands: [{ name: "review", description: "Review" }],
+            current_permission_mode: "auto",
+          },
+        },
+      },
+    ]);
+    expect(log().children.length).toBe(0);
+    expect(view.modePicker.value).toBe("auto");
+    expect(calls).toEqual([GET_SETTINGS, GET_CONTEXT]);
+    view.input.value = "/re";
+    view.input.dispatchEvent(new Event("input"));
+    const rows = [...view.suggestEl.children].map((r) => r.dataset.name);
+    expect(rows).toEqual(["review"]);
+  });
+
+  test("markEnded disables the compose box; reset re-enables it", () => {
+    view.markEnded();
+    expect(view.input.disabled).toBe(true);
+    view.reset();
+    expect(view.input.disabled).toBe(false);
+    expect(log().children.length).toBe(0);
+  });
+});

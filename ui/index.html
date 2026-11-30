@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content"
     />
     <title>Mandor</title>
     <link rel="icon" type="image/png" href="favicon.png" />
@@ -21,6 +21,8 @@
     <script src="vendor/xterm.js" defer></script>
     <script src="vendor/addon-fit.js" defer></script>
     <script src="vendor/addon-search.js" defer></script>
+    <script src="vendor/marked.js" defer></script>
+    <script src="vendor/purify.js" defer></script>
     <script src="app.js" type="module"></script>
   </head>
   <body>
@@ -63,6 +65,23 @@
               </button>
               <div id="attention-menu" class="dropdown-menu" hidden></div>
             </div>
+            <button
+              id="find-open-btn"
+              class="titlebar-menu-btn"
+              type="button"
+              title="Find in conversation (Ctrl+F)"
+              aria-label="Find in conversation"
+            >
+              <svg
+                viewBox="0 0 16 16"
+                width="15"
+                height="15"
+                aria-hidden="true"
+              >
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="m10.4 10.4 3.6 3.6" />
+              </svg>
+            </button>
             <button
               id="upload-btn"
               class="titlebar-menu-btn"
@@ -374,7 +393,6 @@
             </p>
           </div>
         </main>
-        <div id="drawer-backdrop" class="drawer-backdrop"></div>
       </div>
       <div id="keybar" class="keybar" hidden>
         <button type="button" data-key="esc">Esc</button>
@@ -464,6 +482,13 @@
               <div id="ns-model-menu" class="ns-menu" hidden></div>
             </div>
           </div>
+          <label class="field-check">
+            <input id="ns-chat" type="checkbox" />
+            <span
+              >Chat view: messages and tool cards instead of a terminal. Untick
+              for the terminal, e.g. if the chat view breaks</span
+            >
+          </label>
           <label class="field-check">
             <input id="ns-worktree" type="checkbox" />
             <span>Create a git worktree named after this session</span>
@@ -942,6 +967,20 @@
                 </span>
                 <input
                   id="set-remote-default"
+                  class="set-switch"
+                  type="checkbox"
+                />
+              </label>
+              <label class="set-row">
+                <span class="set-row-text">
+                  <span class="set-label">Chat view for new sessions</span>
+                  <span class="set-hint"
+                    >Turn off to start new and resumed sessions in the terminal
+                    instead. A session's menu switches between the two.</span
+                  >
+                </span>
+                <input
+                  id="set-chat-default"
                   class="set-switch"
                   type="checkbox"
                 />

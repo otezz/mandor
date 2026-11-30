@@ -1,16 +1,17 @@
 # Mandor
 
-A fast, light desktop GUI for managing **real interactive `claude` terminal
-sessions**.
+A fast, light desktop GUI for managing **real `claude` sessions**, each in
+one of two views:
 
-Mandor runs the *real* interactive `claude` CLI in a pseudo-terminal (PTY) per
-session and renders it with a terminal emulator. You get full CLI fidelity for
-free: native permission prompts, slash commands, `/resume`, themes, and
-`--remote-control` (which works because the session is genuinely interactive).
+- **Chat view (the default):** `claude -p` over stream-json, rendered as
+  messages and tool cards (`chat.rs`, `ui/chat.js`). Easier to read and to use
+  on a phone or a slow connection.
+- **Terminal view (the fallback):** the *real* interactive `claude` CLI in a
+  pseudo-terminal (PTY), rendered with a terminal emulator. Full CLI fidelity:
+  native permission prompts, slash commands, themes, `--remote-control`.
 
 The GUI is the chrome + session management: a sidebar of sessions (new/resume,
-groups, drag-to-reorder); each session is its own PTY running interactive
-`claude`.
+groups, drag-to-reorder). A session can switch between the two views.
 
 ## Stack
 
@@ -32,10 +33,11 @@ groups, drag-to-reorder); each session is its own PTY running interactive
 
 - `src-tauri/` — Rust: a `pty` module owns per-session PTYs (spawn interactive
   `claude` in a chosen cwd, stream output, accept input, resize, close). A
-  `sessions` module discovers resumable sessions from the on-disk transcripts.
-- `ui/` — served as-is (`index.html`, `app.js`, `styles.css`, `vendor/`). A
-  session sidebar; one `xterm.js` terminal per session; switching shows the
-  active session's terminal.
+  `chat` module runs chat-view sessions (`claude -p`, stream-json in and out).
+  A `sessions` module discovers resumable sessions from the on-disk transcripts.
+- `ui/`: served as-is (`index.html`, `app.js`, `chat.js`, `styles.css`,
+  `vendor/`). A session sidebar; one chat view or `xterm.js` terminal per
+  session; switching shows the active session's view.
 - Sessions live in the **shared** Claude store — `~/.claude/projects/<cwd with
   '/' and '.' turned into '-'>/<session-id>.jsonl` — so `claude --resume <id>`,
   Mandor, and the real CLI all see the same sessions. Session discovery (for the
@@ -110,10 +112,15 @@ auto-update.
 3. **Keep only the active view heavy in the DOM.** One xterm instance per
    session, but only the active terminal attached/visible; detach/hide inactive
    ones so switching stays cheap.
-4. **Interactive is the whole point.** Interactive `claude` in a PTY handles
-   permissions, slash commands, and `--remote-control` natively — there is no
-   need for an in-process permission server or stream-json parsing. Don't
-   reimplement what the CLI already does.
+4. **Two session kinds; the terminal is the fallback.** New sessions default to
+   the **chat view** (`chat.rs` + `ui/chat.js`): `claude -p` over stream-json,
+   with permissions answered through `--permission-prompt-tool stdio`. It
+   depends on the stream-json protocol, which the CLI can change without
+   notice, so the **terminal kind** (interactive `claude` in a PTY, full CLI
+   fidelity) must keep working: a setting switches the default back, and any
+   session can switch kinds from its menu. Terminal-only for now: incognito.
+   In the chat view, don't reimplement CLI behaviour that stream-json already
+   exposes; for anything it can't express, the terminal is the answer.
 5. **Reconnect on reload.** On a webview reload the Rust backend and its PTYs
    survive; reconnect the frontend to running PTYs (reuse the session id so
    events keep routing) rather than rebuilding cold.

@@ -3,6 +3,8 @@
 // (a browser tab reached through webserver.rs, over a tunnel) `invoke`/`listen`
 // are re-implemented over fetch()/WebSocket with the identical call shape, so
 // every line below this point — the whole app — is unaware which one it's on.
+import { ChatView } from "./chat.js";
+
 const IS_REMOTE = !window.__TAURI__;
 let invoke, listen, appWindow, uploadFile;
 
@@ -232,6 +234,7 @@ let settings = {
   bellSoundFile: "", // custom sound file path; "" = built-in synth beep
   resumeOnStart: false, // after a full restart, resume all sessions (staggered)
   remoteByDefault: false,
+  chatByDefault: true, // new sessions open in chat view; terminal is the fallback
   suspendIdle: false, // auto-suspend sessions idle this long, freeing their memory
   suspendIdleHours: 3,
   customThemes: [],
@@ -697,6 +700,7 @@ function persist() {
       id: s.id,
       cwd: s.cwd,
       name: s.name,
+      kind: s.kind,
       groupId: s.groupId ?? null,
       wantRemote: !!s.wantRemote,
       suspended: !!s.suspended, // stay dormant across restart, don't auto-resume
@@ -890,6 +894,7 @@ function migrateLegacyStore() {
 // store (persist() excludes them) so they're untouched by this reconciliation.
 function reconcileSessionsFromStore(remoteList) {
   const remoteIds = new Set(remoteList.map((r) => r.id));
+  let viewSwitched = false;
   for (const rec of remoteList) {
     const s = sessions.get(rec.id);
     if (!s) {
@@ -908,7 +913,26 @@ function reconcileSessionsFromStore(remoteList) {
     s.pr = rec.pr || s.pr || null;
     // A session suspended on ANOTHER client has no PTY anywhere — reflect that
     // here too, but never wake a session THIS client currently has live.
-    if (rec.suspended && !s.live) s.suspended = true;
+    // Its pty-exit usually lands first and marks it exited; undo that, and clear
+    // the "[claude exited]" line, since resuming replays the transcript anyway.
+    if (rec.suspended && !s.live && (!s.suspended || s.exited)) {
+      s.suspended = true;
+      s.exited = false;
+      if (s.term) s.term.reset();
+    }
+    const kind = rec.kind === "chat" ? "chat" : "terminal";
+    if (kind !== s.kind && !s.incognito) {
+      // Switched view on another client: this view belongs to the old process.
+      if (s.term) s.term.dispose();
+      if (s.el) s.el.remove();
+      s.term = null;
+      s.el = null;
+      s.kind = kind;
+      s.live = false;
+      s.exited = false;
+      s.ptyStartedAt = undefined;
+      viewSwitched = true;
+    }
   }
   for (const id of [...sessionOrder]) {
     const s = sessions.get(id);
@@ -923,6 +947,9 @@ function reconcileSessionsFromStore(remoteList) {
     dropFromSplit(id);
     if (activeId === id) activeId = pickNextActive(id);
   }
+  // The switching client saves only once the new process is up; adopt it now
+  // rather than on the next poll (the desktop window has none).
+  if (viewSwitched && !POPOUT) syncRemoteLiveState();
 }
 
 function addRecentDir(dir) {
@@ -1256,7 +1283,7 @@ function buildRow(s) {
   name.className = "s-name";
   name.textContent = s.name + (s.exited ? " (exited)" : "");
   const cwdLine = !s.live && !s.exited ? `${s.cwd} — click to resume` : s.cwd;
-  name.title = `${cwdLine}\nsession: ${s.id}`;
+  name.title = `${s.name}\n${cwdLine}\nsession: ${s.id}`;
   const close = document.createElement("span");
   close.className = "s-close";
   close.textContent = "✕";
@@ -2010,10 +2037,13 @@ function openContextMenu(e, kind, id) {
       items.push({
         label: "Enable remote control",
         run: () =>
-          invoke("write_pty", { id, data: "/remote-control\r" }).catch(
-            () => {},
-          ),
+          (s.kind === "chat"
+            ? chatControl(s, { subtype: "remote_control", enabled: true })
+            : invoke("write_pty", { id, data: "/remote-control\r" })
+          ).catch(() => {}),
       });
+    }
+    if (s.live && s.kind !== "chat") {
       // A live session's PTY size is driven by whichever client last resized
       // it — see resize_pty/claim_control. If another client's window has been
       // driving it, force this client's actual current size through
@@ -2049,6 +2079,13 @@ function openContextMenu(e, kind, id) {
       label: s.live ? "Restart session" : "Start session",
       run: () => restartSession(id),
     });
+    if (!s.incognito) {
+      items.push({
+        label:
+          s.kind === "chat" ? "Switch to terminal view" : "Switch to chat view",
+        run: () => switchView(id),
+      });
+    }
     if (!s.incognito) {
       items.push({
         label: "Never auto-suspend",
@@ -2232,12 +2269,15 @@ window.addEventListener("blur", closeContextMenu);
 
 // --- session lifecycle ---
 
+const defaultKind = () => (settings.chatByDefault ? "chat" : "terminal");
+
 // Register a session record (no terminal, no PTY yet).
 function addSession(rec) {
   const s = {
     id: rec.id,
     cwd: rec.cwd,
     name: rec.name || baseName(rec.cwd),
+    kind: rec.kind === "chat" ? "chat" : "terminal", // chat: stream-json view (chat.js)
     groupId: rec.groupId ?? null,
     spawnMode: rec.spawnMode || "resume", // how to spawn when materialized
     wantWorktree: !!rec.wantWorktree,
@@ -2472,8 +2512,110 @@ function setupSelectionAutoscroll(s, el) {
   });
 }
 
+// Pane chrome (only shown in split view via CSS): a name label and a ✕ that
+// removes the pane from the split without closing the session. Clicking anywhere
+// in the host focuses that pane.
+function addPaneChrome(s, el) {
+  const paneLabel = document.createElement("span");
+  paneLabel.className = "pane-label";
+  paneLabel.textContent = s.name;
+  const paneClose = document.createElement("button");
+  paneClose.type = "button";
+  paneClose.className = "pane-close";
+  paneClose.textContent = "✕";
+  paneClose.title = "Remove from split (keeps the session running)";
+  paneClose.addEventListener("mousedown", (e) => e.stopPropagation());
+  paneClose.addEventListener("click", (e) => {
+    e.stopPropagation();
+    removeFromSplit(s.id);
+  });
+  el.append(paneLabel, paneClose);
+  el.addEventListener("mousedown", () => {
+    if (viewMode === "split" && activeId !== s.id) setFocusedPane(s.id);
+  });
+}
+
+function chatControl(s, request) {
+  return invoke("chat_control", { id: s.id, request });
+}
+
+function chatSend(s, text, images) {
+  if (!s.live) return s.term?.note("Session isn't running.", "error");
+  s.lastActivityMs = Date.now();
+  invoke("chat_send", { id: s.id, text, images }).catch((e) =>
+    s.term?.note(`Couldn't send: ${e}`, "error"),
+  );
+}
+
+// A chat session's stand-in for attachTerminal: a ChatView in s.term, which
+// covers the slice of the terminal interface the shared plumbing uses.
+function attachChat(s) {
+  const el = document.createElement("div");
+  el.className = "terminal-host chat-host";
+  el.style.display = "none";
+  termsEl.appendChild(el);
+  const report = (e) => s.term?.note(`Error: ${e}`, "error");
+  s.term = new ChatView(el, {
+    cwd: s.cwd,
+    model: s.wantModel,
+    hooks: {
+      send: (text, images) => chatSend(s, text, images),
+      bash: (command) => {
+        if (!s.live) return s.term?.note("Session isn't running.", "error");
+        invoke("chat_bash", { id: s.id, command }).catch(report);
+      },
+      interrupt: () => chatControl(s, { subtype: "interrupt" }).catch(report),
+      control: (request) => chatControl(s, request).catch(report),
+      copy: (text) => copyWithFeedback(text),
+      location: () => invoke("chat_location", { id: s.id, cwd: s.cwd }),
+      answer: (requestId, response) =>
+        invoke("chat_permission", { id: s.id, requestId, response }).catch(
+          report,
+        ),
+      openUrl: (url) =>
+        IS_REMOTE
+          ? window.open(url, "_blank", "noopener")
+          : invoke("open_url", { url }).catch(report),
+    },
+  });
+  s.fit = { fit() {} };
+  s.search = s.term.search;
+  s.search.onDidChangeResults((r) => showFindResults(s, r));
+  s.el = el;
+  s.ligatureJoinerId = null;
+  addPaneChrome(s, el);
+}
+
+// Rebuild a chat view from the transcript (before this process) plus the
+// backend's log of this process's events. Events arriving meanwhile are held
+// and de-duplicated by seq; partial stream events can't be, so they're dropped.
+async function syncChat(s) {
+  const view = s.term;
+  if (s.kind !== "chat" || !view) return;
+  s.chatBuffer = [];
+  try {
+    const history = await invoke("chat_history", {
+      id: s.id,
+      profileId: PROFILE_ID,
+    });
+    const snap = await invoke("chat_snapshot", { id: s.id });
+    if (s.term !== view) return;
+    view.reset();
+    view.loadHistory(history);
+    view.applySnapshot(snap);
+    view.applyEvents(s.chatBuffer.filter((ev) => ev.type !== "stream_event"));
+  } catch (e) {
+    view.note(`Couldn't load the conversation: ${e}`, "error");
+  } finally {
+    s.chatBuffer = null;
+  }
+  s.working = view.busy;
+  refreshBadge(s);
+}
+
 function attachTerminal(s) {
   if (s.term) return;
+  if (s.kind === "chat") return attachChat(s);
   const el = document.createElement("div");
   el.className = "terminal-host";
   if (ligaturesOn()) el.classList.add("ligatures");
@@ -2531,26 +2673,7 @@ function attachTerminal(s) {
       term.selectLines(row, row);
     });
   }
-  // Pane chrome (only shown in split view via CSS): a name label and a ✕ that
-  // removes the pane from the split without closing the session. Clicking anywhere
-  // in the host focuses that pane.
-  const paneLabel = document.createElement("span");
-  paneLabel.className = "pane-label";
-  paneLabel.textContent = s.name;
-  const paneClose = document.createElement("button");
-  paneClose.type = "button";
-  paneClose.className = "pane-close";
-  paneClose.textContent = "✕";
-  paneClose.title = "Remove from split (keeps the session running)";
-  paneClose.addEventListener("mousedown", (e) => e.stopPropagation());
-  paneClose.addEventListener("click", (e) => {
-    e.stopPropagation();
-    removeFromSplit(s.id);
-  });
-  el.append(paneLabel, paneClose);
-  el.addEventListener("mousedown", () => {
-    if (viewMode === "split" && activeId !== s.id) setFocusedPane(s.id);
-  });
+  addPaneChrome(s, el);
   // Let app shortcuts reach the document handler instead of the PTY:
   // Ctrl/Cmd + , = - _  and  Ctrl/Cmd+Shift+F (find in session).
   // Written to xterm's contract (false = don't handle); ghostty-web's is the
@@ -2595,17 +2718,7 @@ function attachTerminal(s) {
   term.attachCustomKeyEventHandler(
     ghostty ? (ev) => !keyHandler(ev) : keyHandler,
   );
-  search?.onDidChangeResults((r) => {
-    if (s.id !== activeId) return;
-    if (!r || r.resultCount === 0) {
-      findCount.textContent = findInput.value ? "no results" : "";
-    } else {
-      findCount.textContent =
-        r.resultIndex >= 0
-          ? `${r.resultIndex + 1}/${r.resultCount}`
-          : `${r.resultCount} found`;
-    }
-  });
+  search?.onDidChangeResults((r) => showFindResults(s, r));
   s.term = term;
   s.fit = fit;
   s.search = search;
@@ -2803,23 +2916,16 @@ function markWorking(s, len = 0) {
 let bellAudioCtx = null;
 let bellBuffer = null; // decoded AudioBuffer of the current bell sound
 let bellBytes = null; // raw encoded bytes; decoded once a gesture-created ctx exists
-let bellKeepAlive = null; // silent source holding the output sink open
+let bellIdleTimer = null;
 
-// Some audio backends (notably the WSLg PulseAudio-over-RDP bridge) power the
-// output sink down when it goes idle and pop it back up for the next sound —
-// heard as a "crack" right before/after the bell. A permanent zero-gain source
-// keeps the sink open so it never power-cycles. Harmless on native backends
-// (the sink stays open there regardless). Started once, under a user gesture.
-function startBellKeepAlive() {
-  if (!bellAudioCtx || bellKeepAlive) return;
-  try {
-    const osc = bellAudioCtx.createOscillator();
-    const gain = bellAudioCtx.createGain();
-    gain.gain.value = 0;
-    osc.connect(gain).connect(bellAudioCtx.destination);
-    osc.start();
-    bellKeepAlive = osc; // retain a ref so it isn't garbage-collected
-  } catch {}
+// A running AudioContext costs CPU even when silent, so suspend it between
+// sounds. Once created under a gesture, it resumes without one.
+function suspendAudioAfter(secs) {
+  clearTimeout(bellIdleTimer);
+  bellIdleTimer = setTimeout(
+    () => bellAudioCtx?.suspend().catch(() => {}),
+    (secs + 1) * 1000,
+  );
 }
 
 function ensureAudioCtx() {
@@ -2845,12 +2951,15 @@ async function decodeBell() {
 // windows even after resume(). So we create it lazily HERE, on the first real
 // interaction, then resume it and decode the sound. (This is why a fresh profile
 // window was fully silent: its context had been built during startup.)
+let audioUnlocked = false;
 function unlockAudio() {
+  if (audioUnlocked) return;
+  audioUnlocked = true;
   const ctx = ensureAudioCtx(); // born inside this gesture
   if (!ctx) return;
   if (ctx.state === "suspended") ctx.resume().catch(() => {});
   decodeBell();
-  startBellKeepAlive();
+  suspendAudioAfter(0);
 }
 for (const ev of ["pointerdown", "keydown"])
   window.addEventListener(ev, unlockAudio, { capture: true, passive: true });
@@ -2897,6 +3006,7 @@ function synthBeep() {
     osc.connect(gain).connect(ctx.destination);
     osc.start(t);
     osc.stop(t + 0.24);
+    suspendAudioAfter(0.24);
   } catch {
     /* audio unavailable — ignore */
   }
@@ -2922,6 +3032,7 @@ function playBellSound() {
       gain.gain.linearRampToValueAtTime(0.0001, t + dur);
       src.connect(gain).connect(ctx.destination);
       src.start(t);
+      suspendAudioAfter(dur);
       return;
     } catch {
       /* fall through to synth beep */
@@ -2981,6 +3092,7 @@ function notifyAttention(s) {
 // (so it's resumable later); otherwise resume the existing conversation.
 async function spawnSession(s) {
   if (s.live) return;
+  if (s.kind === "chat") return spawnChat(s);
   s.suspending = false;
   s.suspended = false;
   s.lastActivityMs = Date.now();
@@ -3031,6 +3143,54 @@ async function spawnSession(s) {
   renderSessionList();
 }
 
+async function spawnChat(s) {
+  s.suspending = false;
+  s.suspended = false;
+  s.exited = false;
+  s.lastActivityMs = Date.now();
+  s.live = true;
+  const args = {
+    id: s.id,
+    cwd: s.cwd,
+    resume: null,
+    sessionId: null,
+    name: null,
+    worktree: false,
+    model: null,
+    profileId: PROFILE_ID,
+    yolo: !!s.wantYolo,
+    prompt: null,
+  };
+  if (s.spawnMode === "new") {
+    args.sessionId = s.id;
+    args.name = s.name;
+    args.worktree = s.wantWorktree;
+    args.model = s.wantModel || null;
+    args.prompt = s.wantPrompt || null;
+    s.wantPrompt = null;
+  } else {
+    args.resume = s.id;
+  }
+  s.spawnMode = "resume";
+  s.spawning = true;
+  try {
+    await invoke("open_chat", args);
+    await syncChat(s);
+    // Unlike a terminal session, this works on resume too.
+    if (s.wantRemote)
+      chatControl(s, { subtype: "remote_control", enabled: true }).catch(
+        () => {},
+      );
+  } catch (e) {
+    s.term.note(`Failed to start claude: ${e}`, "error");
+    s.exited = true;
+    s.live = false;
+  } finally {
+    s.spawning = false;
+  }
+  renderSessionList();
+}
+
 // The session terminals to show right now: in split mode the tiled panes, else
 // just the active one. Filtered to sessions that still exist.
 function visibleIds() {
@@ -3047,6 +3207,11 @@ function visibleIds() {
 // Shows/hides each terminal-host, marks the focused pane, and fits every visible
 // terminal (fit() → term.onResize → resize_pty, so the PTY tracks its pane size).
 function renderView() {
+  document.body.classList.toggle(
+    "active-chat",
+    sessions.get(activeId)?.kind === "chat",
+  );
+  if (!activeId) document.body.classList.add("mobile-list");
   const visible = visibleIds();
   const split = viewMode === "split" && visible.length > 1;
   termsEl.classList.toggle("split", split);
@@ -3205,9 +3370,11 @@ function setFocusedPane(id) {
   persist();
 }
 
-function setActive(id) {
+// `stayInList`: a session picked for the user (e.g. after closing the active
+// one) doesn't take a phone off the session list.
+function setActive(id, stayInList = false) {
   const s = sessions.get(id);
-  setDrawerOpen(false);
+  if (!stayInList) showMobileList(false);
   // In split view: focusing a tiled session just moves the highlight; selecting a
   // session that isn't tiled leaves split view for the normal single view.
   if (viewMode === "split" && splitIds.includes(id)) {
@@ -3292,6 +3459,7 @@ function startSession(cwd, opts = {}) {
     cwd,
     name: opts.name,
     groupId: "groupId" in opts ? opts.groupId : autoGroupFor(cwd),
+    kind: opts.kind,
     spawnMode: isResume ? "resume" : "new",
     wantWorktree: opts.worktree,
     wantModel: opts.model,
@@ -3334,7 +3502,7 @@ function popOutSession(id) {
   dropFromSplit(id);
   if (wasActive && activeId === id) {
     const next = pickNextActive(id);
-    if (next) setActive(next);
+    if (next) setActive(next, true);
     else {
       activeId = null;
       updateTitle();
@@ -3349,12 +3517,23 @@ function popOutSession(id) {
   }
 }
 
+function closeBackend(s) {
+  return invoke(s.kind === "chat" ? "close_chat" : "close_pty", { id: s.id });
+}
+
+// Live terminal and chat sessions alike, chats tagged kind "chat".
+async function runningSessions(call = invoke) {
+  const ptys = await call("running_ptys");
+  const chats = await call("running_chats");
+  return [...ptys, ...chats.map((c) => ({ ...c, kind: "chat" }))];
+}
+
 async function closeSession(id) {
   const s = sessions.get(id);
   if (!s) return;
   if (s.live) {
     try {
-      await invoke("close_pty", { id });
+      await closeBackend(s);
     } catch (e) {
       console.error(e);
     }
@@ -3370,7 +3549,7 @@ async function closeSession(id) {
   if (wasActive && activeId === id) {
     activeId = null;
     const next = pickNextActive(id);
-    if (next) setActive(next);
+    if (next) setActive(next, true);
     else {
       emptyEl.style.display = sessions.size ? "none" : "flex";
       updateTitle();
@@ -3423,7 +3602,7 @@ async function restartSession(id) {
   if (s.live) {
     s.suspending = true; // an intentional close, not a crash
     try {
-      await invoke("close_pty", { id });
+      await closeBackend(s);
     } catch (e) {
       console.error(e);
     }
@@ -3439,6 +3618,48 @@ async function restartSession(id) {
   persist();
 }
 
+// Reopen a session in the other view (terminal <-> chat), resuming the same
+// transcript. The old process must be gone first: two processes resuming one
+// transcript would corrupt it, so the backend refuses to start the second.
+async function switchView(id) {
+  const s = sessions.get(id);
+  if (!s || s.incognito) return;
+  const wasLive = s.live;
+  if (wasLive) {
+    s.suspending = true; // an intentional close, not a crash
+    s.spawning = true; // keep syncRemoteLiveState off it until the respawn
+    try {
+      await closeBackend(s);
+    } catch (e) {
+      console.error(e);
+    }
+    s.live = false;
+    await waitUntilStopped(id);
+  }
+  if (s.term) s.term.dispose();
+  if (s.el) s.el.remove();
+  s.term = null;
+  s.el = null;
+  s.kind = s.kind === "chat" ? "terminal" : "chat";
+  s.exited = false;
+  if (wasLive || visibleIds().includes(id)) {
+    attachTerminal(s);
+    renderView();
+    s.fit.fit(); // size before spawn so a PTY opens at the pane's dimensions
+    await spawnSession(s);
+  }
+  renderSessionList();
+  persist();
+}
+
+async function waitUntilStopped(id) {
+  for (let i = 0; i < 50; i++) {
+    const running = await runningSessions().catch(() => []);
+    if (!running.some((r) => r.id === id)) return;
+    await sleep(100);
+  }
+}
+
 // Suspend a session: kill its live `claude` (reclaiming ~250 MB) but keep it as a
 // cold, resumable entry in the sidebar. Clicking it re-materializes via --resume,
 // exactly like a session restored after a restart — the conversation history
@@ -3449,7 +3670,7 @@ async function suspendSession(id) {
   if (!canSuspend(s)) return;
   s.suspending = true; // tell the pty-exit handler this close is intentional
   try {
-    await invoke("close_pty", { id });
+    await closeBackend(s);
   } catch (e) {
     console.error(e);
   }
@@ -3472,7 +3693,7 @@ async function suspendSession(id) {
   if (wasActive && activeId === id) {
     activeId = null;
     const next = pickNextActive(id);
-    if (next) setActive(next);
+    if (next) setActive(next, true);
     else {
       emptyEl.style.display = sessions.size ? "none" : "flex";
       updateTitle();
@@ -3503,7 +3724,7 @@ setInterval(async () => {
   // happened on another client) or, for a session it just reconnected to,
   // never seeded at all.
   try {
-    const running = await invoke("running_ptys");
+    const running = await runningSessions();
     for (const r of running) {
       const s = sessions.get(r.id);
       if (s) s.lastActivityMs = Date.now() - r.idleMs;
@@ -3550,7 +3771,7 @@ async function restore() {
   applySidebarCollapsed();
   updateFilterButtons();
   applySettings();
-  let running = await invokeWithRetry("running_ptys");
+  let running = await runningSessions(invokeWithRetry);
   // Each window owns its own sessions; running_ptys is global across windows, so
   // reconnect only to PTYs belonging to this window's profile.
   running = running.filter((r) => (r.profileId ?? null) === PROFILE_ID);
@@ -3562,9 +3783,17 @@ async function restore() {
   const idleMsById = new Map(running.map((r) => [r.id, r.idleMs]));
   const startedAtById = new Map(running.map((r) => [r.id, r.startedAtMs]));
 
-  for (const rec of savedSessions) {
+  // Chat became the default view: move saved terminal sessions over once. A live
+  // terminal (webview reload) keeps its view until the next full restart.
+  const migrateToChat = settings.chatByDefault && !settings.chatMigrated;
+  let liveTerminals = false;
+  for (let rec of savedSessions) {
     if (sessions.has(rec.id)) continue;
     const live = liveIds.has(rec.id);
+    if (migrateToChat && rec.kind !== "chat" && !rec.incognito) {
+      if (live) liveTerminals = true;
+      else rec = { ...rec, kind: "chat" };
+    }
     // A suspended session's PTY was killed, so it won't be live; if one somehow
     // reconnected as live, it isn't suspended anymore.
     addSession({
@@ -3574,13 +3803,15 @@ async function restore() {
       suspended: !!rec.suspended && !live,
     });
   }
+  if (migrateToChat && !liveTerminals) settings.chatMigrated = true;
   // Live PTYs missing from storage: incognito ones (never persisted), or after a
   // storage wipe while the backend survived.
-  for (const { id, cwd, incognito } of running) {
+  for (const { id, cwd, incognito, kind } of running) {
     if (sessions.has(id)) continue;
     addSession({
       id,
       cwd,
+      kind,
       name: baseName(cwd),
       groupId: autoGroupFor(cwd),
       spawnMode: "resume",
@@ -3594,7 +3825,8 @@ async function restore() {
     const s = sessions.get(id);
     if (s.live && !s.term) {
       attachTerminal(s);
-      s.needsRepaint = true;
+      if (s.kind === "chat") syncChat(s);
+      else s.needsRepaint = true;
       s.warmUntil = Date.now() + BELL_WARMUP_MS; // reconnect repaint burst isn't a real turn
       if (idleMsById.has(id)) {
         s.lastActivityMs = Date.now() - idleMsById.get(id);
@@ -3623,7 +3855,10 @@ async function restore() {
       return s && !s.suspended;
     });
   if (first) setActive(first);
-  else updateTitle(); // no session (or all suspended) — still show the app name
+  else {
+    updateTitle(); // no session (or all suspended): still show the app name
+    showMobileList(true);
+  }
   // Restore a split layout — but only for panes whose PTY is live (reconnected).
   // Don't auto-spawn cold/suspended members; the user re-tiles those deliberately.
   if (savedViewMode === "split") {
@@ -3662,7 +3897,7 @@ async function syncRemoteLiveState() {
   try {
     let running;
     try {
-      running = await invoke("running_ptys");
+      running = await runningSessions();
     } catch {
       setConnected(false);
       return;
@@ -3685,6 +3920,12 @@ async function syncRemoteLiveState() {
       s.warmUntil = Date.now() + BELL_WARMUP_MS; // replay isn't a real turn
       if (s.term) s.term.reset();
       else attachTerminal(s);
+      if (s.kind === "chat") {
+        if (visibleIds().includes(s.id)) renderView();
+        syncChat(s);
+        changed = true;
+        return;
+      }
       s.needsRepaint = true;
       if (s.id === activeId) {
         renderView();
@@ -3697,9 +3938,11 @@ async function syncRemoteLiveState() {
     // Sessions unknown here are deliberately ignored: persisted ones reach this
     // tab as cold pills via store-update (and are adopted on the next pass),
     // and incognito ones are never shared between clients.
-    for (const { id, idleMs, startedAtMs } of running) {
+    for (const { id, idleMs, startedAtMs, kind } of running) {
       const s = sessions.get(id);
       if (!s || s.spawning) continue;
+      // Mid view switch: the store hasn't told this client the new kind yet.
+      if ((kind === "chat") !== (s.kind === "chat")) continue;
       if (!s.live) adopt(s, startedAtMs, idleMs);
       else if (s.ptyStartedAt === undefined) s.ptyStartedAt = startedAtMs;
       else if (s.ptyStartedAt !== startedAtMs) adopt(s, startedAtMs, idleMs);
@@ -3724,10 +3967,11 @@ if (IS_REMOTE && !POPOUT) setInterval(syncRemoteLiveState, 3000);
 // Pop-out window: render just the one session, reconnected to its running PTY.
 async function runPopout() {
   applySettings();
-  const running = await invokeWithRetry("running_ptys");
+  const running = await runningSessions(invokeWithRetry);
   const info = running.find((r) => r.id === POPOUT_ID);
   const s = addSession({
     id: POPOUT_ID,
+    kind: info?.kind,
     cwd: info ? info.cwd : "",
     name: info ? baseName(info.cwd) : "session",
     groupId: null,
@@ -3736,6 +3980,7 @@ async function runPopout() {
   });
   attachTerminal(s);
   setActive(POPOUT_ID);
+  if (s.live) syncChat(s);
 }
 
 // --- PTY event routing ---
@@ -3751,10 +3996,47 @@ listen("pty-exit", ({ payload }) => {
   const s = sessions.get(payload.id);
   if (!s || s.exited) return;
   if (s.suspending) return; // intentional suspend — suspendSession sets the cold state
+  if (s.suspended) return; // suspended on another client, whose update came first
   s.exited = true;
   s.live = false;
   renderSessionList();
   if (s.term) s.term.write("\r\n\x1b[90m[claude exited]\x1b[0m\r\n");
+});
+
+// --- chat event routing (chat.rs) ---
+listen("chat-event", ({ payload }) => {
+  const s = sessions.get(payload.id);
+  if (!s || s.kind !== "chat" || !s.term) return;
+  if (s.chatBuffer) {
+    s.chatBuffer.push(...payload.events);
+    return;
+  }
+  s.term.applyEvents(payload.events);
+  if (POPOUT) return;
+  s.lastActivityMs = Date.now();
+  // A finished turn or a permission prompt is what the terminal bell marks.
+  const needsYou = payload.events.some(
+    (ev) =>
+      ev.type === "result" ||
+      (ev.type === "control_request" && ev.request?.subtype === "can_use_tool"),
+  );
+  if (needsYou) onBell(s);
+  else if (s.term.busy && !s.working) {
+    s.working = true;
+    s.attention = false;
+    refreshBadge(s);
+  }
+});
+
+listen("chat-exit", ({ payload }) => {
+  const s = sessions.get(payload.id);
+  if (!s || s.exited || s.suspending) return;
+  if (s.suspended) return; // suspended on another client, whose update came first
+  s.exited = true;
+  s.live = false;
+  s.working = false;
+  s.term?.markEnded();
+  renderSessionList();
 });
 
 // --- session tools (mcp.rs) ---
@@ -3882,6 +4164,7 @@ const sessionTools = {
       cwd,
       name: fullName,
       groupId: g ? g.id : autoGroupFor(cwd),
+      kind: defaultKind(),
       spawnMode: "new",
       wantWorktree: worktree,
       wantModel: a.model || g?.model || "",
@@ -3968,6 +4251,12 @@ const sessionTools = {
     const text =
       `[Mandor: message from session "${me?.name ?? caller}" (id ${caller}); ` +
       `reply with send_message]\n${message}`;
+    if (target.kind === "chat") {
+      await invoke("chat_send", { id: target.id, text });
+      return status === "working"
+        ? `Sent to "${target.name}". It was busy, so claude queued the message.`
+        : `Sent to "${target.name}".`;
+    }
     // As a paste, so newlines don't submit early; then Enter on its own, which
     // claude would otherwise take as part of the paste.
     if (target.term) target.term.paste(text);
@@ -4014,7 +4303,11 @@ const sessionTools = {
     const lines = Math.min(Math.max(Math.round(Number(a.lines)) || 80, 1), 400);
     const status = sessionStatus(target);
     const screen =
-      target.live && target.term ? screenText(target.term, lines) : null;
+      !target.live || !target.term
+        ? null
+        : target.kind === "chat"
+          ? target.term.text(lines)
+          : screenText(target.term, lines);
     if (screen)
       return `"${target.name}" is ${status}. Its last ${lines} terminal lines:\n\n${screen}`;
     const tail = await invoke("session_tail", {
@@ -4136,10 +4429,20 @@ const nsWorktree = document.getElementById("ns-worktree");
 const nsRemote = document.getElementById("ns-remote");
 const nsIncognito = document.getElementById("ns-incognito");
 const nsYolo = document.getElementById("ns-yolo");
+const nsChat = document.getElementById("ns-chat");
+// Incognito needs a terminal session: its isolated config dir isn't wired up
+// for chat. Picking one unpicks the other.
+nsChat.addEventListener("change", () => {
+  if (nsChat.checked && nsIncognito.checked) {
+    nsIncognito.checked = false;
+    nsIncognito.dispatchEvent(new Event("change"));
+  }
+});
 // Incognito shouldn't broadcast to the Claude app by default — turning it on
 // clears remote control; turning it off restores the configured default. Either
 // way the user can still toggle remote control manually afterward.
 nsIncognito.addEventListener("change", () => {
+  if (nsIncognito.checked) nsChat.checked = false;
   nsRemote.checked = nsIncognito.checked ? false : !!settings.remoteByDefault;
 });
 const nsCwdLabel = document.getElementById("ns-cwd-label");
@@ -4320,7 +4623,7 @@ function renderNsExisting() {
     }
     li.addEventListener("click", () => {
       closeNewModal();
-      startSession(s.cwd, { resume: s.id, name: s.name });
+      startSession(s.cwd, { resume: s.id, name: s.name, kind: defaultKind() });
     });
     nsExistingList.appendChild(li);
   }
@@ -4424,6 +4727,7 @@ function openNewSession(presetGroupId = null) {
   nsRemote.checked = !!settings.remoteByDefault;
   nsIncognito.checked = false;
   nsYolo.checked = false; // never sticky: opting out of permissions is deliberate
+  nsChat.checked = !!settings.chatByDefault;
   setCwdLabel();
   setGroupLabel();
   setModelLabel();
@@ -4466,8 +4770,10 @@ async function createFromModal() {
   const remoteControl = nsRemote.checked;
   const incognito = nsIncognito.checked;
   const yolo = nsYolo.checked;
+  const kind = nsChat.checked ? "chat" : "terminal";
   closeNewModal();
   startSession(cwd, {
+    kind,
     name,
     groupId,
     worktree,
@@ -4543,7 +4849,7 @@ function renderResume(query) {
     li.append(folder, path, preview);
     li.addEventListener("click", () => {
       closeResume();
-      startSession(s.cwd, { resume: s.id, name: s.name });
+      startSession(s.cwd, { resume: s.id, name: s.name, kind: defaultKind() });
     });
     resumeList.appendChild(li);
   }
@@ -4608,7 +4914,9 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.ctrlKey || e.metaKey) {
-    if (e.shiftKey && (e.key === "F" || e.key === "f")) {
+    const findKey = e.key === "F" || e.key === "f";
+    // A chat view has no terminal to pass plain Ctrl+F to.
+    if (findKey && (e.shiftKey || sessions.get(activeId)?.kind === "chat")) {
       e.preventDefault();
       openFind();
       return;
@@ -4849,6 +5157,11 @@ appWindow.onDragDropEvent((event) => {
   dropOverlay.hidden = true; // drop / leave / cancel
   if (p.type !== "drop" || !Array.isArray(p.paths) || !p.paths.length) return;
   if (!activeId) return;
+  const s = sessions.get(activeId);
+  if (s?.kind === "chat") {
+    s.term?.paste(pathsToTerminalText(p.paths));
+    return;
+  }
   invoke("write_pty", {
     id: activeId,
     data: pathsToTerminalText(p.paths),
@@ -4900,6 +5213,14 @@ async function uploadAndInsert(fileList) {
   }
   if (failures.length) showToast(failures.join("; "), true, 6000);
   else showToast(`Added ${paths.length} file${paths.length > 1 ? "s" : ""}`);
+}
+
+// A chat view attaches images itself; everything else uploads as a path.
+function uploadOrAttach(fileList) {
+  const s = sessions.get(activeId);
+  const rest =
+    s?.kind === "chat" && s.term ? s.term.addImages(fileList) : [...fileList];
+  if (rest.length) uploadAndInsert(rest);
 }
 
 // A phone has no way to paste into the terminal: xterm's input is an off-screen
@@ -4955,6 +5276,11 @@ function keybarSend(key) {
   if (key === "paste") return requestPaste();
   const s = sessions.get(activeId);
   if (!s?.live || !s.term) return;
+  if (s.kind === "chat") {
+    if (key === "esc" || key === "ctrlc") s.term.hooks.interrupt();
+    else if (key === "newline") s.term.paste("\n");
+    return;
+  }
   const data =
     key in KEYBAR_ARROWS
       ? (s.term.modes?.applicationCursorKeysMode ? "\x1bO" : "\x1b[") +
@@ -5073,6 +5399,9 @@ if (IS_REMOTE) {
   // keyboard; size the window to the visible part so the key bar and input line
   // sit above it. Skipped while pinch-zoomed, where the visible part is smaller
   // on purpose.
+  // iOS ignores user-scalable=no in the viewport meta; this blocks pinch.
+  document.addEventListener("gesturestart", (e) => e.preventDefault());
+
   const vv = window.visualViewport;
   if (vv) {
     const syncHeight = () => {
@@ -5089,7 +5418,7 @@ if (IS_REMOTE) {
   uploadBtn.hidden = false;
   uploadBtn.addEventListener("click", () => uploadInput.click());
   uploadInput.addEventListener("change", () => {
-    uploadAndInsert(uploadInput.files);
+    uploadOrAttach(uploadInput.files);
     uploadInput.value = "";
   });
 
@@ -5101,7 +5430,7 @@ if (IS_REMOTE) {
       if (!e.clipboardData?.files.length) return;
       e.preventDefault();
       e.stopPropagation();
-      uploadAndInsert(e.clipboardData.files);
+      uploadOrAttach(e.clipboardData.files);
     },
     true,
   );
@@ -5119,7 +5448,7 @@ if (IS_REMOTE) {
     if (!hasFiles(e)) return;
     e.preventDefault();
     dropOverlay.hidden = true;
-    uploadAndInsert(e.dataTransfer.files);
+    uploadOrAttach(e.dataTransfer.files);
   });
 }
 
@@ -5241,18 +5570,29 @@ document.getElementById("close-confirm").addEventListener("click", () => {
 });
 
 // --- sidebar collapse ---
-// On a narrow screen the sidebar is an overlay drawer instead, so the terminal
-// keeps the full width; the saved desktop collapse state is left alone.
+// On a narrow screen the sidebar and the session are separate full-screen
+// views; the saved desktop collapse state is left alone. Opening a session from
+// the list adds a history entry, so the phone's back gesture returns to it.
 const narrowQuery = matchMedia("(max-width: 700px)");
-function setDrawerOpen(open) {
-  document.body.classList.toggle("drawer-open", open);
+function showMobileList(show) {
+  const body = document.body;
+  if (show === body.classList.contains("mobile-list")) return;
+  if (!show && narrowQuery.matches) history.pushState({ mandorSession: 1 }, "");
+  body.classList.toggle("mobile-list", show);
 }
+function backToMobileList() {
+  if (history.state?.mandorSession) history.back();
+  else showMobileList(true);
+}
+addEventListener("popstate", () => {
+  if (narrowQuery.matches) showMobileList(true);
+});
 
 function applySidebarCollapsed() {
   document.body.classList.toggle("sidebar-collapsed", sidebarCollapsed);
   const btn = document.getElementById("sidebar-toggle");
   if (narrowQuery.matches) {
-    btn.textContent = "☰";
+    btn.textContent = "‹";
     btn.title = "Sessions";
   } else {
     btn.textContent = sidebarCollapsed ? "»" : "«";
@@ -5264,20 +5604,14 @@ function applySidebarCollapsed() {
 
 document.getElementById("sidebar-toggle").addEventListener("click", () => {
   if (narrowQuery.matches) {
-    setDrawerOpen(!document.body.classList.contains("drawer-open"));
+    backToMobileList();
     return;
   }
   sidebarCollapsed = !sidebarCollapsed;
   applySidebarCollapsed();
   persist();
 });
-document
-  .getElementById("drawer-backdrop")
-  .addEventListener("click", () => setDrawerOpen(false));
-narrowQuery.addEventListener("change", () => {
-  setDrawerOpen(false);
-  applySidebarCollapsed();
-});
+narrowQuery.addEventListener("change", applySidebarCollapsed);
 
 // --- window resize grips (native decorations are off) ---
 for (const grip of document.querySelectorAll(".resizer")) {
@@ -5513,6 +5847,7 @@ function applySettings() {
 
 function applyTerminalFontSize() {
   const px = fontSizePx();
+  document.documentElement.style.setProperty("--chat-font-size", `${px}px`);
   for (const s of sessions.values()) {
     if (!s.term) continue;
     s.term.options.fontSize = px;
@@ -5889,6 +6224,8 @@ function openSettings() {
   setBellFileLabel();
   document.getElementById("set-remote-default").checked =
     !!settings.remoteByDefault;
+  document.getElementById("set-chat-default").checked =
+    !!settings.chatByDefault;
   setDefCwdLabelText();
   renderSettingsGroups();
   renderSettingsProfiles();
@@ -6103,6 +6440,10 @@ document
     settings.remoteByDefault = e.target.checked;
     persist();
   });
+document.getElementById("set-chat-default").addEventListener("change", (e) => {
+  settings.chatByDefault = e.target.checked;
+  persist();
+});
 document.getElementById("set-fontsize").addEventListener("change", (e) => {
   const n = parseInt(e.target.value, 10);
   settings.terminalFontSize = clampFontPt(isNaN(n) ? 11 : n);
@@ -6191,6 +6532,18 @@ const FIND_OPTS = {
   },
 };
 
+function showFindResults(s, r) {
+  if (s.id !== activeId) return;
+  if (!r || r.resultCount === 0) {
+    findCount.textContent = findInput.value ? "no results" : "";
+  } else {
+    findCount.textContent =
+      r.resultIndex >= 0
+        ? `${r.resultIndex + 1}/${r.resultCount}`
+        : `${r.resultCount} found`;
+  }
+}
+
 function runFind(prev) {
   const s = sessions.get(activeId);
   if (!s || !s.search) return;
@@ -6205,7 +6558,7 @@ function runFind(prev) {
 }
 
 function openFind() {
-  if (!activeId || terminalEngine !== "xterm") return; // no search in ghostty-web
+  if (!sessions.get(activeId)?.search) return; // no search in ghostty-web
   findBar.hidden = false;
   findInput.focus();
   findInput.select();
@@ -6236,6 +6589,7 @@ document
   .getElementById("find-prev")
   .addEventListener("click", () => runFind(true));
 document.getElementById("find-close").addEventListener("click", closeFind);
+document.getElementById("find-open-btn").addEventListener("click", openFind);
 
 // Load and initialise ghostty-web before any terminal exists (its WASM must be
 // ready for `new Terminal`). Loaded only when chosen, so xterm mode pays nothing;
