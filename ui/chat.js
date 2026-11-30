@@ -1391,7 +1391,10 @@ export class ChatView {
       case "bridge_state":
         return this.note(`Remote control: ${ev.state}`, "dim");
       case "task_notification":
-        if (ev.summary) this.note(ev.summary, "dim");
+        // A task started by a tool call (a Bash command, an agent) is already
+        // shown by that call's card; its summary is often just the command.
+        if (ev.summary && !this.tools.has(ev.tool_use_id))
+          this.note(ev.summary, "dim");
         return;
     }
   }

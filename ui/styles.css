@@ -772,8 +772,21 @@ body:not(.remote) #open-editor-btn,
   opacity: 0;
 }
 
-.session-row:hover .s-close {
-  opacity: 1;
+/* Only on devices that hover. iOS spends a first tap on hover when hovering
+   reveals content, so a tap wouldn't open the session; long-press has these. */
+@media (hover: hover) {
+  .session-row:hover .s-close {
+    opacity: 1;
+  }
+  .session-row:hover .s-suspend {
+    opacity: 0.6;
+  }
+}
+@media (hover: none) {
+  .s-close,
+  .s-suspend {
+    display: none;
+  }
 }
 
 .s-close:hover {
@@ -786,10 +799,6 @@ body:not(.remote) #open-editor-btn,
   padding: 0 2px;
   cursor: pointer;
   opacity: 0;
-}
-
-.session-row:hover .s-suspend {
-  opacity: 0.6;
 }
 
 .session-row .s-suspend:hover {
