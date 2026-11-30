@@ -502,8 +502,9 @@ export class ChatView {
     this.suggestEl.hidden = true;
     this.input = h("textarea", "chat-input");
     this.input.rows = 1;
-    this.input.placeholder =
-      "Message claude (/ for commands, ! to run a shell command)";
+    this.input.placeholder = matchMedia("(max-width: 700px)").matches
+      ? "Message claude"
+      : "Message claude (/ for commands, ! to run a shell command)";
     this.modePicker = new ChatPicker("chat-mode", "Permission mode", (mode) =>
       this.hooks.control({ subtype: "set_permission_mode", mode }),
     );
@@ -1231,7 +1232,9 @@ export class ChatView {
     this.input.classList.toggle("bash", this.input.value.startsWith("!"));
     this.input.style.height = "auto";
     const border = this.input.offsetHeight - this.input.clientHeight;
-    this.input.style.height = `${Math.min(this.input.scrollHeight + border, 240)}px`;
+    const height = this.input.scrollHeight + border;
+    this.input.style.height = `${Math.min(height, 240)}px`;
+    this.input.style.overflowY = height > 240 ? "auto" : "hidden";
   }
 
   // Take image files as attachments; returns the files that aren't images.
@@ -1336,7 +1339,14 @@ export class ChatView {
         return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+    // Touch keyboards have no Shift+Enter: Enter adds a line, the button sends.
+    if (
+      e.key === "Enter" &&
+      !e.shiftKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !matchMedia("(pointer: coarse)").matches
+    ) {
       e.preventDefault();
       this.submit();
     } else if (e.key === "Escape" && this.busy) {

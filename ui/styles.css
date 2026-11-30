@@ -2496,7 +2496,8 @@ body.remote .window {
   user-select: none;
 }
 
-.keybar[hidden] {
+.keybar[hidden],
+body.active-chat .keybar {
   display: none;
 }
 
@@ -2518,38 +2519,45 @@ body.remote .window {
   background: var(--accent-bg);
 }
 
-.drawer-backdrop {
-  display: none;
-}
-
-/* Narrow screens: the sidebar becomes an overlay drawer */
+/* Narrow screens: the session list and the open session are separate
+   full-screen views (body.mobile-list shows the list) */
 @media (max-width: 700px) {
-  #app {
-    position: relative;
-  }
-
   #sidebar,
   body.sidebar-collapsed #sidebar {
     display: none;
   }
 
-  body.drawer-open #sidebar {
+  body.mobile-list #sidebar {
     display: flex;
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 50;
-    width: min(300px, 85vw);
-    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.4);
+    width: 100%;
+    border-right: none;
   }
 
-  body.drawer-open .drawer-backdrop {
+  body.mobile-list #main,
+  body.mobile-list .keybar,
+  body.mobile-list #sidebar-toggle,
+  body.mobile-list .titlebar-title,
+  body.mobile-list .titlebar-utils {
+    display: none;
+  }
+
+  body.mobile-list .titlebar-side {
+    flex: 1;
+  }
+
+  .titlebar {
+    height: 44px;
+  }
+
+  #sidebar-toggle {
+    width: 44px;
+    font-size: 28px;
+    line-height: 1;
+    color: var(--fg);
+  }
+
+  body.mobile-list .titlebar-app {
     display: block;
-    position: absolute;
-    inset: 0;
-    z-index: 49;
-    background: rgba(0, 0, 0, 0.4);
   }
 
   .titlebar-side {
@@ -3250,6 +3258,12 @@ details[open] > summary > .chat-chevron {
   line-height: 1.625;
   outline: none;
   display: block;
+}
+/* Under 16px, iOS zooms the page in when the input is focused */
+@media (pointer: coarse) {
+  .chat-input {
+    font-size: max(16px, 1em);
+  }
 }
 .chat-input::placeholder {
   color: var(--fg-dim);

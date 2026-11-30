@@ -3213,6 +3213,11 @@ function visibleIds() {
 // Shows/hides each terminal-host, marks the focused pane, and fits every visible
 // terminal (fit() → term.onResize → resize_pty, so the PTY tracks its pane size).
 function renderView() {
+  document.body.classList.toggle(
+    "active-chat",
+    sessions.get(activeId)?.kind === "chat",
+  );
+  if (!activeId) document.body.classList.add("mobile-list");
   const visible = visibleIds();
   const split = viewMode === "split" && visible.length > 1;
   termsEl.classList.toggle("split", split);
@@ -3371,9 +3376,11 @@ function setFocusedPane(id) {
   persist();
 }
 
-function setActive(id) {
+// `stayInList`: a session picked for the user (e.g. after closing the active
+// one) doesn't take a phone off the session list.
+function setActive(id, stayInList = false) {
   const s = sessions.get(id);
-  setDrawerOpen(false);
+  if (!stayInList) showMobileList(false);
   // In split view: focusing a tiled session just moves the highlight; selecting a
   // session that isn't tiled leaves split view for the normal single view.
   if (viewMode === "split" && splitIds.includes(id)) {
@@ -3501,7 +3508,7 @@ function popOutSession(id) {
   dropFromSplit(id);
   if (wasActive && activeId === id) {
     const next = pickNextActive(id);
-    if (next) setActive(next);
+    if (next) setActive(next, true);
     else {
       activeId = null;
       updateTitle();
@@ -3548,7 +3555,7 @@ async function closeSession(id) {
   if (wasActive && activeId === id) {
     activeId = null;
     const next = pickNextActive(id);
-    if (next) setActive(next);
+    if (next) setActive(next, true);
     else {
       emptyEl.style.display = sessions.size ? "none" : "flex";
       updateTitle();
@@ -3692,7 +3699,7 @@ async function suspendSession(id) {
   if (wasActive && activeId === id) {
     activeId = null;
     const next = pickNextActive(id);
-    if (next) setActive(next);
+    if (next) setActive(next, true);
     else {
       emptyEl.style.display = sessions.size ? "none" : "flex";
       updateTitle();
@@ -3845,7 +3852,10 @@ async function restore() {
       return s && !s.suspended;
     });
   if (first) setActive(first);
-  else updateTitle(); // no session (or all suspended) — still show the app name
+  else {
+    updateTitle(); // no session (or all suspended): still show the app name
+    showMobileList(true);
+  }
   // Restore a split layout — but only for panes whose PTY is live (reconnected).
   // Don't auto-spawn cold/suspended members; the user re-tiles those deliberately.
   if (savedViewMode === "split") {
@@ -5548,18 +5558,29 @@ document.getElementById("close-confirm").addEventListener("click", () => {
 });
 
 // --- sidebar collapse ---
-// On a narrow screen the sidebar is an overlay drawer instead, so the terminal
-// keeps the full width; the saved desktop collapse state is left alone.
+// On a narrow screen the sidebar and the session are separate full-screen
+// views; the saved desktop collapse state is left alone. Opening a session from
+// the list adds a history entry, so the phone's back gesture returns to it.
 const narrowQuery = matchMedia("(max-width: 700px)");
-function setDrawerOpen(open) {
-  document.body.classList.toggle("drawer-open", open);
+function showMobileList(show) {
+  const body = document.body;
+  if (show === body.classList.contains("mobile-list")) return;
+  if (!show && narrowQuery.matches) history.pushState({ mandorSession: 1 }, "");
+  body.classList.toggle("mobile-list", show);
 }
+function backToMobileList() {
+  if (history.state?.mandorSession) history.back();
+  else showMobileList(true);
+}
+addEventListener("popstate", () => {
+  if (narrowQuery.matches) showMobileList(true);
+});
 
 function applySidebarCollapsed() {
   document.body.classList.toggle("sidebar-collapsed", sidebarCollapsed);
   const btn = document.getElementById("sidebar-toggle");
   if (narrowQuery.matches) {
-    btn.textContent = "☰";
+    btn.textContent = "‹";
     btn.title = "Sessions";
   } else {
     btn.textContent = sidebarCollapsed ? "»" : "«";
@@ -5571,20 +5592,14 @@ function applySidebarCollapsed() {
 
 document.getElementById("sidebar-toggle").addEventListener("click", () => {
   if (narrowQuery.matches) {
-    setDrawerOpen(!document.body.classList.contains("drawer-open"));
+    backToMobileList();
     return;
   }
   sidebarCollapsed = !sidebarCollapsed;
   applySidebarCollapsed();
   persist();
 });
-document
-  .getElementById("drawer-backdrop")
-  .addEventListener("click", () => setDrawerOpen(false));
-narrowQuery.addEventListener("change", () => {
-  setDrawerOpen(false);
-  applySidebarCollapsed();
-});
+narrowQuery.addEventListener("change", applySidebarCollapsed);
 
 // --- window resize grips (native decorations are off) ---
 for (const grip of document.querySelectorAll(".resizer")) {
