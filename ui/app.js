@@ -2913,23 +2913,16 @@ function markWorking(s, len = 0) {
 let bellAudioCtx = null;
 let bellBuffer = null; // decoded AudioBuffer of the current bell sound
 let bellBytes = null; // raw encoded bytes; decoded once a gesture-created ctx exists
-let bellKeepAlive = null; // silent source holding the output sink open
+let bellIdleTimer = null;
 
-// Some audio backends (notably the WSLg PulseAudio-over-RDP bridge) power the
-// output sink down when it goes idle and pop it back up for the next sound —
-// heard as a "crack" right before/after the bell. A permanent zero-gain source
-// keeps the sink open so it never power-cycles. Harmless on native backends
-// (the sink stays open there regardless). Started once, under a user gesture.
-function startBellKeepAlive() {
-  if (!bellAudioCtx || bellKeepAlive) return;
-  try {
-    const osc = bellAudioCtx.createOscillator();
-    const gain = bellAudioCtx.createGain();
-    gain.gain.value = 0;
-    osc.connect(gain).connect(bellAudioCtx.destination);
-    osc.start();
-    bellKeepAlive = osc; // retain a ref so it isn't garbage-collected
-  } catch {}
+// A running AudioContext costs CPU even when silent, so suspend it between
+// sounds. Once created under a gesture, it resumes without one.
+function suspendAudioAfter(secs) {
+  clearTimeout(bellIdleTimer);
+  bellIdleTimer = setTimeout(
+    () => bellAudioCtx?.suspend().catch(() => {}),
+    (secs + 1) * 1000,
+  );
 }
 
 function ensureAudioCtx() {
@@ -2955,12 +2948,15 @@ async function decodeBell() {
 // windows even after resume(). So we create it lazily HERE, on the first real
 // interaction, then resume it and decode the sound. (This is why a fresh profile
 // window was fully silent: its context had been built during startup.)
+let audioUnlocked = false;
 function unlockAudio() {
+  if (audioUnlocked) return;
+  audioUnlocked = true;
   const ctx = ensureAudioCtx(); // born inside this gesture
   if (!ctx) return;
   if (ctx.state === "suspended") ctx.resume().catch(() => {});
   decodeBell();
-  startBellKeepAlive();
+  suspendAudioAfter(0);
 }
 for (const ev of ["pointerdown", "keydown"])
   window.addEventListener(ev, unlockAudio, { capture: true, passive: true });
@@ -3007,6 +3003,7 @@ function synthBeep() {
     osc.connect(gain).connect(ctx.destination);
     osc.start(t);
     osc.stop(t + 0.24);
+    suspendAudioAfter(0.24);
   } catch {
     /* audio unavailable — ignore */
   }
@@ -3032,6 +3029,7 @@ function playBellSound() {
       gain.gain.linearRampToValueAtTime(0.0001, t + dur);
       src.connect(gain).connect(ctx.destination);
       src.start(t);
+      suspendAudioAfter(dur);
       return;
     } catch {
       /* fall through to synth beep */
