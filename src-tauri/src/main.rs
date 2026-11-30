@@ -890,9 +890,12 @@ fn main() {
     // "Error 71 (Protocol error) dispatching to Wayland display" before any
     // window appears. Confirmed via WAYLAND_DEBUG=1: "Explicit Sync only
     // supported on dmabuf buffers". Seen on NVIDIA, whose explicit-sync/dmabuf
-    // support under WebKitGTK is still immature. Force the stable SHM renderer.
+    // support under WebKitGTK is still immature. Force the stable SHM renderer,
+    // unless MANDOR_DMABUF=1 asks to try the GPU renderer (SHM scrolls slower).
     #[cfg(target_os = "linux")]
-    std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    if std::env::var_os("MANDOR_DMABUF").is_none_or(|v| v != "1") {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
 
     #[cfg(unix)]
     ensure_tools_on_path();
