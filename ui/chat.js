@@ -439,6 +439,44 @@ export class ChatView {
     this.scroller = h("div", "chat-scroll");
     this.log = h("div", "chat-log");
     this.scroller.append(this.log);
+    // Follow new output only while the user stays at the bottom. Scroll events
+    // arrive a frame late, after streaming may have scrolled or grown the log,
+    // so: leaving is also taken from the input itself, our own scrolls (at
+    // autoTop) are ignored, and coming back counts the bottom as it was
+    // at the previous scroll event or before the latest growth.
+    this.follow = true;
+    this.autoTop = -1;
+    this.lastTop = 0;
+    this.lastHeight = 0;
+    this.height = 0;
+    this.prevHeight = 0;
+    const leave = () => (this.follow = false);
+    this.scroller.addEventListener("wheel", (e) => e.deltaY < 0 && leave(), {
+      passive: true,
+    });
+    this.scroller.addEventListener("keydown", (e) => {
+      if (["ArrowUp", "PageUp", "Home"].includes(e.key)) leave();
+    });
+    this.scroller.addEventListener(
+      "scroll",
+      () => {
+        const s = this.scroller;
+        const top = s.scrollTop;
+        if (top !== this.autoTop) {
+          const bottom = top + s.clientHeight;
+          const end = Math.min(
+            s.scrollHeight,
+            Math.max(this.lastHeight, this.prevHeight),
+          );
+          if (top < this.lastTop && s.scrollHeight - bottom > 24)
+            this.follow = false;
+          else if (top > this.lastTop && bottom >= end - 24) this.follow = true;
+        }
+        this.lastTop = top;
+        this.lastHeight = s.scrollHeight;
+      },
+      { passive: true },
+    );
     this.statusEl = h("div", "chat-status");
     this.statusText = h("span", "chat-status-text");
     const stop = h("button", "chat-stop", "Stop");
@@ -658,11 +696,6 @@ export class ChatView {
   }
 
   applyEvents(events) {
-    const stick =
-      this.scroller.scrollHeight -
-        this.scroller.scrollTop -
-        this.scroller.clientHeight <
-      80;
     for (const ev of events) {
       if (ev.seq) {
         if (ev.seq <= this.lastSeq) continue;
@@ -670,11 +703,19 @@ export class ChatView {
       }
       this.apply(ev, false);
     }
-    if (stick) this.scrollToEnd();
+    this.grown();
+  }
+
+  grown() {
+    this.prevHeight = this.height;
+    this.height = this.scroller.scrollHeight;
+    if (this.follow) this.scrollToEnd();
   }
 
   scrollToEnd() {
+    this.follow = true;
     this.scroller.scrollTop = this.scroller.scrollHeight;
+    this.autoTop = this.scroller.scrollTop;
   }
 
   add(el, plain) {
@@ -769,6 +810,7 @@ export class ChatView {
   apply(ev, history) {
     switch (ev.type) {
       case "mandor_user":
+        if (!history) this.follow = true;
         this.busySince = null;
         this.setBusy(true);
         return this.userMessage(
@@ -776,6 +818,7 @@ export class ChatView {
           Array.isArray(ev.images) ? ev.images : [],
         );
       case "mandor_bash":
+        if (!history) this.follow = true;
         return this.userMessage(`! ${ev.command}`);
       case "mandor_bash_output":
         return this.bashOutput(ev);
@@ -928,13 +971,8 @@ export class ChatView {
       this.renderTimer = null;
       const it = this.pendingRender;
       if (it && !it.taken) {
-        const stick =
-          this.scroller.scrollHeight -
-            this.scroller.scrollTop -
-            this.scroller.clientHeight <
-          80;
         this.setMarkdown(it.el, it.text);
-        if (stick) this.scrollToEnd();
+        this.grown();
       }
     }, STREAM_RENDER_MS);
   }

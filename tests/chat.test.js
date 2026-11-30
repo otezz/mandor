@@ -785,6 +785,107 @@ describe("ChatView", () => {
     expect(view.text(100)).toBe("> q\n\na1\na2");
   });
 
+  describe("following new output", () => {
+    // happy-dom has no layout: fake a 500px viewport over content that grows
+    // by 100px per batch, with a browser-style clamped scrollTop. Scroll
+    // events are dispatched by hand, as the browser does a frame later.
+    let height, top, scroller;
+    const fire = () => scroller.dispatchEvent(new Event("scroll"));
+    const grow = () => {
+      height += 100;
+      view.applyEvents([{ type: "mandor_bash_output", stdout: "x", code: 0 }]);
+    };
+    beforeEach(() => {
+      scroller = view.scroller;
+      height = 2000;
+      top = 0;
+      Object.defineProperties(scroller, {
+        scrollHeight: { get: () => height, configurable: true },
+        clientHeight: { get: () => 500, configurable: true },
+        scrollTop: {
+          get: () => top,
+          set: (v) => (top = Math.max(0, Math.min(v, height - 500))),
+          configurable: true,
+        },
+      });
+      view.scrollToEnd();
+      fire();
+    });
+
+    test("streaming keeps the view at the bottom", () => {
+      grow();
+      fire();
+      grow();
+      expect(top).toBe(height - 500);
+    });
+
+    test("a small wheel scroll up is not undone by the next batch", () => {
+      scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -40 }));
+      grow(); // lands before the scroll is applied
+      top -= 40;
+      grow();
+      fire();
+      grow();
+      expect(view.follow).toBe(false);
+      expect(top).toBe(1460);
+    });
+
+    test("a scrollbar drag up stops following", () => {
+      top -= 300;
+      fire();
+      grow();
+      expect(top).toBe(1200);
+    });
+
+    test("scrolling back down to near the bottom resumes following", () => {
+      top -= 300;
+      fire();
+      grow();
+      top = height - 500;
+      grow(); // the log grew before the scroll event arrived
+      fire();
+      grow();
+      expect(view.follow).toBe(true);
+      expect(top).toBe(height - 500);
+    });
+
+    test("scrolling down a little after much output does not resume", () => {
+      top -= 300;
+      fire();
+      for (let i = 0; i < 10; i++) grow();
+      top += 200;
+      fire();
+      grow();
+      expect(view.follow).toBe(false);
+      expect(top).toBe(1400);
+    });
+
+    test("scrolling down a little with no new output does not resume", () => {
+      top -= 300;
+      fire();
+      top += 100;
+      fire();
+      grow();
+      expect(view.follow).toBe(false);
+      expect(top).toBe(1300);
+    });
+
+    test("content shrinking at the bottom keeps following", () => {
+      height -= 50;
+      top = top; // the browser clamps
+      fire();
+      grow();
+      expect(top).toBe(height - 500);
+    });
+
+    test("sending a message jumps back to the bottom", () => {
+      top -= 300;
+      fire();
+      view.applyEvents([{ type: "mandor_user", text: "next" }]);
+      expect(top).toBe(height - 500);
+    });
+  });
+
   test("links open through the hook, not in the webview", () => {
     view.applyEvents([
       assistant("m", [{ type: "text", text: "[x](https://e.com/a)" }]),
