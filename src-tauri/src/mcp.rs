@@ -47,7 +47,7 @@ Messages from other sessions arrive as user turns starting with [Mandor: message
 session ...]; answer them with send_message, not in your own reply. send_message only reaches \
 a running session: start a suspended or not-running one first with resume_session. \
 suspend_session stops an idle session to free its memory, keeping it resumable. \
-close_session removes sessions that are not running, once the user approves it.";
+close_session removes idle or stopped sessions, once the user approves it.";
 
 #[derive(Default)]
 pub struct McpState {
@@ -256,9 +256,10 @@ fn tools() -> Value {
         },
         {
             "name": "close_session",
-            "description": "Remove sessions that are not running (exited, suspended or \
-    not-running) from Mandor's sidebar, e.g. ones whose worktree was deleted. Mandor asks the user \
-    to approve first and waits up to a few minutes; if they decline, nothing is closed. A closed \
+            "description": "Remove sessions from Mandor's sidebar: stopped ones (exited, \
+    suspended or not-running, e.g. ones whose worktree was deleted) or running ones that are idle, \
+    which are stopped first. A working, incognito or prompt-waiting session is refused. Mandor asks \
+    the user to approve first and waits up to a few minutes; if they decline, nothing is closed. A closed \
     session's conversation stays on disk and can be reopened from Resume.",
             "inputSchema": {
                 "type": "object",
