@@ -293,8 +293,10 @@ fn read_history(path: &Path, until: Option<u64>) -> Vec<Value> {
             continue;
         }
         let mut slim = json!({ "type": kind, "message": entry.get("message") });
-        if entry.get("isMeta").and_then(Value::as_bool) == Some(true) {
-            slim["isMeta"] = json!(true);
+        for flag in ["isMeta", "isCompactSummary"] {
+            if entry.get(flag).and_then(Value::as_bool) == Some(true) {
+                slim[flag] = json!(true);
+            }
         }
         out.push_back(trim_event(slim));
         if out.len() > HISTORY_CAP {
@@ -1186,20 +1188,24 @@ mod tests {
         let noise = json!({"type": "file-history-snapshot"});
         let side = json!({"type": "assistant", "isSidechain": true, "message": {}});
         let meta = json!({"type": "user", "isMeta": true, "message": {"content": "m"}});
+        let summary =
+            json!({"type": "user", "isCompactSummary": true, "message": {"content": "s"}});
         let later = json!({"type": "assistant", "message": {"content": "later"}});
         let path = transcript(
             "offset.jsonl",
-            &[user.clone(), noise, side, meta, later.clone()],
+            &[user.clone(), noise, side, meta, summary, later.clone()],
         );
         let all = read_history(&path, None);
-        assert_eq!(all.len(), 3);
+        assert_eq!(all.len(), 4);
         assert_eq!(all[0]["message"]["content"], "hi");
         assert_eq!(all[1]["isMeta"], true);
+        assert_eq!(all[2]["isCompactSummary"], true);
+        assert!(all[2].get("isMeta").is_none());
 
         let before_later =
             std::fs::metadata(&path).unwrap().len() - later.to_string().len() as u64 - 1;
         let early = read_history(&path, Some(before_later));
-        assert_eq!(early.len(), 2);
+        assert_eq!(early.len(), 3);
         assert!(read_history(&path, Some(0)).is_empty());
     }
 
