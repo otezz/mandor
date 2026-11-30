@@ -2982,6 +2982,10 @@ body.remote .window {
 .chat-input:focus {
   border-color: var(--accent);
 }
+.chat-input.bash {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  border-color: var(--red);
+}
 .chat-attachments {
   display: flex;
   flex-wrap: wrap;

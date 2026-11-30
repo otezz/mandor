@@ -296,7 +296,8 @@ export class ChatView {
     this.suggestEl.hidden = true;
     this.input = h("textarea", "chat-input");
     this.input.rows = 1;
-    this.input.placeholder = "Message claude (/ for commands)";
+    this.input.placeholder =
+      "Message claude (/ for commands, ! to run a shell command)";
     this.modeSel = h("select", "chat-mode");
     this.modeSel.title = "Permission mode";
     for (const [value, label] of PERMISSION_MODES) {
@@ -526,6 +527,17 @@ export class ChatView {
     return this.add(h("pre", "chat-pre chat-output", text), text);
   }
 
+  bashOutput(ev) {
+    const text = [ev.stdout, ev.stderr]
+      .map((s) => String(s ?? "").trim())
+      .filter(Boolean)
+      .join("\n");
+    if (text) this.commandOutput(text);
+    else this.note("No output", "dim");
+    if (ev.code != null && ev.code !== 0 && !ev.timed_out)
+      this.note(`Exit code ${ev.code}`, "dim");
+  }
+
   assistantText(text, el) {
     const box = el || h("div", "chat-msg assistant chat-md");
     box.innerHTML = markdown(text);
@@ -557,6 +569,10 @@ export class ChatView {
           ev.text,
           Array.isArray(ev.images) ? ev.images : [],
         );
+      case "mandor_bash":
+        return this.userMessage(`! ${ev.command}`);
+      case "mandor_bash_output":
+        return this.bashOutput(ev);
       case "user":
         return this.applyUser(ev);
       case "assistant":
@@ -940,6 +956,7 @@ export class ChatView {
   }
 
   autosize() {
+    this.input.classList.toggle("bash", this.input.value.startsWith("!"));
     this.input.style.height = "auto";
     const border = this.input.offsetHeight - this.input.clientHeight;
     this.input.style.height = `${Math.min(this.input.scrollHeight + border, 240)}px`;
@@ -997,6 +1014,15 @@ export class ChatView {
         "/clear isn't supported in chat sessions yet; start a new chat session instead.",
       );
       return;
+    }
+    if (text.startsWith("!")) {
+      const command = text.slice(1).trim();
+      if (!command) return;
+      this.input.value = "";
+      this.autosize();
+      this.sent.push(text);
+      this.sentIndex = -1;
+      return this.hooks.bash(command);
     }
     this.input.value = "";
     this.autosize();

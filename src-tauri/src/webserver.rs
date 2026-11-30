@@ -439,6 +439,16 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             )?;
             Ok(Value::Null)
         }
+        "chat_bash" => {
+            chat::chat_bash(
+                chat_state,
+                app.clone(),
+                req_str(&args, "id")?,
+                req_str(&args, "command")?,
+            )
+            .await?;
+            Ok(Value::Null)
+        }
         "chat_control" => to_value(chat::chat_control(
             chat_state,
             req_str(&args, "id")?,

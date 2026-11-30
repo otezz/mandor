@@ -177,6 +177,7 @@ describe("ChatView", () => {
       hooks: {
         send: (t, images) =>
           calls.push(images?.length ? ["send", t, images] : ["send", t]),
+        bash: (c) => calls.push(["bash", c]),
         interrupt: () => calls.push(["interrupt"]),
         answer: (id, r) => calls.push(["answer", id, r]),
         control: (r) => calls.push(["control", r]),
@@ -502,6 +503,68 @@ describe("ChatView", () => {
     expect(calls).toEqual([]);
     await view.submit(); // empty compose: no-op
     expect(calls).toEqual([]);
+  });
+
+  test("compose: ! runs a shell command and keeps the attachments", async () => {
+    const att = fakeAttachment(Promise.resolve(img));
+    view.input.value = "!  git status ";
+    view.autosize();
+    expect(view.input.classList.contains("bash")).toBe(true);
+    await view.submit();
+    expect(calls).toEqual([["bash", "git status"]]);
+    expect(view.input.value).toBe("");
+    expect(view.input.classList.contains("bash")).toBe(false);
+    expect(view.attachments).toEqual([att]);
+    expect(view.sent).toEqual(["!  git status"]);
+    view.input.value = "!";
+    await view.submit();
+    expect(calls.length).toBe(1);
+  });
+
+  test("! commands and their output render live", () => {
+    view.applyEvents([
+      { type: "mandor_bash", command: "ls", seq: 1 },
+      {
+        type: "mandor_bash_output",
+        stdout: "a\n",
+        stderr: "warn\n",
+        code: 2,
+        timed_out: false,
+        seq: 2,
+      },
+      { type: "mandor_bash", command: "true", seq: 3 },
+      { type: "mandor_bash_output", stdout: "", stderr: "", code: 0, seq: 4 },
+    ]);
+    expect(log().querySelector(".chat-bubble").textContent).toBe("! ls");
+    expect(log().querySelector(".chat-output").textContent).toBe("a\nwarn");
+    expect(log().textContent).toContain("Exit code 2");
+    expect(log().textContent).toContain("No output");
+    expect(log().textContent.match(/Exit code/g).length).toBe(1);
+    expect(view.busy).toBeFalsy();
+  });
+
+  test("! context sent ahead of a message renders from history", () => {
+    view.loadHistory([
+      {
+        type: "user",
+        message: {
+          role: "user",
+          content: [
+            { type: "text", text: "<bash-input>ls</bash-input>" },
+            {
+              type: "text",
+              text: "<bash-stdout>a</bash-stdout><bash-stderr></bash-stderr>",
+            },
+            { type: "text", text: "what is a?" },
+          ],
+        },
+      },
+    ]);
+    const bubbles = [...log().querySelectorAll(".chat-bubble")].map(
+      (b) => b.textContent,
+    );
+    expect(bubbles).toEqual(["! ls", "what is a?"]);
+    expect(log().querySelector(".chat-output").textContent).toBe("a");
   });
 
   test("a removed attachment isn't sent", async () => {

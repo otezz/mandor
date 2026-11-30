@@ -13,7 +13,7 @@
 //! transcript instead.
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
@@ -33,6 +33,8 @@ const HISTORY_CAP: usize = 600;
 // Tool results (file reads, command output) can be megabytes; the UI shows a
 // collapsed preview, so cap what crosses IPC and the remote socket.
 const TOOL_RESULT_CAP: usize = 8 * 1024;
+const BASH_OUTPUT_CAP: usize = 30_000;
+const BASH_TIMEOUT: Duration = Duration::from_secs(120);
 const INIT_REQUEST_ID: &str = "mandor_init";
 
 /// Env vars a parent claude session sets for its children. Inherited by a chat
@@ -63,6 +65,9 @@ struct ChatSession {
     // and everything after it arrives as live events.
     history_offset: u64,
     shared: Arc<Mutex<Shared>>,
+    // `!` commands and their output, sent ahead of the next user message the
+    // way the terminal's bash mode records them.
+    pending_context: Vec<String>,
 }
 
 /// State the batcher thread updates while the session map is not locked.
@@ -511,6 +516,7 @@ pub fn open_chat(
             started_at_ms: now_ms(),
             history_offset,
             shared,
+            pending_context: Vec::new(),
         },
     );
 
@@ -542,13 +548,16 @@ pub struct ChatImage {
 
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
-/// A user turn: plain text, or image blocks followed by the text when there
-/// are attachments.
-fn user_content(text: &str, images: &[ChatImage]) -> Result<Value, String> {
-    if images.is_empty() {
+/// A user turn: plain text, or blocks when there is `!` command context or
+/// attachments: the context, then the images, then the text.
+fn user_content(context: &[String], text: &str, images: &[ChatImage]) -> Result<Value, String> {
+    if context.is_empty() && images.is_empty() {
         return Ok(json!(text));
     }
-    let mut blocks = Vec::with_capacity(images.len() + 1);
+    let mut blocks: Vec<Value> = context
+        .iter()
+        .map(|c| json!({"type": "text", "text": c}))
+        .collect();
     for img in images {
         if !IMAGE_TYPES.contains(&img.media_type.as_str()) {
             return Err(format!("unsupported image type {}", img.media_type));
@@ -571,12 +580,13 @@ pub fn chat_send(
     images: Option<Vec<ChatImage>>,
 ) -> Result<(), String> {
     let images = images.unwrap_or_default();
-    let content = user_content(&text, &images)?;
     let shared = with_session(&state, &id, |s| {
+        let content = user_content(&s.pending_context, &text, &images)?;
         write_line(
             &mut s.stdin,
             &json!({"type": "user", "message": {"role": "user", "content": content}}),
         )?;
+        s.pending_context.clear();
         Ok(s.shared.clone())
     })?;
     if let Ok(mut sh) = shared.lock() {
@@ -589,6 +599,183 @@ pub fn chat_send(
         &shared,
         json!({"type": "mandor_user", "text": text, "images": thumbs, "at": now_ms()}),
     );
+    Ok(())
+}
+
+#[derive(Debug, Default)]
+struct BashOutput {
+    stdout: String,
+    stderr: String,
+    code: Option<i32>,
+    timed_out: bool,
+}
+
+/// Read a pipe to the end, keeping the first `cap` bytes, so a chatty command
+/// never blocks on a full pipe.
+fn read_capped(mut r: impl Read, cap: usize) -> String {
+    let mut kept = Vec::new();
+    let mut dropped = 0;
+    let mut buf = [0u8; 8192];
+    loop {
+        match r.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                let take = cap.saturating_sub(kept.len()).min(n);
+                kept.extend_from_slice(&buf[..take]);
+                dropped += n - take;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    let mut s = String::from_utf8_lossy(&kept).into_owned();
+    if dropped > 0 {
+        s.push_str(&format!("\n... ({dropped} more bytes)"));
+    }
+    s
+}
+
+fn shell_command(command: &str) -> Command {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let shell = std::env::var("SHELL")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "/bin/sh".into());
+        let mut cmd = Command::new(shell);
+        // Its own group, so a timeout also ends what the command started.
+        cmd.arg("-c").arg(command).process_group(0);
+        cmd
+    }
+    #[cfg(not(unix))]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = Command::new("cmd");
+        // cmd parses its own command line; Rust's quoting would garble it.
+        cmd.arg("/C").raw_arg(command);
+        cmd
+    }
+}
+
+fn kill_tree(child: &mut Child) {
+    #[cfg(unix)]
+    // SAFETY: killpg takes only integers; the group is the one we created.
+    unsafe {
+        libc::killpg(child.id() as i32, libc::SIGKILL);
+    }
+    #[cfg(not(unix))]
+    let _ = child.kill();
+}
+
+fn run_bash(cwd: &str, command: &str, timeout: Duration) -> Result<BashOutput, String> {
+    let mut cmd = shell_command(command);
+    cmd.current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for var in PARENT_SESSION_ENV {
+        cmd.env_remove(var);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("couldn't run the command: {e}"))?;
+    let out = child.stdout.take().ok_or("no stdout")?;
+    let err = child.stderr.take().ok_or("no stderr")?;
+    let out = std::thread::spawn(move || read_capped(out, BASH_OUTPUT_CAP));
+    let err = std::thread::spawn(move || read_capped(err, BASH_OUTPUT_CAP));
+    let deadline = Instant::now() + timeout;
+    let mut status = None;
+    let mut timed_out = false;
+    // Done once the shell has exited and the pipes are closed, so output from
+    // anything it left running in the background is kept too.
+    loop {
+        if status.is_none() {
+            status = child.try_wait().map_err(|e| e.to_string())?;
+        }
+        if status.is_some() && out.is_finished() && err.is_finished() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            timed_out = true;
+            kill_tree(&mut child);
+            if status.is_none() {
+                status = child.wait().ok();
+            }
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut stderr = err.join().unwrap_or_default();
+    if timed_out {
+        if !stderr.is_empty() && !stderr.ends_with('\n') {
+            stderr.push('\n');
+        }
+        stderr.push_str(&format!(
+            "Command timed out after {}s",
+            timeout.as_secs_f32()
+        ));
+    }
+    Ok(BashOutput {
+        stdout: out.join().unwrap_or_default(),
+        stderr,
+        code: status.and_then(|s| s.code()),
+        timed_out,
+    })
+}
+
+/// The two user messages the terminal's bash mode writes for a `!` command.
+fn bash_context(command: &str, out: &BashOutput) -> [String; 2] {
+    [
+        format!("<bash-input>{command}</bash-input>"),
+        format!(
+            "<bash-stdout>{}</bash-stdout><bash-stderr>{}</bash-stderr>",
+            out.stdout.trim_end(),
+            out.stderr.trim_end()
+        ),
+    ]
+}
+
+/// Run a `!` command in the session's folder without starting a turn. Its
+/// output shows in the chat now and reaches claude with the next message.
+#[tauri::command]
+pub async fn chat_bash(
+    state: State<'_, ChatState>,
+    app: AppHandle,
+    id: String,
+    command: String,
+) -> Result<(), String> {
+    let command = command.trim().to_string();
+    if command.is_empty() {
+        return Err("no command to run".into());
+    }
+    let (cwd, shared) = with_session(&state, &id, |s| Ok((s.cwd.clone(), s.shared.clone())))?;
+    publish_local(
+        &app,
+        &id,
+        &shared,
+        json!({"type": "mandor_bash", "command": command, "at": now_ms()}),
+    );
+    let cmd = command.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || run_bash(&cwd, &cmd, BASH_TIMEOUT))
+        .await
+        .map_err(|e| e.to_string())?
+        .unwrap_or_else(|e| BashOutput {
+            stderr: e,
+            ..Default::default()
+        });
+    publish_local(
+        &app,
+        &id,
+        &shared,
+        json!({"type": "mandor_bash_output", "stdout": out.stdout, "stderr": out.stderr,
+               "code": out.code, "timed_out": out.timed_out}),
+    );
+    // The session may have ended while the command ran; nothing to send then.
+    let _ = with_session(&state, &id, |s| {
+        s.pending_context.extend(bash_context(&command, &out));
+        Ok(())
+    });
     Ok(())
 }
 
@@ -737,12 +924,12 @@ mod tests {
 
     #[test]
     fn text_only_turn_stays_a_string() {
-        assert_eq!(user_content("hi", &[]).unwrap(), json!("hi"));
+        assert_eq!(user_content(&[], "hi", &[]).unwrap(), json!("hi"));
     }
 
     #[test]
     fn images_come_before_the_text() {
-        let c = user_content("what is this", &[img("image/png")]).unwrap();
+        let c = user_content(&[], "what is this", &[img("image/png")]).unwrap();
         assert_eq!(
             c,
             json!([
@@ -754,14 +941,88 @@ mod tests {
 
     #[test]
     fn image_without_text_has_no_empty_text_block() {
-        let c = user_content("  ", &[img("image/jpeg"), img("image/webp")]).unwrap();
+        let c = user_content(&[], "  ", &[img("image/jpeg"), img("image/webp")]).unwrap();
         assert_eq!(c.as_array().unwrap().len(), 2);
         assert!(c.as_array().unwrap().iter().all(|b| b["type"] == "image"));
     }
 
     #[test]
     fn unsupported_image_type_is_refused() {
-        assert!(user_content("x", &[img("image/svg+xml")]).is_err());
+        assert!(user_content(&[], "x", &[img("image/svg+xml")]).is_err());
+    }
+
+    #[test]
+    fn bash_context_comes_first() {
+        let ctx = vec!["<bash-input>ls</bash-input>".to_string(), "out".to_string()];
+        let c = user_content(&ctx, "why", &[img("image/png")]).unwrap();
+        let types: Vec<_> = c
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["type"].clone())
+            .collect();
+        assert_eq!(types, ["text", "text", "image", "text"]);
+        assert_eq!(c[0]["text"], ctx[0]);
+        assert_eq!(c[3]["text"], "why");
+        let only = user_content(&ctx, "", &[]).unwrap();
+        assert_eq!(only.as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn bash_context_matches_the_terminal_format() {
+        let out = BashOutput {
+            stdout: "a\nb\n".into(),
+            stderr: "warn\n".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            bash_context("ls -1", &out),
+            [
+                "<bash-input>ls -1</bash-input>".to_string(),
+                "<bash-stdout>a\nb</bash-stdout><bash-stderr>warn</bash-stderr>".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn read_capped_keeps_the_head_and_drains_the_rest() {
+        let s = read_capped(&b"abcdefghij"[..], 4);
+        assert_eq!(s, "abcd\n... (6 more bytes)");
+        assert_eq!(read_capped(&b"abc"[..], 4), "abc");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_bash_captures_output_code_and_cwd() {
+        let dir = std::env::temp_dir();
+        let out = run_bash(
+            dir.to_str().unwrap(),
+            "pwd; echo oops >&2; exit 3",
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        let real = std::fs::canonicalize(&dir).unwrap();
+        let pwd = std::fs::canonicalize(out.stdout.trim()).unwrap();
+        assert_eq!(pwd, real);
+        assert_eq!(out.stderr.trim(), "oops");
+        assert_eq!(out.code, Some(3));
+        assert!(!out.timed_out);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_bash_times_out_and_kills_background_children() {
+        let start = Instant::now();
+        let out = run_bash(
+            "/",
+            "echo hi; sleep 30 & sleep 30",
+            Duration::from_millis(300),
+        )
+        .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(out.timed_out);
+        assert_eq!(out.stdout.trim(), "hi");
+        assert!(out.stderr.contains("timed out"), "{}", out.stderr);
     }
 
     #[test]

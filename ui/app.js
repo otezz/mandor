@@ -2557,6 +2557,10 @@ function attachChat(s) {
     cwd: s.cwd,
     hooks: {
       send: (text, images) => chatSend(s, text, images),
+      bash: (command) => {
+        if (!s.live) return s.term?.note("Session isn't running.", "error");
+        invoke("chat_bash", { id: s.id, command }).catch(report);
+      },
       interrupt: () => chatControl(s, { subtype: "interrupt" }).catch(report),
       control: (request) => chatControl(s, request).catch(report),
       answer: (requestId, response) =>
