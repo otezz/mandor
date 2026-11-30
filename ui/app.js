@@ -1276,7 +1276,7 @@ function buildRow(s) {
   name.className = "s-name";
   name.textContent = s.name + (s.exited ? " (exited)" : "");
   const cwdLine = !s.live && !s.exited ? `${s.cwd} — click to resume` : s.cwd;
-  name.title = `${cwdLine}\nsession: ${s.id}`;
+  name.title = `${s.name}\n${cwdLine}\nsession: ${s.id}`;
   const close = document.createElement("span");
   close.className = "s-close";
   close.textContent = "✕";
