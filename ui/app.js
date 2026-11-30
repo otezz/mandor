@@ -3572,6 +3572,24 @@ async function closeSession(id) {
   persist();
 }
 
+// Why an agent may not stop a running session now, or null when it is idle.
+function stopRefusal(target) {
+  if (target.incognito)
+    return `session "${target.name}" is incognito; stopping it would lose it`;
+  if (sessionStatus(target) === "working")
+    return `session "${target.name}" is working; try again later`;
+  // needs-attention is also set by a finished turn the user hasn't seen, so
+  // only refuse when a prompt is open: an unanswered permission card in the
+  // chat view, or one of claude's prompts on the terminal screen.
+  const waiting =
+    target.kind === "chat"
+      ? target.term?.pendingPermissions() > 0
+      : /Esc to cancel/.test(target.term ? screenText(target.term, 25) : "");
+  if (waiting)
+    return `session "${target.name}" is waiting on a prompt; check it with read_session`;
+  return null;
+}
+
 // A session can be suspended only if killing its PTY is safely reversible into a
 // resumable pill: not incognito (its config dir is deleted on close).
 function canSuspend(s) {
@@ -4209,11 +4227,8 @@ const sessionTools = {
     if (targets.some((t) => t.id === caller))
       throw new Error("that includes your own session");
     const running = targets.filter((t) => t.live);
-    if (running.length)
-      throw new Error(
-        `still running: ${running.map((t) => `"${t.name}"`).join(", ")}; only ` +
-          `sessions that aren't running can be closed`,
-      );
+    const refusals = running.map(stopRefusal).filter(Boolean);
+    if (refusals.length) throw new Error(refusals.join("; "));
     const from = sessions.get(caller)?.name ?? caller;
     const approved = await askApproval({
       title:
@@ -4221,8 +4236,9 @@ const sessionTools = {
           ? `Close ${targets.length} sessions?`
           : `Close "${targets[0].name}"?`,
       text:
-        `Session "${from}" wants to remove these from the sidebar. Their ` +
-        `conversations stay on disk and can be reopened from Resume.`,
+        `Session "${from}" wants to remove these from the sidebar` +
+        (running.length ? `, stopping the running ones` : "") +
+        `. Their conversations stay on disk and can be reopened from Resume.`,
       items: targets.map((t) =>
         `${t.name} (${sessionStatus(t)}) ${t.cwd || ""}`.trim(),
       ),
@@ -4231,14 +4247,16 @@ const sessionTools = {
     });
     if (!approved)
       throw new Error("the user declined or didn't answer; nothing was closed");
-    // Re-checked: one may have been closed or started while the user decided.
-    const closable = targets.filter((t) => sessions.get(t.id) === t && !t.live);
+    // Re-checked: one may have been closed or got busy while the user decided.
+    const closable = targets.filter(
+      (t) => sessions.get(t.id) === t && !(t.live && stopRefusal(t)),
+    );
     for (const t of closable) await closeSession(t.id);
     const skipped = targets.filter((t) => !closable.includes(t));
     return (
       `Closed ${closable.map((t) => `"${t.name}"`).join(", ") || "nothing"}.` +
       (skipped.length
-        ? ` Skipped ${skipped.map((t) => `"${t.name}"`).join(", ")}: closed or started meanwhile.`
+        ? ` Skipped ${skipped.map((t) => `"${t.name}"`).join(", ")}: closed or got busy meanwhile.`
         : "")
     );
   },
@@ -4309,27 +4327,12 @@ const sessionTools = {
     if (target.id === caller) throw new Error("that is your own session");
     const status = sessionStatus(target);
     if (!target.live) return `"${target.name}" isn't running (${status}).`;
-    if (target.incognito)
-      throw new Error(
-        `session "${target.name}" is incognito; suspending it would lose it`,
-      );
     if (target.noSuspend)
       throw new Error(
         `the user exempted "${target.name}" from suspending; leave it running`,
       );
-    if (status === "working")
-      throw new Error(`session "${target.name}" is working; try again later`);
-    // needs-attention is also set by a finished turn the user hasn't seen, so
-    // only refuse when a prompt is open: an unanswered permission card in the
-    // chat view, or one of claude's prompts on the terminal screen.
-    const waiting =
-      target.kind === "chat"
-        ? target.term?.pendingPermissions() > 0
-        : /Esc to cancel/.test(target.term ? screenText(target.term, 25) : "");
-    if (waiting)
-      throw new Error(
-        `session "${target.name}" is waiting on a prompt; check it with read_session`,
-      );
+    const refusal = stopRefusal(target);
+    if (refusal) throw new Error(refusal);
     await suspendSession(target.id);
     return `Suspended "${target.name}"; resume_session starts it again with its history.`;
   },
