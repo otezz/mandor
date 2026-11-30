@@ -122,7 +122,11 @@ async fn handle(State(app): State<AppHandle>, headers: HeaderMap, body: Bytes) -
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or("");
-    let Some(caller) = app.state::<PtyState>().session_for_key(key) else {
+    let caller = app
+        .state::<PtyState>()
+        .session_for_key(key)
+        .or_else(|| app.state::<crate::chat::ChatState>().session_for_key(key));
+    let Some(caller) = caller else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     let msg: Value = match serde_json::from_slice(&body) {

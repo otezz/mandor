@@ -331,6 +331,16 @@ pub struct PtyState {
 }
 
 impl PtyState {
+    /// The `claude` executable: the configured override, else `claude` on PATH.
+    pub fn claude_bin(&self) -> String {
+        self.claude_bin
+            .lock()
+            .ok()
+            .and_then(|b| b.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "claude".to_string())
+    }
+
     /// The session (id, profile) whose session-tools key this is.
     pub fn session_for_key(&self, key: &str) -> Option<(String, Option<String>)> {
         if key.is_empty() {
@@ -455,15 +465,7 @@ pub fn open_pty(
         .filter(|n| !n.is_empty())
         .map(str::to_string);
 
-    let bin = state
-        .claude_bin
-        .lock()
-        .ok()
-        .and_then(|b| b.clone())
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "claude".to_string());
-
-    let mut cmd = CommandBuilder::new(bin);
+    let mut cmd = CommandBuilder::new(state.claude_bin());
     cmd.cwd(&cwd);
     // Inherited env carries our merged PATH; TERM isn't inherited on a GUI launch.
     cmd.env("TERM", "xterm-256color");

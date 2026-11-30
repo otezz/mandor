@@ -21,6 +21,8 @@
     <script src="vendor/xterm.js" defer></script>
     <script src="vendor/addon-fit.js" defer></script>
     <script src="vendor/addon-search.js" defer></script>
+    <script src="vendor/marked.js" defer></script>
+    <script src="vendor/purify.js" defer></script>
     <script src="app.js" type="module"></script>
   </head>
   <body>
@@ -464,6 +466,13 @@
               <div id="ns-model-menu" class="ns-menu" hidden></div>
             </div>
           </div>
+          <label class="field-check">
+            <input id="ns-chat" type="checkbox" />
+            <span
+              >Chat view (experimental): messages and tool cards instead of a
+              terminal; easier over a slow connection</span
+            >
+          </label>
           <label class="field-check">
             <input id="ns-worktree" type="checkbox" />
             <span>Create a git worktree named after this session</span>

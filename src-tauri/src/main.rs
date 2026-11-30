@@ -3,6 +3,7 @@
 
 #[cfg(target_os = "linux")]
 mod appicon;
+mod chat;
 mod mcp;
 mod pty;
 mod push;
@@ -935,6 +936,7 @@ fn main() {
                 .build(),
         )
         .manage(PtyState::default())
+        .manage(chat::ChatState::default())
         .manage(mcp::McpState::default())
         .manage(webeditor::WebEditor::default())
         .manage(store::StoreState::default())
@@ -1092,6 +1094,14 @@ fn main() {
             claim_control,
             close_pty,
             running_ptys,
+            chat::open_chat,
+            chat::chat_send,
+            chat::chat_control,
+            chat::chat_permission,
+            chat::close_chat,
+            chat::running_chats,
+            chat::chat_snapshot,
+            chat::chat_history,
             set_claude_path,
             list_sessions,
             store::get_store,
@@ -1112,6 +1122,9 @@ fn main() {
         .run(|app, event| {
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 if let Some(state) = app.try_state::<PtyState>() {
+                    state.kill_all();
+                }
+                if let Some(state) = app.try_state::<chat::ChatState>() {
                     state.kill_all();
                 }
                 if let Some(editor) = app.try_state::<webeditor::WebEditor>() {

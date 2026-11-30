@@ -1,0 +1,896 @@
+// Chat session view: renders a stream-json `claude -p` session (see chat.rs)
+// as messages, tool cards and permission prompts, with a compose box. It only
+// draws; app.js owns the session and passes in what talks to the backend.
+
+const CONTEXT_LINES = 3;
+const DIFF_MAX_CELLS = 200_000;
+const WRITE_PREVIEW_LINES = 400;
+const STREAM_RENDER_MS = 80;
+const SUGGEST_MAX = 8;
+
+const PERMISSION_MODES = [
+  ["default", "Ask"],
+  ["acceptEdits", "Accept edits"],
+  ["plan", "Plan"],
+];
+
+function h(tag, cls, text) {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text != null) el.textContent = text;
+  return el;
+}
+
+function markdown(text) {
+  return DOMPurify.sanitize(marked.parse(text || "", { gfm: true }));
+}
+
+// Line diff of two texts with a few lines of context around the change:
+// [[" " | "-" | "+", line], ...]. Falls back to remove-all/add-all when the
+// changed region is too large for the LCS table.
+export function lineDiff(before, after) {
+  const a = (before ?? "").split("\n");
+  const b = (after ?? "").split("\n");
+  let pre = 0;
+  while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
+  let suf = 0;
+  while (
+    suf < a.length - pre &&
+    suf < b.length - pre &&
+    a[a.length - 1 - suf] === b[b.length - 1 - suf]
+  )
+    suf++;
+  const ca = a.slice(pre, a.length - suf);
+  const cb = b.slice(pre, b.length - suf);
+  const out = a
+    .slice(Math.max(0, pre - CONTEXT_LINES), pre)
+    .map((l) => [" ", l]);
+  if (ca.length * cb.length > DIFF_MAX_CELLS) {
+    for (const l of ca) out.push(["-", l]);
+    for (const l of cb) out.push(["+", l]);
+  } else {
+    const n = ca.length;
+    const m = cb.length;
+    const lcs = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--)
+      for (let j = m - 1; j >= 0; j--)
+        lcs[i][j] =
+          ca[i] === cb[j]
+            ? lcs[i + 1][j + 1] + 1
+            : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+    let i = 0;
+    let j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && ca[i] === cb[j]) {
+        out.push([" ", ca[i++]]);
+        j++;
+      } else if (i < n && (j === m || lcs[i + 1][j] >= lcs[i][j + 1])) {
+        out.push(["-", ca[i++]]);
+      } else {
+        out.push(["+", cb[j++]]);
+      }
+    }
+  }
+  const tail = b.length - suf;
+  for (const l of b.slice(tail, tail + CONTEXT_LINES)) out.push([" ", l]);
+  return out;
+}
+
+// What a user-role string from claude is: a typed message, a slash command
+// echo, local command output, or bookkeeping that isn't shown.
+export function classifyUserText(text) {
+  const t = String(text ?? "");
+  const tag = (name) => {
+    const m = t.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`));
+    return m ? m[1] : null;
+  };
+  if (t.includes("<local-command-caveat>")) return { kind: "hidden" };
+  const command = tag("command-name");
+  if (command != null) {
+    const args = (tag("command-args") || "").trim();
+    return { kind: "command", text: args ? `${command} ${args}` : command };
+  }
+  const stdout = tag("local-command-stdout");
+  if (stdout != null)
+    return stdout.trim()
+      ? { kind: "output", text: stdout.trim() }
+      : { kind: "hidden" };
+  const bash = tag("bash-input");
+  if (bash != null) return { kind: "command", text: `! ${bash}` };
+  const bashOut = tag("bash-stdout");
+  if (bashOut != null) {
+    const err = (tag("bash-stderr") || "").trim();
+    const all = [bashOut.trim(), err].filter(Boolean).join("\n");
+    return all ? { kind: "output", text: all } : { kind: "hidden" };
+  }
+  if (/^\[Request interrupted by user[^\]]*\]$/.test(t.trim()))
+    return { kind: "note", text: "Interrupted" };
+  return { kind: "text", text: t };
+}
+
+// The one argument worth showing on a collapsed tool card.
+export function toolArg(name, input, cwd = "") {
+  const i = input || {};
+  let v =
+    i.command ??
+    i.file_path ??
+    i.notebook_path ??
+    i.path ??
+    i.pattern ??
+    i.url ??
+    i.query ??
+    i.skill ??
+    i.description ??
+    i.prompt ??
+    "";
+  v = String(v);
+  if (cwd && v.startsWith(cwd + "/")) v = v.slice(cwd.length + 1);
+  return v.split("\n")[0];
+}
+
+function toolResultText(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content))
+    return content
+      .map((p) => (p.type === "text" ? p.text : `[${p.type}]`))
+      .join("\n");
+  return content == null ? "" : JSON.stringify(content, null, 2);
+}
+
+function diffView(before, after) {
+  const box = h("div", "chat-diff");
+  for (const [op, line] of lineDiff(before, after)) {
+    const row = h("div", op === "+" ? "add" : op === "-" ? "del" : "ctx");
+    row.textContent = `${op} ${line}`;
+    box.append(row);
+  }
+  return box;
+}
+
+function toolInputView(name, input) {
+  const i = input || {};
+  if (name === "Edit" && "old_string" in i)
+    return diffView(i.old_string, i.new_string);
+  if (name === "MultiEdit" && Array.isArray(i.edits)) {
+    const box = h("div");
+    for (const e of i.edits) box.append(diffView(e.old_string, e.new_string));
+    return box;
+  }
+  if (name === "Write" && typeof i.content === "string") {
+    const lines = i.content.split("\n");
+    const box = h("div", "chat-diff");
+    for (const l of lines.slice(0, WRITE_PREVIEW_LINES))
+      box.append(h("div", "add", `+ ${l}`));
+    if (lines.length > WRITE_PREVIEW_LINES)
+      box.append(
+        h("div", "ctx", `... ${lines.length - WRITE_PREVIEW_LINES} more lines`),
+      );
+    return box;
+  }
+  if (name === "Bash" && i.command) return h("pre", "chat-pre", i.command);
+  if (name === "TodoWrite" && Array.isArray(i.todos)) {
+    const ul = h("ul", "chat-todos");
+    for (const t of i.todos) {
+      const mark =
+        t.status === "completed" ? "✓" : t.status === "in_progress" ? "▸" : "○";
+      ul.append(h("li", t.status, `${mark} ${t.content}`));
+    }
+    return ul;
+  }
+  return h("pre", "chat-pre", JSON.stringify(i, null, 2));
+}
+
+export class ChatView {
+  // hooks: { send(text), interrupt(), answer(requestId, response),
+  //          control(request), openUrl(url) }
+  constructor(el, { cwd = "", hooks }) {
+    this.cwd = cwd;
+    this.hooks = hooks;
+    this.options = {}; // terminal-settings sink (font/theme), unused here
+    this.cols = 80;
+    this.rows = 24;
+    this.commands = [];
+    this.sent = [];
+    this.sentIndex = -1;
+
+    this.scroller = h("div", "chat-scroll");
+    this.log = h("div", "chat-log");
+    this.scroller.append(this.log);
+    this.statusEl = h("div", "chat-status");
+    this.statusText = h("span", "chat-status-text");
+    const stop = h("button", "chat-stop", "Stop");
+    stop.type = "button";
+    stop.title = "Interrupt claude (Esc)";
+    stop.addEventListener("click", () => this.hooks.interrupt());
+    this.statusEl.append(h("span", "chat-spinner"), this.statusText, stop);
+
+    this.suggestEl = h("div", "chat-suggest");
+    this.suggestEl.hidden = true;
+    this.input = h("textarea", "chat-input");
+    this.input.rows = 1;
+    this.input.placeholder = "Message claude (/ for commands)";
+    this.modeSel = h("select", "chat-mode");
+    this.modeSel.title = "Permission mode";
+    for (const [value, label] of PERMISSION_MODES) {
+      const o = h("option", null, label);
+      o.value = value;
+      this.modeSel.append(o);
+    }
+    this.modeSel.addEventListener("change", () =>
+      this.hooks.control({
+        subtype: "set_permission_mode",
+        mode: this.modeSel.value,
+      }),
+    );
+    this.modelEl = h("span", "chat-model");
+    const sendBtn = h("button", "chat-send", "Send");
+    sendBtn.type = "button";
+    sendBtn.addEventListener("click", () => this.submit());
+    const bar = h("div", "chat-compose-bar");
+    bar.append(this.modeSel, this.modelEl, h("span", "chat-spacer"), sendBtn);
+    const compose = h("div", "chat-compose");
+    compose.append(this.suggestEl, this.input, bar);
+
+    this.root = h("div", "chat-root");
+    this.root.append(this.scroller, this.statusEl, compose);
+    el.append(this.root);
+
+    this.input.addEventListener("input", () => {
+      this.autosize();
+      this.updateSuggest();
+    });
+    this.input.addEventListener("keydown", (e) => this.onKey(e));
+    this.log.addEventListener("click", (e) => {
+      const a = e.target.closest("a[href]");
+      if (!a) return;
+      e.preventDefault();
+      if (/^https?:/i.test(a.href)) this.hooks.openUrl(a.href);
+    });
+    this.reset();
+  }
+
+  reset() {
+    this.log.replaceChildren();
+    this.tools = new Map();
+    this.perms = new Map();
+    this.stream = null;
+    this.lastSeq = 0;
+    this.ended = false;
+    this.input.disabled = false;
+    this.setBusy(false);
+  }
+
+  focus() {
+    this.input.focus();
+  }
+
+  dispose() {
+    clearInterval(this.timer);
+    clearTimeout(this.renderTimer);
+    this.root.remove();
+  }
+
+  // Terminal-interface stand-ins used by shared session plumbing.
+  paste(text) {
+    const { selectionStart: a, selectionEnd: b, value } = this.input;
+    this.input.value = value.slice(0, a) + text + value.slice(b);
+    this.input.selectionStart = this.input.selectionEnd = a + text.length;
+    this.autosize();
+  }
+  write(text) {
+    if (typeof text !== "string") return;
+    // eslint-disable-next-line no-control-regex
+    const plain = text.replace(/\x1b\[[0-9;]*m/g, "").trim();
+    if (plain) this.note(plain);
+  }
+  writeln(text) {
+    this.write(text);
+  }
+  registerCharacterJoiner() {
+    return null;
+  }
+  deregisterCharacterJoiner() {}
+
+  // The last `count` lines of the conversation as plain text.
+  text(count) {
+    const parts = [...this.log.children]
+      .map((el) => el.dataset.plain ?? el.textContent)
+      .filter(Boolean);
+    return parts.join("\n\n").split("\n").slice(-count).join("\n");
+  }
+
+  markEnded() {
+    this.ended = true;
+    this.setBusy(false);
+    this.note("Session ended. Restart it from the session's menu.");
+    this.input.disabled = true;
+  }
+
+  setInit(init) {
+    if (!init) return;
+    if (Array.isArray(init.commands)) this.commands = init.commands;
+    if (init.current_permission_mode)
+      this.setMode(init.current_permission_mode);
+  }
+
+  setMode(mode) {
+    if (![...this.modeSel.options].some((o) => o.value === mode)) {
+      const o = h("option", null, mode);
+      o.value = mode;
+      this.modeSel.append(o);
+    }
+    this.modeSel.value = mode;
+  }
+
+  setBusy(busy) {
+    this.busy = !!busy;
+    this.statusEl.hidden = !this.busy;
+    clearInterval(this.timer);
+    if (!this.busy) {
+      this.statusDetail = "";
+      return;
+    }
+    this.busySince ??= Date.now();
+    const tick = () => {
+      const secs = Math.round(
+        (Date.now() - (this.busySince || Date.now())) / 1000,
+      );
+      this.statusText.textContent = `${this.statusDetail || "Working"} · ${secs}s`;
+    };
+    tick();
+    this.timer = setInterval(tick, 1000);
+  }
+
+  loadHistory(entries) {
+    for (const ev of entries) this.apply(ev, true);
+    this.finishStaleTools();
+    this.scrollToEnd();
+  }
+
+  applySnapshot(snap) {
+    this.setInit(snap.init);
+    this.applyEvents(snap.events);
+    this.setBusy(snap.busy);
+    this.scrollToEnd();
+  }
+
+  applyEvents(events) {
+    const stick =
+      this.scroller.scrollHeight -
+        this.scroller.scrollTop -
+        this.scroller.clientHeight <
+      80;
+    for (const ev of events) {
+      if (ev.seq) {
+        if (ev.seq <= this.lastSeq) continue;
+        this.lastSeq = ev.seq;
+      }
+      this.apply(ev, false);
+    }
+    if (stick) this.scrollToEnd();
+  }
+
+  scrollToEnd() {
+    this.scroller.scrollTop = this.scroller.scrollHeight;
+  }
+
+  add(el, plain) {
+    if (plain != null) el.dataset.plain = plain;
+    this.log.append(el);
+    return el;
+  }
+
+  note(text, cls = "") {
+    return this.add(h("div", `chat-note ${cls}`.trim(), text));
+  }
+
+  userMessage(text) {
+    const msg = h("div", "chat-msg user");
+    msg.append(h("div", "chat-bubble", text));
+    return this.add(msg, `> ${text}`);
+  }
+
+  commandOutput(text) {
+    return this.add(h("pre", "chat-pre chat-output", text), text);
+  }
+
+  assistantText(text, el) {
+    const box = el || h("div", "chat-msg assistant chat-md");
+    box.innerHTML = markdown(text);
+    box.dataset.plain = text;
+    if (!el) this.add(box);
+    return box;
+  }
+
+  thinking(text, el) {
+    const box = el || h("details", "chat-thinking");
+    if (!el) {
+      box.append(
+        h("summary", null, "Thinking"),
+        h("div", "chat-thinking-body"),
+      );
+      box.dataset.plain = "";
+      this.add(box);
+    }
+    box.lastChild.textContent = text;
+    return box;
+  }
+
+  apply(ev, history) {
+    switch (ev.type) {
+      case "mandor_user":
+        this.busySince = null;
+        this.setBusy(true);
+        return this.userMessage(ev.text);
+      case "user":
+        return this.applyUser(ev);
+      case "assistant":
+        return this.applyAssistant(ev, history);
+      case "stream_event":
+        return this.applyPartial(ev);
+      case "result":
+        return this.applyResult(ev);
+      case "system":
+        return this.applySystem(ev);
+      case "control_request":
+        if (ev.request?.subtype === "can_use_tool") this.permission(ev);
+        return;
+      case "control_cancel_request":
+        return this.resolve(ev.request_id, "Cancelled");
+      case "mandor_resolved":
+        return this.resolve(
+          ev.request_id,
+          ev.behavior === "allow" ? "Allowed" : "Denied",
+        );
+      case "control_response":
+        return this.applyControlResponse(ev);
+      case "conversation_reset":
+        return this.note("Conversation cleared");
+      case "mandor_stderr":
+        return this.note(ev.text, "dim");
+    }
+  }
+
+  applyUser(ev) {
+    if (ev.isMeta) return;
+    // The compaction summary: live it is followed by compact_boundary.
+    if (ev.isCompactSummary) return this.note("Conversation compacted");
+    const content = ev.message?.content;
+    if (ev.isSynthetic && typeof content === "string") return;
+    const parent = ev.parent_tool_use_id;
+    if (Array.isArray(content)) {
+      for (const block of content) {
+        if (block.type === "tool_result") this.toolResult(block);
+        else if (block.type === "text" && !parent) this.userText(block.text);
+        else if (block.type === "image" && !parent) this.userMessage("[image]");
+      }
+      return;
+    }
+    if (typeof content === "string" && !parent) this.userText(content);
+  }
+
+  userText(text) {
+    const c = classifyUserText(text);
+    if (c.kind === "text") this.userMessage(c.text);
+    else if (c.kind === "command") this.userMessage(c.text);
+    else if (c.kind === "output") this.commandOutput(c.text);
+    else if (c.kind === "note") this.note(c.text);
+  }
+
+  applyAssistant(ev, history) {
+    const msg = ev.message || {};
+    const blocks = Array.isArray(msg.content)
+      ? msg.content
+      : [{ type: "text", text: String(msg.content ?? "") }];
+    const parent = ev.parent_tool_use_id;
+    if (parent) {
+      const tool = this.tools.get(parent);
+      if (!tool) return;
+      for (const b of blocks) {
+        if (b.type === "tool_use")
+          tool.sub.append(
+            h("div", null, `${b.name} ${toolArg(b.name, b.input, this.cwd)}`),
+          );
+        else if (b.type === "text" && b.text?.trim())
+          tool.sub.append(h("div", "dim", b.text.trim().split("\n")[0]));
+      }
+      return;
+    }
+    if (!history) this.setBusy(true);
+    for (const b of blocks) {
+      if (b.type === "text") {
+        if (!b.text?.trim()) continue;
+        this.assistantText(b.text, this.takeStreamed(msg.id, "text"));
+      } else if (b.type === "thinking") {
+        const el = this.takeStreamed(msg.id, "thinking");
+        if (b.thinking?.trim()) this.thinking(b.thinking, el);
+        else el?.remove();
+      } else if (b.type === "tool_use") {
+        this.toolCard(b);
+      }
+    }
+  }
+
+  // The element a streamed block was drawn in, so the final block replaces it.
+  takeStreamed(msgId, type) {
+    const s = this.stream;
+    if (!s || s.id !== msgId) return null;
+    const item = s.items.find((x) => !x.taken && x.type === type);
+    if (!item) return null;
+    item.taken = true;
+    return item.el;
+  }
+
+  applyPartial(ev) {
+    if (ev.parent_tool_use_id) return;
+    const e = ev.event || {};
+    if (e.type === "message_start") {
+      this.stream = { id: e.message?.id, items: [], byIndex: new Map() };
+      this.setBusy(true);
+      return;
+    }
+    const s = this.stream;
+    if (!s) return;
+    if (e.type === "content_block_start") {
+      const type = e.content_block?.type;
+      if (type !== "text" && type !== "thinking") return;
+      const el =
+        type === "text"
+          ? this.add(h("div", "chat-msg assistant chat-md streaming"))
+          : this.thinking("");
+      const item = { type, el, text: "" };
+      s.items.push(item);
+      s.byIndex.set(e.index, item);
+    } else if (e.type === "content_block_delta") {
+      const item = s.byIndex.get(e.index);
+      if (!item || item.taken) return;
+      if (e.delta?.type === "text_delta") {
+        item.text += e.delta.text;
+        this.scheduleStreamRender(item);
+      } else if (e.delta?.type === "thinking_delta") {
+        item.text += e.delta.thinking;
+        item.el.lastChild.textContent = item.text;
+      }
+    }
+  }
+
+  scheduleStreamRender(item) {
+    this.pendingRender = item;
+    if (this.renderTimer) return;
+    this.renderTimer = setTimeout(() => {
+      this.renderTimer = null;
+      const it = this.pendingRender;
+      if (it && !it.taken) {
+        const stick =
+          this.scroller.scrollHeight -
+            this.scroller.scrollTop -
+            this.scroller.clientHeight <
+          80;
+        it.el.innerHTML = markdown(it.text);
+        if (stick) this.scrollToEnd();
+      }
+    }, STREAM_RENDER_MS);
+  }
+
+  applyResult(ev) {
+    this.setBusy(false);
+    this.busySince = null;
+    this.stream = null;
+    this.finishStaleTools();
+    for (const el of this.log.querySelectorAll(".streaming"))
+      el.classList.remove("streaming");
+    if (ev.subtype === "error_during_execution") {
+      // An interrupt usually arrives as a "[Request interrupted…]" user event first.
+      const last = this.log.lastElementChild;
+      if (!last?.matches(".chat-note") || last.textContent !== "Interrupted")
+        this.note("Interrupted");
+    } else if (ev.is_error)
+      this.note(`Error: ${ev.result || ev.subtype}`, "error");
+  }
+
+  applySystem(ev) {
+    switch (ev.subtype) {
+      case "init":
+        this.setBusy(true);
+        if (ev.model) this.modelEl.textContent = ev.model;
+        if (ev.permissionMode) this.setMode(ev.permissionMode);
+        if (!this.commands.length && Array.isArray(ev.slash_commands))
+          this.commands = ev.slash_commands.map((name) => ({ name }));
+        return;
+      case "status":
+        if (ev.permissionMode) this.setMode(ev.permissionMode);
+        this.statusDetail =
+          ev.status === "compacting"
+            ? "Compacting"
+            : ev.status === "requesting"
+              ? "Working"
+              : this.statusDetail;
+        return;
+      case "compact_boundary":
+        return this.note("Conversation compacted");
+      case "bridge_state":
+        return this.note(`Remote control: ${ev.state}`, "dim");
+      case "task_notification":
+        if (ev.summary) this.note(ev.summary, "dim");
+        return;
+    }
+  }
+
+  applyControlResponse(ev) {
+    const r = ev.response || {};
+    if (r.subtype === "error") this.note(`Error: ${r.error}`, "error");
+    const url = r.response?.session_url;
+    if (url) {
+      const n = this.note("Remote control on: ");
+      const a = h("a", null, url);
+      a.href = url;
+      n.append(a);
+    }
+  }
+
+  toolCard(block) {
+    const card = h("details", "chat-tool pending");
+    const summary = h("summary");
+    summary.append(
+      h("span", "chat-tool-name", block.name),
+      h("span", "chat-tool-arg", toolArg(block.name, block.input, this.cwd)),
+      h("span", "chat-tool-state"),
+    );
+    const body = h("div", "chat-tool-body");
+    body.append(toolInputView(block.name, block.input));
+    const sub = h("div", "chat-tool-sub");
+    const result = h("pre", "chat-pre chat-tool-result");
+    result.hidden = true;
+    body.append(sub, result);
+    card.append(summary, body);
+    this.add(card, `[${block.name}] ${toolArg(block.name, block.input)}`);
+    this.tools.set(block.id, { card, result, sub });
+  }
+
+  toolResult(block) {
+    const tool = this.tools.get(block.tool_use_id);
+    if (!tool) return;
+    const text = toolResultText(block.content);
+    tool.card.classList.remove("pending");
+    tool.card.classList.add(block.is_error ? "error" : "done");
+    if (text.trim()) {
+      tool.result.textContent = text;
+      tool.result.hidden = false;
+    }
+  }
+
+  finishStaleTools() {
+    for (const { card } of this.tools.values())
+      if (card.classList.contains("pending")) {
+        card.classList.remove("pending");
+        card.classList.add("stopped");
+      }
+  }
+
+  permission(ev) {
+    const id = ev.request_id;
+    if (this.perms.has(id)) return;
+    const r = ev.request;
+    const input = r.input || {};
+    const card = h("div", "chat-perm");
+    const buttons = h("div", "chat-perm-actions");
+    const answer = (response) => {
+      card.classList.add("busy");
+      this.hooks.answer(id, response);
+    };
+    const button = (label, cls, fn) => {
+      const b = h("button", cls, label);
+      b.type = "button";
+      b.addEventListener("click", fn);
+      buttons.append(b);
+      return b;
+    };
+    const feedback = h("input", "chat-perm-feedback");
+    feedback.placeholder = "Optional: tell claude what to do instead";
+    const deny = (fallback) =>
+      answer({
+        behavior: "deny",
+        message: feedback.value.trim() || fallback,
+      });
+
+    if (r.tool_name === "AskUserQuestion") {
+      card.append(h("div", "chat-perm-title", "Claude has a question"));
+      const picks = [];
+      for (const q of input.questions || []) {
+        const box = h("div", "chat-question");
+        box.append(h("div", "chat-question-text", q.question));
+        const chosen = new Set();
+        const opts = h("div", "chat-question-options");
+        for (const o of q.options || []) {
+          const b = h("button", "chat-option", o.label);
+          b.type = "button";
+          if (o.description) b.title = o.description;
+          b.addEventListener("click", () => {
+            if (!q.multiSelect) {
+              chosen.clear();
+              for (const x of opts.children) x.classList.remove("on");
+            }
+            if (chosen.has(o.label)) {
+              chosen.delete(o.label);
+              b.classList.remove("on");
+            } else {
+              chosen.add(o.label);
+              b.classList.add("on");
+            }
+          });
+          opts.append(b);
+        }
+        const other = h("input", "chat-perm-feedback");
+        other.placeholder = "Other answer";
+        box.append(opts, other);
+        card.append(box);
+        picks.push({ q, chosen, other });
+      }
+      button("Submit", "btn-primary", () => {
+        const answers = {};
+        for (const { q, chosen, other } of picks) {
+          const val = other.value.trim() || [...chosen].join(", ");
+          if (val) answers[q.question] = val;
+        }
+        answer({ behavior: "allow", updatedInput: { ...input, answers } });
+      });
+      button("Skip", "btn-secondary", () =>
+        answer({ behavior: "deny", message: "The user skipped the question." }),
+      );
+    } else if (r.tool_name === "ExitPlanMode") {
+      card.append(h("div", "chat-perm-title", "Ready to implement this plan?"));
+      const plan = h("div", "chat-md chat-plan");
+      plan.innerHTML = markdown(input.plan || "");
+      card.append(plan, feedback);
+      button("Approve plan", "btn-primary", () =>
+        answer({ behavior: "allow", updatedInput: input }),
+      );
+      button("Keep planning", "btn-secondary", () =>
+        deny("The user wants to keep planning."),
+      );
+    } else {
+      const name = r.display_name || r.tool_name;
+      card.append(h("div", "chat-perm-title", `Allow ${name}?`));
+      if (r.description) card.append(h("div", "chat-perm-desc", r.description));
+      card.append(toolInputView(r.tool_name, input));
+      if (r.blocked_path)
+        card.append(
+          h("div", "chat-perm-desc", `Outside the project: ${r.blocked_path}`),
+        );
+      card.append(feedback);
+      button("Allow", "btn-primary", () =>
+        answer({ behavior: "allow", updatedInput: input }),
+      );
+      const rules = r.permission_suggestions;
+      if (Array.isArray(rules) && rules.length)
+        button("Always allow", "btn-secondary", () =>
+          answer({
+            behavior: "allow",
+            updatedInput: input,
+            updatedPermissions: rules,
+          }),
+        );
+      button("Deny", "btn-secondary", () => deny("The user denied this."));
+    }
+    const state = h("div", "chat-perm-state");
+    card.append(buttons, state);
+    this.add(card, `[permission] ${r.tool_name}`);
+    this.perms.set(id, card);
+    this.scrollToEnd();
+  }
+
+  resolve(requestId, label) {
+    const card = this.perms.get(requestId);
+    if (!card || card.classList.contains("resolved")) return;
+    card.classList.remove("busy");
+    card.classList.add("resolved");
+    for (const el of card.querySelectorAll("button, input")) el.disabled = true;
+    card.querySelector(".chat-perm-state").textContent = label;
+  }
+
+  pendingPermissions() {
+    return [...this.perms.values()].filter(
+      (c) => !c.classList.contains("resolved"),
+    ).length;
+  }
+
+  autosize() {
+    this.input.style.height = "auto";
+    const border = this.input.offsetHeight - this.input.clientHeight;
+    this.input.style.height = `${Math.min(this.input.scrollHeight + border, 240)}px`;
+  }
+
+  submit() {
+    const text = this.input.value.trim();
+    if (!text || this.ended) return;
+    this.hideSuggest();
+    if (/^\/clear(\s|$)/.test(text)) {
+      this.note(
+        "/clear isn't supported in chat sessions yet; start a new chat session instead.",
+      );
+      return;
+    }
+    this.input.value = "";
+    this.autosize();
+    this.sent.push(text);
+    this.sentIndex = -1;
+    this.hooks.send(text);
+  }
+
+  onKey(e) {
+    if (e.isComposing) return;
+    if (!this.suggestEl.hidden) {
+      const items = [...this.suggestEl.children];
+      const cur = items.findIndex((x) => x.classList.contains("on"));
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const next =
+          (cur + (e.key === "ArrowDown" ? 1 : -1) + items.length) %
+          items.length;
+        items.forEach((x, i) => x.classList.toggle("on", i === next));
+        return;
+      }
+      if ((e.key === "Tab" || e.key === "Enter") && cur >= 0) {
+        e.preventDefault();
+        this.pickSuggestion(items[cur].dataset.name);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.hideSuggest();
+        return;
+      }
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      this.submit();
+    } else if (e.key === "Escape" && this.busy) {
+      e.preventDefault();
+      this.hooks.interrupt();
+    } else if (e.key === "ArrowUp" && !this.input.value && this.sent.length) {
+      e.preventDefault();
+      this.sentIndex =
+        this.sentIndex < 0
+          ? this.sent.length - 1
+          : Math.max(0, this.sentIndex - 1);
+      this.input.value = this.sent[this.sentIndex];
+      this.autosize();
+    }
+  }
+
+  updateSuggest() {
+    const m = this.input.value.match(/^\/(\S*)$/);
+    if (!m) return this.hideSuggest();
+    const q = m[1].toLowerCase();
+    const hits = this.commands
+      .filter((c) => c.name.toLowerCase().startsWith(q))
+      .slice(0, SUGGEST_MAX);
+    if (!hits.length) return this.hideSuggest();
+    this.suggestEl.replaceChildren(
+      ...hits.map((c, i) => {
+        const row = h("div", i === 0 ? "on" : "");
+        row.dataset.name = c.name;
+        row.append(h("span", "chat-cmd", `/${c.name}`));
+        if (c.argumentHint) row.append(h("span", "dim", ` ${c.argumentHint}`));
+        if (c.description)
+          row.append(h("span", "chat-cmd-desc", c.description));
+        row.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          this.pickSuggestion(c.name);
+        });
+        return row;
+      }),
+    );
+    this.suggestEl.hidden = false;
+  }
+
+  pickSuggestion(name) {
+    this.input.value = `/${name} `;
+    this.hideSuggest();
+    this.input.focus();
+  }
+
+  hideSuggest() {
+    this.suggestEl.hidden = true;
+  }
+}

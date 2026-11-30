@@ -167,7 +167,7 @@ pub async fn session_cwd(id: String, profile_id: Option<String>) -> Result<Optio
     .map_err(|e| e.to_string())
 }
 
-fn find_transcript(id: &str, profile_id: Option<&str>) -> Option<PathBuf> {
+pub(crate) fn find_transcript(id: &str, profile_id: Option<&str>) -> Option<PathBuf> {
     // A session id is a UUID; refuse anything else before it reaches a path.
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
         return None;

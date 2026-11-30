@@ -1,0 +1,843 @@
+//! Chat sessions: `claude -p` driven over stream-json instead of a PTY.
+//!
+//! An opt-in alternative to the terminal session type. Each chat session is one
+//! long-lived `claude` process reading user messages and control requests as
+//! JSON lines on stdin and writing events as JSON lines on stdout. Permission
+//! prompts arrive as `control_request{can_use_tool}` (via the hidden
+//! `--permission-prompt-tool stdio`) and are answered with `chat_permission`.
+//!
+//! Events are batched into one `chat-event` per flush, like `pty-output`, and
+//! the non-partial ones are kept in a per-session log so a reloaded or remote
+//! client can rebuild the view with `chat_snapshot`. Earlier turns of a resumed
+//! session are not replayed by claude; `chat_history` reads them from the
+//! transcript instead.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter, State};
+
+use crate::pty::PtyState;
+
+const FLUSH_INTERVAL: Duration = Duration::from_millis(40);
+const FLUSH_EVENTS: usize = 256;
+const LOG_CAP: usize = 5000;
+const HISTORY_CAP: usize = 600;
+// Tool results (file reads, command output) can be megabytes; the UI shows a
+// collapsed preview, so cap what crosses IPC and the remote socket.
+const TOOL_RESULT_CAP: usize = 8 * 1024;
+const INIT_REQUEST_ID: &str = "mandor_init";
+
+/// Env vars a parent claude session sets for its children. Inherited by a chat
+/// process (e.g. when Mandor itself was started from a claude session) they
+/// make it a "child" session, which turns transcript saving off.
+const PARENT_SESSION_ENV: [&str; 11] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_BRIDGE_SESSION_ID",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_PID",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_CHILD_NOTES_DIR",
+    crate::mcp::KEY_ENV,
+];
+
+struct ChatSession {
+    cwd: String,
+    child: Child,
+    stdin: ChildStdin,
+    profile_id: Option<String>,
+    mcp_key: String,
+    started_at_ms: u64,
+    // Transcript length when the process started: history is read up to here,
+    // and everything after it arrives as live events.
+    history_offset: u64,
+    shared: Arc<Mutex<Shared>>,
+}
+
+/// State the batcher thread updates while the session map is not locked.
+#[derive(Default)]
+struct Shared {
+    log: VecDeque<Value>,
+    // Numbers logged events, so a client merging a snapshot with live events
+    // can drop the ones it already has.
+    seq: u64,
+    init: Option<Value>,
+    busy: bool,
+    last_active: Option<Instant>,
+}
+
+type Sessions = Arc<Mutex<HashMap<String, ChatSession>>>;
+
+#[derive(Clone, Default)]
+pub struct ChatState {
+    sessions: Sessions,
+}
+
+impl ChatState {
+    /// The session (id, profile) whose session-tools key this is.
+    pub fn session_for_key(&self, key: &str) -> Option<(String, Option<String>)> {
+        if key.is_empty() {
+            return None;
+        }
+        let map = self.sessions.lock().ok()?;
+        map.iter()
+            .find(|(_, s)| s.mcp_key == key)
+            .map(|(id, s)| (id.clone(), s.profile_id.clone()))
+    }
+
+    pub fn kill_all(&self) {
+        if let Ok(mut map) = self.sessions.lock() {
+            for (_, mut session) in map.drain() {
+                let _ = session.child.kill();
+            }
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
+struct ChatEvents {
+    id: String,
+    events: Vec<Value>,
+}
+
+#[derive(Clone, Serialize)]
+struct ChatExit {
+    id: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningChat {
+    id: String,
+    cwd: String,
+    profile_id: Option<String>,
+    idle_ms: u64,
+    started_at_ms: u64,
+    busy: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSnapshot {
+    init: Option<Value>,
+    events: Vec<Value>,
+    busy: bool,
+}
+
+struct SpawnOptions<'a> {
+    resume: Option<&'a str>,
+    session_id: Option<&'a str>,
+    name: Option<&'a str>,
+    model: Option<&'a str>,
+    yolo: bool,
+    mcp_config: Option<&'a str>,
+}
+
+fn build_args<'a>(o: &SpawnOptions<'a>) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--permission-prompt-tool",
+        "stdio",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let mut push = |flag: &str, value: &str| {
+        args.push(flag.to_string());
+        args.push(value.to_string());
+    };
+    if let Some(config) = o.mcp_config {
+        push("--mcp-config", config);
+    }
+    let nonblank = |v: Option<&'a str>| v.map(str::trim).filter(|v| !v.is_empty());
+    if let Some(m) = nonblank(o.model) {
+        push("--model", m);
+    }
+    match nonblank(o.resume) {
+        Some(id) => push("--resume", id),
+        None => {
+            if let Some(id) = nonblank(o.session_id) {
+                push("--session-id", id);
+            }
+            if let Some(n) = nonblank(o.name) {
+                push("-n", n);
+            }
+        }
+    }
+    if o.yolo {
+        args.push("--dangerously-skip-permissions".to_string());
+    }
+    args
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn truncate_str(s: &mut String, cap: usize) {
+    if s.len() > cap {
+        let mut end = cap;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        let dropped = s.len() - end;
+        s.truncate(end);
+        s.push_str(&format!("\n... ({dropped} more bytes)"));
+    }
+}
+
+/// Shrink an event for the UI: drop the duplicate structured tool result and
+/// cap tool_result text.
+fn trim_event(mut ev: Value) -> Value {
+    if let Some(obj) = ev.as_object_mut() {
+        obj.remove("tool_use_result");
+        obj.remove("toolUseResult");
+    }
+    let blocks = ev
+        .pointer_mut("/message/content")
+        .and_then(Value::as_array_mut);
+    for block in blocks.into_iter().flatten() {
+        if block.get("type").and_then(Value::as_str) != Some("tool_result") {
+            continue;
+        }
+        match block.get_mut("content") {
+            Some(Value::String(s)) => truncate_str(s, TOOL_RESULT_CAP),
+            Some(Value::Array(parts)) => {
+                for part in parts {
+                    if let Some(Value::String(s)) = part.get_mut("text") {
+                        truncate_str(s, TOOL_RESULT_CAP);
+                    }
+                    // Inline images would bloat every snapshot; show a placeholder.
+                    if part.get("type").and_then(Value::as_str) == Some("image") {
+                        *part = json!({"type": "text", "text": "[image]"});
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    ev
+}
+
+/// Conversation entries (user/assistant) of a transcript, read up to `until`
+/// bytes and capped to the newest `HISTORY_CAP`.
+fn read_history(path: &Path, until: Option<u64>) -> Vec<Value> {
+    let Ok(file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let limit = until.unwrap_or(u64::MAX);
+    let mut read = 0u64;
+    let mut out = VecDeque::new();
+    for line in BufReader::new(file).split(b'\n') {
+        let Ok(line) = line else { break };
+        read += line.len() as u64 + 1;
+        if read > limit.saturating_add(1) {
+            break;
+        }
+        let Ok(entry) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        let kind = entry.get("type").and_then(Value::as_str);
+        if !matches!(kind, Some("user") | Some("assistant")) {
+            continue;
+        }
+        if entry.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let mut slim = json!({ "type": kind, "message": entry.get("message") });
+        if entry.get("isMeta").and_then(Value::as_bool) == Some(true) {
+            slim["isMeta"] = json!(true);
+        }
+        out.push_back(trim_event(slim));
+        if out.len() > HISTORY_CAP {
+            out.pop_front();
+        }
+    }
+    out.into()
+}
+
+fn write_line(stdin: &mut ChildStdin, msg: &Value) -> Result<(), String> {
+    let mut line = msg.to_string();
+    line.push('\n');
+    stdin
+        .write_all(line.as_bytes())
+        .and_then(|_| stdin.flush())
+        .map_err(|e| e.to_string())
+}
+
+/// Record an event Mandor itself produced (a sent message, an answered prompt)
+/// in the log and broadcast it, so every client renders it the same way.
+fn publish_local(app: &AppHandle, id: &str, shared: &Arc<Mutex<Shared>>, mut ev: Value) {
+    if let Ok(mut sh) = shared.lock() {
+        push_log(&mut sh, &mut ev);
+        sh.last_active = Some(Instant::now());
+    }
+    let _ = app.emit(
+        "chat-event",
+        ChatEvents {
+            id: id.to_string(),
+            events: vec![ev],
+        },
+    );
+}
+
+fn push_log(sh: &mut Shared, ev: &mut Value) {
+    sh.seq += 1;
+    if let Some(obj) = ev.as_object_mut() {
+        obj.insert("seq".to_string(), json!(sh.seq));
+    }
+    sh.log.push_back(ev.clone());
+    if sh.log.len() > LOG_CAP {
+        sh.log.pop_front();
+    }
+}
+
+/// Apply one claude event to the shared state; returns whether to keep it in
+/// the log (partial deltas are only streamed).
+fn observe(sh: &mut Shared, ev: &Value) -> bool {
+    let kind = ev.get("type").and_then(Value::as_str).unwrap_or("");
+    match kind {
+        "stream_event" => return false,
+        "control_response" => {
+            let rid = ev.pointer("/response/request_id").and_then(Value::as_str);
+            if rid == Some(INIT_REQUEST_ID) {
+                sh.init = ev.pointer("/response/response").cloned();
+                return false;
+            }
+        }
+        "result" => sh.busy = false,
+        "system" if ev.get("subtype").and_then(Value::as_str) == Some("init") => sh.busy = true,
+        _ => {}
+    }
+    true
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn open_chat(
+    state: State<ChatState>,
+    pty_state: State<PtyState>,
+    app: AppHandle,
+    id: String,
+    cwd: String,
+    resume: Option<String>,
+    session_id: Option<String>,
+    name: Option<String>,
+    model: Option<String>,
+    profile_id: Option<String>,
+    yolo: bool,
+    prompt: Option<String>,
+) -> Result<(), String> {
+    if state
+        .sessions
+        .lock()
+        .map_err(|e| e.to_string())?
+        .contains_key(&id)
+    {
+        return Ok(());
+    }
+    let profile_id = profile_id.filter(|p| !p.is_empty());
+    let config_dir = profile_id.as_deref().and_then(crate::pty::profile_dir);
+    let mcp_config = crate::mcp::mcp_config();
+    let mcp_key = crate::mcp::new_key();
+    let args = build_args(&SpawnOptions {
+        resume: resume.as_deref(),
+        session_id: session_id.as_deref(),
+        name: name.as_deref(),
+        model: model.as_deref(),
+        yolo,
+        mcp_config: mcp_config.as_deref(),
+    });
+
+    let history_offset = crate::sessions::find_transcript(&id, profile_id.as_deref())
+        .and_then(|p| std::fs::metadata(p).ok())
+        .map(|m| m.len())
+        .unwrap_or(0);
+
+    let mut cmd = Command::new(pty_state.claude_bin());
+    cmd.args(&args)
+        .current_dir(&cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for var in PARENT_SESSION_ENV {
+        cmd.env_remove(var);
+    }
+    if mcp_config.is_some() {
+        cmd.env(crate::mcp::KEY_ENV, &mcp_key);
+    }
+    if let Some(dir) = &config_dir {
+        cmd.env("CLAUDE_CONFIG_DIR", dir);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("could not start claude: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+    let stdout = child.stdout.take().ok_or("no stdout")?;
+    let stderr = child.stderr.take().ok_or("no stderr")?;
+
+    let (tx, rx) = mpsc::channel::<Value>();
+    let err_tx = tx.clone();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if line.trim().is_empty() {
+                continue;
+            }
+            let ev = serde_json::from_str::<Value>(&line)
+                .unwrap_or_else(|_| json!({"type": "mandor_stderr", "text": line}));
+            if tx.send(ev).is_err() {
+                break;
+            }
+        }
+    });
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            let Ok(line) = line else { break };
+            if err_tx
+                .send(json!({"type": "mandor_stderr", "text": line}))
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+
+    let shared = Arc::new(Mutex::new(Shared {
+        last_active: Some(Instant::now()),
+        ..Default::default()
+    }));
+    let batch_app = app.clone();
+    let batch_id = id.clone();
+    let batch_sessions = state.sessions.clone();
+    let batch_shared = shared.clone();
+    std::thread::spawn(move || {
+        loop {
+            let first = match rx.recv() {
+                Ok(ev) => ev,
+                Err(_) => break,
+            };
+            let mut pending = vec![first];
+            let deadline = Instant::now() + FLUSH_INTERVAL;
+            let disconnected = loop {
+                if pending.len() >= FLUSH_EVENTS {
+                    break false;
+                }
+                let left = deadline.saturating_duration_since(Instant::now());
+                match rx.recv_timeout(left) {
+                    Ok(ev) => pending.push(ev),
+                    Err(mpsc::RecvTimeoutError::Timeout) => break false,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break true,
+                }
+            };
+            let mut events = Vec::with_capacity(pending.len());
+            if let Ok(mut sh) = batch_shared.lock() {
+                sh.last_active = Some(Instant::now());
+                for ev in pending {
+                    let mut ev = trim_event(ev);
+                    if observe(&mut sh, &ev) {
+                        push_log(&mut sh, &mut ev);
+                    }
+                    events.push(ev);
+                }
+            }
+            let _ = batch_app.emit(
+                "chat-event",
+                ChatEvents {
+                    id: batch_id.clone(),
+                    events,
+                },
+            );
+            if disconnected {
+                break;
+            }
+        }
+        if let Ok(mut map) = batch_sessions.lock() {
+            if let Some(mut session) = map.remove(&batch_id) {
+                let _ = session.child.wait();
+            }
+        }
+        let _ = batch_app.emit("chat-exit", ChatExit { id: batch_id });
+    });
+
+    write_line(
+        &mut stdin,
+        &json!({"type": "control_request", "request_id": INIT_REQUEST_ID,
+                "request": {"subtype": "initialize"}}),
+    )?;
+
+    state.sessions.lock().map_err(|e| e.to_string())?.insert(
+        id.clone(),
+        ChatSession {
+            cwd,
+            child,
+            stdin,
+            profile_id,
+            mcp_key,
+            started_at_ms: now_ms(),
+            history_offset,
+            shared,
+        },
+    );
+
+    if let Some(p) = prompt.filter(|p| resume.is_none() && !p.trim().is_empty()) {
+        chat_send(state, app, id, p)?;
+    }
+    Ok(())
+}
+
+fn with_session<T>(
+    state: &State<ChatState>,
+    id: &str,
+    f: impl FnOnce(&mut ChatSession) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut map = state.sessions.lock().map_err(|e| e.to_string())?;
+    let session = map.get_mut(id).ok_or("chat session is not running")?;
+    f(session)
+}
+
+#[tauri::command]
+pub fn chat_send(
+    state: State<ChatState>,
+    app: AppHandle,
+    id: String,
+    text: String,
+) -> Result<(), String> {
+    let shared = with_session(&state, &id, |s| {
+        write_line(
+            &mut s.stdin,
+            &json!({"type": "user", "message": {"role": "user", "content": text}}),
+        )?;
+        Ok(s.shared.clone())
+    })?;
+    if let Ok(mut sh) = shared.lock() {
+        sh.busy = true;
+    }
+    publish_local(
+        &app,
+        &id,
+        &shared,
+        json!({"type": "mandor_user", "text": text, "at": now_ms()}),
+    );
+    Ok(())
+}
+
+/// Send a control request (interrupt, set_permission_mode, set_model,
+/// remote_control, ...). Its `control_response` arrives as a chat event
+/// carrying the returned request id.
+#[tauri::command]
+pub fn chat_control(state: State<ChatState>, id: String, request: Value) -> Result<String, String> {
+    let request_id = format!("mandor_{}", &crate::mcp::new_key()[..12]);
+    with_session(&state, &id, |s| {
+        write_line(
+            &mut s.stdin,
+            &json!({"type": "control_request", "request_id": request_id, "request": request}),
+        )
+    })?;
+    Ok(request_id)
+}
+
+/// Answer a `can_use_tool` request with `{behavior: "allow", updatedInput, ...}`
+/// or `{behavior: "deny", message}`.
+#[tauri::command]
+pub fn chat_permission(
+    state: State<ChatState>,
+    app: AppHandle,
+    id: String,
+    request_id: String,
+    response: Value,
+) -> Result<(), String> {
+    let shared = with_session(&state, &id, |s| {
+        write_line(
+            &mut s.stdin,
+            &json!({"type": "control_response", "response": {
+                "subtype": "success", "request_id": request_id, "response": response}}),
+        )?;
+        Ok(s.shared.clone())
+    })?;
+    let behavior = response.get("behavior").cloned().unwrap_or(Value::Null);
+    publish_local(
+        &app,
+        &id,
+        &shared,
+        json!({"type": "mandor_resolved", "request_id": request_id, "behavior": behavior}),
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub fn close_chat(state: State<ChatState>, id: String) -> Result<(), String> {
+    // Only signal: the reader sees EOF and the batcher removes and reaps it.
+    let mut map = state.sessions.lock().map_err(|e| e.to_string())?;
+    if let Some(session) = map.get_mut(&id) {
+        let _ = session.child.kill();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn running_chats(state: State<ChatState>) -> Vec<RunningChat> {
+    let Ok(map) = state.sessions.lock() else {
+        return Vec::new();
+    };
+    map.iter()
+        .map(|(id, s)| {
+            let (busy, idle_ms) = s
+                .shared
+                .lock()
+                .map(|sh| {
+                    let idle = sh.last_active.map(|t| t.elapsed().as_millis() as u64);
+                    (sh.busy, idle.unwrap_or(0))
+                })
+                .unwrap_or((false, 0));
+            RunningChat {
+                id: id.clone(),
+                cwd: s.cwd.clone(),
+                profile_id: s.profile_id.clone(),
+                idle_ms,
+                started_at_ms: s.started_at_ms,
+                busy,
+            }
+        })
+        .collect()
+}
+
+/// Everything a client needs to rebuild a running chat's live part.
+#[tauri::command]
+pub fn chat_snapshot(state: State<ChatState>, id: String) -> Result<ChatSnapshot, String> {
+    with_session(&state, &id, |s| {
+        let sh = s.shared.lock().map_err(|e| e.to_string())?;
+        Ok(ChatSnapshot {
+            init: sh.init.clone(),
+            events: sh.log.iter().cloned().collect(),
+            busy: sh.busy,
+        })
+    })
+}
+
+/// Earlier conversation from the transcript. For a running session only the
+/// part written before it started (the rest is in its snapshot); otherwise all.
+#[tauri::command]
+pub async fn chat_history(
+    state: State<'_, ChatState>,
+    id: String,
+    profile_id: Option<String>,
+) -> Result<Vec<Value>, String> {
+    let until = state
+        .sessions
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get(&id)
+        .map(|s| s.history_offset);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::sessions::find_transcript(&id, profile_id.as_deref())
+            .map(|path| read_history(&path, until))
+            .unwrap_or_default()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opts() -> SpawnOptions<'static> {
+        SpawnOptions {
+            resume: None,
+            session_id: None,
+            name: None,
+            model: None,
+            yolo: false,
+            mcp_config: None,
+        }
+    }
+
+    fn has_pair(args: &[String], flag: &str, value: &str) -> bool {
+        args.windows(2).any(|w| w[0] == flag && w[1] == value)
+    }
+
+    #[test]
+    fn args_always_use_stream_json_and_stdio_permissions() {
+        let args = build_args(&opts());
+        assert!(has_pair(&args, "--input-format", "stream-json"));
+        assert!(has_pair(&args, "--output-format", "stream-json"));
+        assert!(has_pair(&args, "--permission-prompt-tool", "stdio"));
+        assert!(args.contains(&"-p".to_string()));
+        assert!(!args.contains(&"--dangerously-skip-permissions".to_string()));
+    }
+
+    #[test]
+    fn fresh_session_gets_id_and_name_but_resume_does_not() {
+        let fresh = build_args(&SpawnOptions {
+            session_id: Some("abc"),
+            name: Some(" My chat "),
+            ..opts()
+        });
+        assert!(has_pair(&fresh, "--session-id", "abc"));
+        assert!(has_pair(&fresh, "-n", "My chat"));
+
+        let resumed = build_args(&SpawnOptions {
+            resume: Some("abc"),
+            session_id: Some("abc"),
+            name: Some("My chat"),
+            ..opts()
+        });
+        assert!(has_pair(&resumed, "--resume", "abc"));
+        assert!(!resumed.contains(&"--session-id".to_string()));
+        assert!(!resumed.contains(&"-n".to_string()));
+    }
+
+    #[test]
+    fn blank_values_are_dropped_and_flags_pass_through() {
+        let args = build_args(&SpawnOptions {
+            resume: Some("  "),
+            name: Some(""),
+            model: Some("opus"),
+            yolo: true,
+            mcp_config: Some("{}"),
+            ..opts()
+        });
+        assert!(!args.contains(&"--resume".to_string()));
+        assert!(!args.contains(&"-n".to_string()));
+        assert!(has_pair(&args, "--model", "opus"));
+        assert!(has_pair(&args, "--mcp-config", "{}"));
+        assert!(args.contains(&"--dangerously-skip-permissions".to_string()));
+    }
+
+    #[test]
+    fn parent_session_env_includes_the_transcript_switch() {
+        assert!(PARENT_SESSION_ENV.contains(&"CLAUDE_CODE_CHILD_SESSION"));
+        assert!(!PARENT_SESSION_ENV.contains(&"CLAUDE_CONFIG_DIR"));
+    }
+
+    #[test]
+    fn trim_event_caps_tool_results_on_a_char_boundary() {
+        let big = "é".repeat(TOOL_RESULT_CAP);
+        let ev = json!({"type": "user", "tool_use_result": {"stdout": "x"},
+            "message": {"content": [
+                {"type": "tool_result", "content": big},
+                {"type": "tool_result", "content": [
+                    {"type": "text", "text": "short"},
+                    {"type": "image", "source": {"data": "AAAA"}}]},
+                {"type": "text", "text": big}]}});
+        let out = trim_event(ev);
+        assert!(out.get("tool_use_result").is_none());
+        let first = out.pointer("/message/content/0/content").unwrap();
+        let first = first.as_str().unwrap();
+        assert!(first.len() < TOOL_RESULT_CAP + 64);
+        assert!(first.contains("more bytes"));
+        assert_eq!(
+            out.pointer("/message/content/1/content/0/text").unwrap(),
+            "short"
+        );
+        assert_eq!(
+            out.pointer("/message/content/1/content/1/text").unwrap(),
+            "[image]"
+        );
+        let text = out.pointer("/message/content/2/text").unwrap();
+        assert_eq!(text.as_str().unwrap().len(), big.len());
+    }
+
+    #[test]
+    fn logged_events_are_numbered_and_capped() {
+        let mut sh = Shared::default();
+        let mut first = json!({"type": "assistant"});
+        push_log(&mut sh, &mut first);
+        assert_eq!(first["seq"], 1);
+        let mut odd = json!(42);
+        push_log(&mut sh, &mut odd);
+        for _ in 0..LOG_CAP {
+            push_log(&mut sh, &mut json!({"type": "x"}));
+        }
+        assert_eq!(sh.log.len(), LOG_CAP);
+        assert_eq!(sh.log.back().unwrap()["seq"], LOG_CAP as u64 + 2);
+    }
+
+    #[test]
+    fn observe_tracks_busy_and_init_and_skips_partials() {
+        let mut sh = Shared::default();
+        assert!(!observe(&mut sh, &json!({"type": "stream_event"})));
+        assert!(observe(
+            &mut sh,
+            &json!({"type": "system", "subtype": "init"})
+        ));
+        assert!(sh.busy);
+        assert!(observe(&mut sh, &json!({"type": "result"})));
+        assert!(!sh.busy);
+        let init = json!({"type": "control_response", "response": {
+            "request_id": INIT_REQUEST_ID, "response": {"commands": []}}});
+        assert!(!observe(&mut sh, &init));
+        assert_eq!(sh.init, Some(json!({"commands": []})));
+        let other = json!({"type": "control_response", "response": {"request_id": "x"}});
+        assert!(observe(&mut sh, &other));
+    }
+
+    fn transcript(name: &str, lines: &[Value]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("mandor-chat-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn history_keeps_conversation_and_stops_at_the_offset() {
+        let user = json!({"type": "user", "message": {"role": "user", "content": "hi"}});
+        let noise = json!({"type": "file-history-snapshot"});
+        let side = json!({"type": "assistant", "isSidechain": true, "message": {}});
+        let meta = json!({"type": "user", "isMeta": true, "message": {"content": "m"}});
+        let later = json!({"type": "assistant", "message": {"content": "later"}});
+        let path = transcript(
+            "offset.jsonl",
+            &[user.clone(), noise, side, meta, later.clone()],
+        );
+        let all = read_history(&path, None);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0]["message"]["content"], "hi");
+        assert_eq!(all[1]["isMeta"], true);
+
+        let before_later =
+            std::fs::metadata(&path).unwrap().len() - later.to_string().len() as u64 - 1;
+        let early = read_history(&path, Some(before_later));
+        assert_eq!(early.len(), 2);
+        assert!(read_history(&path, Some(0)).is_empty());
+    }
+
+    #[test]
+    fn history_is_capped_to_the_newest_entries() {
+        let lines: Vec<Value> = (0..HISTORY_CAP + 5)
+            .map(|i| json!({"type": "user", "message": {"content": i.to_string()}}))
+            .collect();
+        let path = transcript("cap.jsonl", &lines);
+        let out = read_history(&path, None);
+        assert_eq!(out.len(), HISTORY_CAP);
+        assert_eq!(out[0]["message"]["content"], "5");
+    }
+
+    #[test]
+    fn history_of_a_missing_transcript_is_empty() {
+        assert!(read_history(Path::new("/nonexistent/x.jsonl"), None).is_empty());
+    }
+}

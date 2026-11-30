@@ -45,6 +45,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Listener, Manager};
 
+use crate::chat::{self, ChatState};
 use crate::pty::{self, PtyState};
 use crate::store::{self, RemoteConfig, StoreState};
 
@@ -346,6 +347,7 @@ fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
 /// `IS_REMOTE` is set, per the module doc comment above.
 async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, String> {
     let pty_state = app.state::<PtyState>();
+    let chat_state = app.state::<ChatState>();
     let store_state = app.state::<StoreState>();
     match command {
         "open_pty" => {
@@ -400,6 +402,65 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             Ok(Value::Null)
         }
         "running_ptys" => to_value(pty::running_ptys(pty_state)),
+        "open_chat" => {
+            chat::open_chat(
+                chat_state,
+                pty_state,
+                app.clone(),
+                req_str(&args, "id")?,
+                req_str(&args, "cwd")?,
+                opt_str(&args, "resume"),
+                opt_str(&args, "sessionId"),
+                opt_str(&args, "name"),
+                opt_str(&args, "model"),
+                opt_str(&args, "profileId"),
+                flag(&args, "yolo"),
+                opt_str(&args, "prompt"),
+            )?;
+            Ok(Value::Null)
+        }
+        "chat_send" => {
+            chat::chat_send(
+                chat_state,
+                app.clone(),
+                req_str(&args, "id")?,
+                req_str(&args, "text")?,
+            )?;
+            Ok(Value::Null)
+        }
+        "chat_control" => to_value(chat::chat_control(
+            chat_state,
+            req_str(&args, "id")?,
+            args.get("request")
+                .cloned()
+                .ok_or("missing field: request")?,
+        )?),
+        "chat_permission" => {
+            chat::chat_permission(
+                chat_state,
+                app.clone(),
+                req_str(&args, "id")?,
+                req_str(&args, "requestId")?,
+                args.get("response")
+                    .cloned()
+                    .ok_or("missing field: response")?,
+            )?;
+            Ok(Value::Null)
+        }
+        "close_chat" => {
+            chat::close_chat(chat_state, req_str(&args, "id")?)?;
+            Ok(Value::Null)
+        }
+        "running_chats" => to_value(chat::running_chats(chat_state)),
+        "chat_snapshot" => to_value(chat::chat_snapshot(chat_state, req_str(&args, "id")?)?),
+        "chat_history" => to_value(
+            chat::chat_history(
+                chat_state,
+                req_str(&args, "id")?,
+                opt_str(&args, "profileId"),
+            )
+            .await?,
+        ),
         "create_profile" => {
             pty::create_profile(req_str(&args, "id")?, flag(&args, "copyLogin"))?;
             Ok(Value::Null)
@@ -538,7 +599,13 @@ async fn ws_handler(State(app): State<AppHandle>, uri: Uri, ws: WebSocketUpgrade
     ws.on_upgrade(move |socket| bridge(socket, app, client_id))
 }
 
-const BRIDGED_EVENTS: [&str; 3] = ["pty-output", "pty-exit", "store-update"];
+const BRIDGED_EVENTS: [&str; 5] = [
+    "pty-output",
+    "pty-exit",
+    "store-update",
+    "chat-event",
+    "chat-exit",
+];
 
 async fn bridge(socket: WebSocket, app: AppHandle, client_id: Option<String>) {
     let (mut sender, mut receiver) = socket.split();
