@@ -1225,8 +1225,10 @@ export class ChatView {
 
   applyUser(ev) {
     if (ev.isMeta) return;
-    // The compaction summary: live it is followed by compact_boundary.
+    // The compaction summary. Reopened history flags it; live, claude sends it
+    // as the only synthetic non-replay, next to compact_boundary's own note.
     if (ev.isCompactSummary) return this.note("Conversation compacted");
+    if (ev.isSynthetic && ev.isReplay === false) return;
     const content = ev.message?.content;
     if (ev.isSynthetic && typeof content === "string") return;
     const parent = ev.parent_tool_use_id;
