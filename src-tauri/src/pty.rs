@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -9,6 +9,8 @@ use base64::Engine as _;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
+
+use crate::runtime::{PtyRuntime, RuntimeHandle, SessionRuntime};
 
 /// PTY output is a high-frequency stream; per-read Tauri events jank WebKitGTK's
 /// IPC. A reader thread pushes raw chunks over a channel and a batcher thread
@@ -56,6 +58,11 @@ struct PtySession {
     // session from the one it already has terminal output for (see
     // running_ptys' started_at_ms).
     started_at_ms: u64,
+    // Fed every output batch: screen, title and status, owned by the backend.
+    runtime: Arc<Mutex<PtyRuntime>>,
+    // The display name it was spawned with, for a session the store doesn't
+    // list (incognito ones are never saved).
+    name: Option<String>,
 }
 
 /// Recompute and apply a session's real PTY size from its current
@@ -81,7 +88,11 @@ fn apply_effective_size(session: &mut PtySession) -> Result<(), String> {
             pixel_width: 0,
             pixel_height: 0,
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if let Ok(mut rt) = session.runtime.lock() {
+        rt.resize(cols, rows);
+    }
+    Ok(())
 }
 
 /// Build a throwaway `CLAUDE_CONFIG_DIR` for an incognito session: auth/settings/
@@ -328,11 +339,45 @@ pub struct PtyState {
     sessions: Sessions,
     // Override for the `claude` executable (None / empty = resolve on PATH).
     claude_bin: Arc<Mutex<Option<String>>>,
+    // Sessions whose claude quit on its own or was closed, until respawned.
+    exited: Arc<Mutex<HashSet<String>>>,
+}
+
+/// A live session as the session tools see it.
+pub struct LiveSession {
+    pub id: String,
+    pub cwd: String,
+    pub name: Option<String>,
 }
 
 impl PtyState {
     pub fn is_running(&self, id: &str) -> bool {
         self.sessions.lock().is_ok_and(|m| m.contains_key(id))
+    }
+
+    pub fn runtime(&self, id: &str) -> Option<RuntimeHandle> {
+        let map = self.sessions.lock().ok()?;
+        let rt: RuntimeHandle = map.get(id)?.runtime.clone();
+        Some(rt)
+    }
+
+    pub fn has_exited(&self, id: &str) -> bool {
+        self.exited.lock().is_ok_and(|e| e.contains(id))
+    }
+
+    /// Live sessions owned by `profile` (None = the default window).
+    pub fn live_sessions(&self, profile: Option<&str>) -> Vec<LiveSession> {
+        let Ok(map) = self.sessions.lock() else {
+            return Vec::new();
+        };
+        map.iter()
+            .filter(|(_, s)| s.profile_id.as_deref() == profile)
+            .map(|(id, s)| LiveSession {
+                id: id.clone(),
+                cwd: s.cwd.clone(),
+                name: s.name.clone(),
+            })
+            .collect()
     }
 
     /// The `claude` executable: the configured override, else `claude` on PATH.
@@ -393,6 +438,8 @@ pub struct RunningPty {
     idle_ms: u64,
     // See PtySession's `started_at_ms`.
     started_at_ms: u64,
+    status: crate::runtime::Status,
+    title: Option<String>,
 }
 
 /// Kebab-case a display name into a valid worktree segment: lowercase, runs of
@@ -568,6 +615,10 @@ pub fn open_pty(
 
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let last_active = Arc::new(Mutex::new(Instant::now()));
+    let warm_until = resume
+        .as_ref()
+        .map(|_| Instant::now() + crate::runtime::BELL_WARMUP);
+    let runtime = Arc::new(Mutex::new(PtyRuntime::new(cols, rows, warm_until)));
 
     // Reader thread: blocking reads off the PTY, never on the main thread.
     std::thread::spawn(move || {
@@ -591,6 +642,8 @@ pub fn open_pty(
     let batch_id = id.clone();
     let batch_sessions = state.sessions.clone();
     let batch_last_active = last_active.clone();
+    let batch_runtime = runtime.clone();
+    let batch_exited = state.exited.clone();
     std::thread::spawn(move || {
         let engine = base64::engine::general_purpose::STANDARD;
         loop {
@@ -608,8 +661,12 @@ pub fn open_pty(
                     Err(mpsc::RecvTimeoutError::Disconnected) => break true,
                 }
             };
+            let now = Instant::now();
             if let Ok(mut t) = batch_last_active.lock() {
-                *t = Instant::now();
+                *t = now;
+            }
+            if let Ok(mut rt) = batch_runtime.lock() {
+                rt.feed(&pending, now);
             }
             let _ = batch_app.emit(
                 "pty-output",
@@ -632,9 +689,15 @@ pub fn open_pty(
                 }
             }
         }
+        if let Ok(mut exited) = batch_exited.lock() {
+            exited.insert(batch_id.clone());
+        }
         let _ = batch_app.emit("pty-exit", PtyExit { id: batch_id });
     });
 
+    if let Ok(mut exited) = state.exited.lock() {
+        exited.remove(&id);
+    }
     state.sessions.lock().map_err(|e| e.to_string())?.insert(
         id,
         PtySession {
@@ -652,6 +715,8 @@ pub fn open_pty(
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_millis() as u64)
                 .unwrap_or(0),
+            runtime,
+            name,
         },
     );
     Ok(())
@@ -747,22 +812,31 @@ pub fn set_claude_path(state: State<PtyState>, path: Option<String>) {
 /// Live PTYs (id + cwd), for reconnect-on-reload.
 #[tauri::command]
 pub fn running_ptys(state: State<PtyState>) -> Vec<RunningPty> {
+    let now = Instant::now();
     state
         .sessions
         .lock()
         .map(|map| {
             map.iter()
-                .map(|(id, session)| RunningPty {
-                    id: id.clone(),
-                    cwd: session.cwd.clone(),
-                    incognito: session.incognito_dir.is_some(),
-                    profile_id: session.profile_id.clone(),
-                    idle_ms: session
-                        .last_active
-                        .lock()
-                        .map(|t| t.elapsed().as_millis() as u64)
-                        .unwrap_or(0),
-                    started_at_ms: session.started_at_ms,
+                .map(|(id, session)| {
+                    let (status, title) = match session.runtime.lock() {
+                        Ok(mut rt) => (rt.status(now), rt.title()),
+                        Err(_) => (crate::runtime::Status::Idle, None),
+                    };
+                    RunningPty {
+                        id: id.clone(),
+                        cwd: session.cwd.clone(),
+                        incognito: session.incognito_dir.is_some(),
+                        profile_id: session.profile_id.clone(),
+                        idle_ms: session
+                            .last_active
+                            .lock()
+                            .map(|t| t.elapsed().as_millis() as u64)
+                            .unwrap_or(0),
+                        started_at_ms: session.started_at_ms,
+                        status,
+                        title,
+                    }
                 })
                 .collect()
         })

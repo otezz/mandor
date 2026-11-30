@@ -100,14 +100,102 @@ fn save_to_disk_at(path: &Path, value: &Value) -> Result<(), String> {
 
 #[tauri::command]
 pub fn get_store(state: State<StoreState>, profile_id: Option<String>) -> Value {
-    let key = profile_id.unwrap_or_default();
+    read(&state, &profile_id.unwrap_or_default())
+}
+
+/// A profile's store blob ("" = the default profile), cached after first load.
+pub fn read(state: &StoreState, profile_id: &str) -> Value {
     let mut cache = state.cache.lock().unwrap();
-    if let Some(v) = cache.get(&key) {
+    if let Some(v) = cache.get(profile_id) {
         return v.clone();
     }
-    let v = load_from_disk(&key);
-    cache.insert(key, v.clone());
+    let v = load_from_disk(profile_id);
+    cache.insert(profile_id.to_string(), v.clone());
     v
+}
+
+/// A typed, read-only view of the fields the backend needs from a store blob.
+/// The frontend owns the shape: unknown fields are kept in `extra`, and an
+/// entry that doesn't parse is skipped rather than failing the whole view.
+#[derive(Default, Deserialize, Serialize)]
+pub struct StoreView {
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub groups: Vec<GroupRecord>,
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub sessions: Vec<SessionRecord>,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct GroupRecord {
+    pub id: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub name: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub dir: Option<String>,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionRecord {
+    pub id: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub cwd: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub kind: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub group_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub suspended: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub created_by: Option<String>,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+impl StoreView {
+    pub fn from_value(v: Value) -> Self {
+        serde_json::from_value(v).unwrap_or_default()
+    }
+}
+
+fn lenient<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    Ok(serde_json::from_value(Value::deserialize(d)?).ok())
+}
+
+fn lenient_list<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    Ok(match Value::deserialize(d)? {
+        Value::Array(items) => items
+            .into_iter()
+            .filter_map(|v| serde_json::from_value(v).ok())
+            .collect(),
+        _ => Vec::new(),
+    })
 }
 
 #[tauri::command]
@@ -223,4 +311,52 @@ pub fn save_profiles(profiles: Value) -> Result<(), String> {
     }
     let path = profiles_file().ok_or("no data directory available")?;
     save_to_disk_at(&path, &profiles)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn view_reads_known_fields_and_keeps_unknown_ones() {
+        let blob = json!({
+            "groups": [{"id": "g1", "name": "Backend", "dir": "/tmp/repo", "prefix": "BE"}],
+            "sessions": [{
+                "id": "s1", "name": "one", "cwd": "/tmp/repo", "kind": "chat",
+                "groupId": "g1", "suspended": true, "createdBy": "s0",
+                "wantYolo": false, "pr": {"number": 7}
+            }],
+            "settings": {"theme": "dark"},
+            "recentDirs": ["/tmp"]
+        });
+        let view = StoreView::from_value(blob.clone());
+        assert_eq!(view.groups[0].dir.as_deref(), Some("/tmp/repo"));
+        let s = &view.sessions[0];
+        assert_eq!(s.group_id.as_deref(), Some("g1"));
+        assert_eq!(s.suspended, Some(true));
+        assert_eq!(s.created_by.as_deref(), Some("s0"));
+        assert_eq!(serde_json::to_value(&view).unwrap(), blob);
+    }
+
+    #[test]
+    fn view_skips_bad_entries_and_tolerates_odd_fields() {
+        let view = StoreView::from_value(json!({
+            "groups": "not a list",
+            "sessions": [
+                {"name": "no id"},
+                {"id": 5},
+                {"id": "ok", "name": null, "suspended": "yes", "groupId": 3}
+            ]
+        }));
+        assert!(view.groups.is_empty());
+        assert_eq!(view.sessions.len(), 1);
+        let s = &view.sessions[0];
+        assert_eq!(s.id, "ok");
+        assert_eq!(s.name, None);
+        assert_eq!(s.suspended, None);
+        assert_eq!(s.group_id, None);
+        assert!(StoreView::from_value(json!("garbage")).sessions.is_empty());
+        assert!(StoreView::from_value(json!({})).sessions.is_empty());
+    }
 }
