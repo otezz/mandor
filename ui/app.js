@@ -913,7 +913,13 @@ function reconcileSessionsFromStore(remoteList) {
     s.pr = rec.pr || s.pr || null;
     // A session suspended on ANOTHER client has no PTY anywhere — reflect that
     // here too, but never wake a session THIS client currently has live.
-    if (rec.suspended && !s.live) s.suspended = true;
+    // Its pty-exit usually lands first and marks it exited; undo that, and clear
+    // the "[claude exited]" line, since resuming replays the transcript anyway.
+    if (rec.suspended && !s.live && (!s.suspended || s.exited)) {
+      s.suspended = true;
+      s.exited = false;
+      if (s.term) s.term.reset();
+    }
     const kind = rec.kind === "chat" ? "chat" : "terminal";
     if (kind !== s.kind && !s.incognito) {
       // Switched view on another client: this view belongs to the old process.
@@ -3989,6 +3995,7 @@ listen("pty-exit", ({ payload }) => {
   const s = sessions.get(payload.id);
   if (!s || s.exited) return;
   if (s.suspending) return; // intentional suspend — suspendSession sets the cold state
+  if (s.suspended) return; // suspended on another client, whose update came first
   s.exited = true;
   s.live = false;
   renderSessionList();
