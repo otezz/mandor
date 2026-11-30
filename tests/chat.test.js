@@ -11,7 +11,23 @@ const {
   isImageFile,
   lineDiff,
   toolArg,
+  toolIcon,
 } = await import("../ui/chat.js");
+
+describe("toolIcon", () => {
+  test("maps tools to their kind, with fallbacks", () => {
+    expect(toolIcon("Read")).toBe("eye");
+    expect(toolIcon("MultiEdit")).toBe("pen");
+    expect(toolIcon("Bash")).toBe("terminal");
+    expect(toolIcon("Glob")).toBe("search");
+    expect(toolIcon("WebFetch")).toBe("globe");
+    expect(toolIcon("Task")).toBe("bot");
+    expect(toolIcon("TodoWrite")).toBe("todo");
+    expect(toolIcon("mcp__mandor__list_sessions")).toBe("hammer");
+    expect(toolIcon("SomethingNew")).toBe("wrench");
+    expect(toolIcon(undefined)).toBe("wrench");
+  });
+});
 
 describe("image helpers", () => {
   test("fitWithin scales the longest edge down, never up", () => {
@@ -130,6 +146,16 @@ describe("classifyUserText", () => {
         "<bash-stdout>a.txt</bash-stdout><bash-stderr>warn</bash-stderr>",
       ),
     ).toEqual({ kind: "output", text: "a.txt\nwarn" });
+    expect(
+      classifyUserText(
+        "<bash-stdout>\n M a.js\n M b.js\n\n</bash-stdout><bash-stderr></bash-stderr>",
+      ),
+    ).toEqual({ kind: "output", text: " M a.js\n M b.js" });
+    expect(
+      classifyUserText(
+        "<bash-stdout> \n</bash-stdout><bash-stderr></bash-stderr>",
+      ),
+    ).toEqual({ kind: "hidden" });
   });
 
   test("interrupt markers", () => {

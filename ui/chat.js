@@ -27,6 +27,47 @@ function h(tag, cls, text) {
   return el;
 }
 
+// From lucide, ISC license: https://lucide.dev/license
+const ICONS = {
+  eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+  pen: '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/>',
+  terminal: '<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>',
+  search: '<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
+  globe:
+    '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+  wrench:
+    '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"/>',
+  hammer:
+    '<path d="m15 12-9.373 9.373a1 1 0 0 1-3.001-3L12 9"/><path d="m18 15 4-4"/><path d="m21.5 11.5-1.914-1.914A2 2 0 0 1 19 8.172v-.344a2 2 0 0 0-.586-1.414l-1.657-1.657A6 6 0 0 0 12.516 3H9l1.243 1.243A6 6 0 0 1 12 8.485V10l2 2h1.172a2 2 0 0 1 1.414.586L18.5 14.5"/>',
+  brain:
+    '<path d="M12 18V5"/><path d="M15 13a4.17 4.17 0 01-3-4 4.17 4.17 0 01-3 4"/><path d="M17.707 6.294A3 3 0 1012 5a3 3 0 10-5.707 1.294"/><path d="M17.996 5.125a4 4 0 012.526 5.77"/><path d="M18 18a4 4 0 002-7.465"/><path d="M19.967 17.482a4 4 0 11-7.967.517 4 4 0 11-7.967-.517"/><path d="M6 18a4 4 0 01-2-7.465"/><path d="M6.004 5.125a4 4 0 00-2.526 5.77"/>',
+  bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+  todo: '<path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect x="3" y="4" width="6" height="6" rx="1"/>',
+  chevron: '<path d="m9 18 6-6-6-6"/>',
+  send: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+  attach:
+    '<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>',
+};
+
+function icon(name, cls = "chat-icon") {
+  const el = h("span", cls);
+  el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+  return el;
+}
+
+export function toolIcon(name) {
+  const n = String(name || "");
+  if (n.startsWith("mcp__")) return "hammer";
+  if (/^(Read|NotebookRead)$/.test(n)) return "eye";
+  if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(n)) return "pen";
+  if (/^(Bash|BashOutput|KillShell)$/.test(n)) return "terminal";
+  if (/^(Grep|Glob|LS)$/.test(n)) return "search";
+  if (/^(WebFetch|WebSearch)$/.test(n)) return "globe";
+  if (/^(Task|Agent)$/.test(n)) return "bot";
+  if (n === "TodoWrite") return "todo";
+  return "wrench";
+}
+
 function markdown(text) {
   return DOMPurify.sanitize(marked.parse(text || "", { gfm: true }));
 }
@@ -82,6 +123,11 @@ export function lineDiff(before, after) {
   return out;
 }
 
+// Keeps leading indentation, which is often meaningful (git status --short).
+function trimBlankLines(s) {
+  return String(s ?? "").replace(/^\s*\n|\s+$/g, "");
+}
+
 // What a user-role string from claude is: a typed message, a slash command
 // echo, local command output, or bookkeeping that isn't shown.
 export function classifyUserText(text) {
@@ -105,8 +151,10 @@ export function classifyUserText(text) {
   if (bash != null) return { kind: "command", text: `! ${bash}` };
   const bashOut = tag("bash-stdout");
   if (bashOut != null) {
-    const err = (tag("bash-stderr") || "").trim();
-    const all = [bashOut.trim(), err].filter(Boolean).join("\n");
+    const all = [bashOut, tag("bash-stderr")]
+      .map(trimBlankLines)
+      .filter(Boolean)
+      .join("\n");
     return all ? { kind: "output", text: all } : { kind: "hidden" };
   }
   if (/^\[Request interrupted by user[^\]]*\]$/.test(t.trim()))
@@ -287,6 +335,7 @@ export class ChatView {
     this.statusEl = h("div", "chat-status");
     this.statusText = h("span", "chat-status-text");
     const stop = h("button", "chat-stop", "Stop");
+    stop.prepend(h("span", "chat-stop-mark"));
     stop.type = "button";
     stop.title = "Interrupt claude (Esc)";
     stop.addEventListener("click", () => this.hooks.interrupt());
@@ -323,24 +372,31 @@ export class ChatView {
       this.addImages(picker.files);
       picker.value = "";
     });
-    const attachBtn = h("button", "chat-attach", "Image");
+    const attachBtn = h("button", "chat-attach");
     attachBtn.type = "button";
     attachBtn.title = "Attach images (or paste them)";
+    attachBtn.setAttribute("aria-label", "Attach images");
+    attachBtn.append(icon("attach"));
     attachBtn.addEventListener("click", () => picker.click());
-    const sendBtn = h("button", "chat-send", "Send");
+    const sendBtn = h("button", "chat-send");
     sendBtn.type = "button";
+    sendBtn.title = "Send (Enter)";
+    sendBtn.setAttribute("aria-label", "Send");
+    sendBtn.append(icon("send"));
     sendBtn.addEventListener("click", () => this.submit());
     const bar = h("div", "chat-compose-bar");
     bar.append(
-      this.modeSel,
-      this.modelEl,
-      h("span", "chat-spacer"),
       attachBtn,
       picker,
+      h("span", "chat-spacer"),
+      this.modeSel,
+      this.modelEl,
       sendBtn,
     );
+    const box = h("div", "chat-box");
+    box.append(this.attachEl, this.input, bar);
     const compose = h("div", "chat-compose");
-    compose.append(this.suggestEl, this.attachEl, this.input, bar);
+    compose.append(this.suggestEl, box);
 
     this.root = h("div", "chat-root");
     this.root.append(this.scroller, this.statusEl, compose);
@@ -529,7 +585,7 @@ export class ChatView {
 
   bashOutput(ev) {
     const text = [ev.stdout, ev.stderr]
-      .map((s) => String(s ?? "").trim())
+      .map(trimBlankLines)
       .filter(Boolean)
       .join("\n");
     if (text) this.commandOutput(text);
@@ -549,10 +605,13 @@ export class ChatView {
   thinking(text, el) {
     const box = el || h("details", "chat-thinking");
     if (!el) {
-      box.append(
-        h("summary", null, "Thinking"),
-        h("div", "chat-thinking-body"),
+      const summary = h("summary");
+      summary.append(
+        icon("brain"),
+        h("span", "chat-tool-name", "Thinking"),
+        icon("chevron", "chat-chevron"),
       );
+      box.append(summary, h("div", "chat-thinking-body"));
       box.dataset.plain = "";
       this.add(box);
     }
@@ -793,9 +852,11 @@ export class ChatView {
     const card = h("details", "chat-tool pending");
     const summary = h("summary");
     summary.append(
+      icon(toolIcon(block.name)),
       h("span", "chat-tool-name", block.name),
       h("span", "chat-tool-arg", toolArg(block.name, block.input, this.cwd)),
       h("span", "chat-tool-state"),
+      icon("chevron", "chat-chevron"),
     );
     const body = h("div", "chat-tool-body");
     body.append(toolInputView(block.name, block.input));
