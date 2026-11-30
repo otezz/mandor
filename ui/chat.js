@@ -343,6 +343,100 @@ function toolInputView(name, input) {
   return h("pre", "chat-pre", JSON.stringify(i, null, 2));
 }
 
+// Find in the conversation, with the interface the find bar uses for xterm's
+// SearchAddon. Matches are painted with the CSS Custom Highlight API, so the
+// log's DOM is left alone.
+class ChatSearch {
+  constructor(view) {
+    this.view = view;
+    this.query = "";
+    this.index = -1;
+    this.listeners = [];
+  }
+
+  onDidChangeResults(fn) {
+    this.listeners.push(fn);
+  }
+
+  findNext(query) {
+    this.find(query, 1);
+  }
+
+  findPrevious(query) {
+    this.find(query, -1);
+  }
+
+  clearDecorations() {
+    this.query = "";
+    this.index = -1;
+    CSS.highlights?.delete("chat-find");
+    CSS.highlights?.delete("chat-find-current");
+  }
+
+  matches(query) {
+    const re = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+    const walker = document.createTreeWalker(
+      this.view.log,
+      NodeFilter.SHOW_TEXT,
+      {
+        acceptNode: (n) =>
+          n.parentElement.closest("button")
+            ? NodeFilter.FILTER_REJECT
+            : NodeFilter.FILTER_ACCEPT,
+      },
+    );
+    const ranges = [];
+    for (let n; (n = walker.nextNode());) {
+      for (const m of n.data.matchAll(re)) {
+        const r = document.createRange();
+        r.setStart(n, m.index);
+        r.setEnd(n, m.index + m[0].length);
+        ranges.push(r);
+      }
+    }
+    return ranges;
+  }
+
+  find(query, dir) {
+    const ranges = query ? this.matches(query) : [];
+    const n = ranges.length;
+    if (!n) this.index = -1;
+    else if (query !== this.query || this.index < 0) {
+      // A new query starts at the first match from the top of the view.
+      const top = this.view.scroller.getBoundingClientRect().top;
+      const i = ranges.findIndex((r) => r.getBoundingClientRect().bottom > top);
+      this.index = Math.max(0, i);
+    } else this.index = (this.index + dir + n) % n;
+    this.query = query;
+    const current = ranges[this.index];
+    if (current) this.reveal(current);
+    if (typeof Highlight === "function" && CSS.highlights) {
+      CSS.highlights.set("chat-find", new Highlight(...ranges));
+      const cur = new Highlight(...(current ? [current] : []));
+      cur.priority = 1;
+      CSS.highlights.set("chat-find-current", cur);
+    }
+    for (const fn of this.listeners)
+      fn({ resultIndex: this.index, resultCount: n });
+  }
+
+  // Open the collapsed group or tool card holding the match, then scroll it
+  // into view.
+  reveal(range) {
+    const { log, scroller } = this.view;
+    for (let a = range.startContainer.parentElement; a && a !== log;) {
+      if (a.tagName === "DETAILS") a.open = true;
+      if (a.classList.contains("chat-group")) a.classList.add("open");
+      a = a.parentElement;
+    }
+    const r = range.getBoundingClientRect();
+    const box = scroller.getBoundingClientRect();
+    if (r.top >= box.top && r.bottom <= box.bottom) return;
+    this.view.follow = false;
+    scroller.scrollTop += r.top - box.top - box.height / 3;
+  }
+}
+
 // A button with a menu above it. Native <select> popups follow the GTK theme
 // in WebKitGTK, not the CSS, so they can't match the app's theme.
 class ChatPicker {
@@ -442,6 +536,7 @@ export class ChatView {
     this.sent = [];
     this.sentIndex = -1;
     this.attachments = [];
+    this.search = new ChatSearch(this);
 
     this.scroller = h("div", "chat-scroll");
     this.log = h("div", "chat-log");

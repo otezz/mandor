@@ -959,6 +959,59 @@ describe("ChatView", () => {
     });
   });
 
+  describe("find in conversation", () => {
+    let results;
+    beforeEach(() => {
+      results = [];
+      view.search.onDidChangeResults((r) => results.push(r));
+      view.log.innerHTML = `
+        <div class="chat-msg">Alpha beta ALPHA (a.b)</div>
+        <button>alpha</button>
+        <div class="chat-group single"><div class="chat-group-body">
+          <details class="chat-tool"><summary>Bash</summary>
+            <pre>alpha inside a tool</pre></details>
+          <div>last</div></div></div>`;
+    });
+    const last = () => results.at(-1);
+
+    test("counts case-insensitive matches outside buttons and cycles", () => {
+      view.search.findNext("alpha");
+      expect(last()).toEqual({ resultIndex: 0, resultCount: 3 });
+      view.search.findNext("alpha");
+      view.search.findNext("alpha");
+      expect(last().resultIndex).toBe(2);
+      view.search.findNext("alpha");
+      expect(last().resultIndex).toBe(0);
+      view.search.findPrevious("alpha");
+      expect(last().resultIndex).toBe(2);
+    });
+
+    test("treats the query as plain text", () => {
+      view.search.findNext("(a.b)");
+      expect(last().resultCount).toBe(1);
+      view.search.findNext("a.c");
+      expect(last()).toEqual({ resultIndex: -1, resultCount: 0 });
+    });
+
+    test("opens the collapsed tool and group holding the current match", () => {
+      const details = view.log.querySelector("details");
+      const group = view.log.querySelector(".chat-group");
+      view.search.findNext("inside");
+      expect(details.open).toBe(true);
+      expect(group.classList.contains("open")).toBe(true);
+    });
+
+    test("a changed query starts over; clearing resets", () => {
+      view.search.findNext("alpha");
+      view.search.findNext("alpha");
+      view.search.findNext("alph");
+      expect(last().resultIndex).toBe(0);
+      view.search.clearDecorations();
+      view.search.findNext("alph");
+      expect(last().resultIndex).toBe(0);
+    });
+  });
+
   test("links open through the hook, not in the webview", () => {
     view.applyEvents([
       assistant("m", [{ type: "text", text: "[x](https://e.com/a)" }]),

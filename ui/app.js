@@ -2576,7 +2576,8 @@ function attachChat(s) {
     },
   });
   s.fit = { fit() {} };
-  s.search = null;
+  s.search = s.term.search;
+  s.search.onDidChangeResults((r) => showFindResults(s, r));
   s.el = el;
   s.ligatureJoinerId = null;
   addPaneChrome(s, el);
@@ -2714,17 +2715,7 @@ function attachTerminal(s) {
   term.attachCustomKeyEventHandler(
     ghostty ? (ev) => !keyHandler(ev) : keyHandler,
   );
-  search?.onDidChangeResults((r) => {
-    if (s.id !== activeId) return;
-    if (!r || r.resultCount === 0) {
-      findCount.textContent = findInput.value ? "no results" : "";
-    } else {
-      findCount.textContent =
-        r.resultIndex >= 0
-          ? `${r.resultIndex + 1}/${r.resultCount}`
-          : `${r.resultCount} found`;
-    }
-  });
+  search?.onDidChangeResults((r) => showFindResults(s, r));
   s.term = term;
   s.fit = fit;
   s.search = search;
@@ -4907,7 +4898,9 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.ctrlKey || e.metaKey) {
-    if (e.shiftKey && (e.key === "F" || e.key === "f")) {
+    const findKey = e.key === "F" || e.key === "f";
+    // A chat view has no terminal to pass plain Ctrl+F to.
+    if (findKey && (e.shiftKey || sessions.get(activeId)?.kind === "chat")) {
       e.preventDefault();
       openFind();
       return;
@@ -6517,6 +6510,18 @@ const FIND_OPTS = {
   },
 };
 
+function showFindResults(s, r) {
+  if (s.id !== activeId) return;
+  if (!r || r.resultCount === 0) {
+    findCount.textContent = findInput.value ? "no results" : "";
+  } else {
+    findCount.textContent =
+      r.resultIndex >= 0
+        ? `${r.resultIndex + 1}/${r.resultCount}`
+        : `${r.resultCount} found`;
+  }
+}
+
 function runFind(prev) {
   const s = sessions.get(activeId);
   if (!s || !s.search) return;
@@ -6531,7 +6536,7 @@ function runFind(prev) {
 }
 
 function openFind() {
-  if (!activeId || terminalEngine !== "xterm") return; // no search in ghostty-web
+  if (!sessions.get(activeId)?.search) return; // no search in ghostty-web
   findBar.hidden = false;
   findInput.focus();
   findInput.select();
@@ -6562,6 +6567,7 @@ document
   .getElementById("find-prev")
   .addEventListener("click", () => runFind(true));
 document.getElementById("find-close").addEventListener("click", closeFind);
+document.getElementById("find-open-btn").addEventListener("click", openFind);
 
 // Load and initialise ghostty-web before any terminal exists (its WASM must be
 // ready for `new Terminal`). Loaded only when chosen, so xterm mode pays nothing;

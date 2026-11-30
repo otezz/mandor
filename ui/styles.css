@@ -1131,6 +1131,23 @@ body.engine-ghostty .xterm-only {
   display: none;
 }
 
+#find-open-btn {
+  display: none;
+}
+
+body.active-chat #find-open-btn {
+  display: grid;
+}
+
+::highlight(chat-find) {
+  background-color: #5c4a1a;
+}
+
+::highlight(chat-find-current) {
+  background-color: #f4b45a;
+  color: #1a1a1a;
+}
+
 .find-input {
   width: 180px;
   background: var(--bg);
@@ -3361,6 +3378,7 @@ details[open] > summary > .chat-chevron,
   line-height: 1.625;
   outline: none;
   display: block;
+  overflow-y: hidden;
 }
 /* Under 16px, iOS zooms the page in when the input is focused */
 @media (pointer: coarse) {
