@@ -2764,8 +2764,8 @@ body.remote .window {
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   border-radius: 8px;
   padding: 0.8rem 0.9rem;
-  overflow-x: auto;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   line-height: 1.4;
   margin: 0;
 }

@@ -754,6 +754,10 @@ export class ChatView {
   // Wraps a <pre> with a copy button; other elements pass through.
   copyable(el) {
     if (el.tagName !== "PRE") return el;
+    // A trailing newline selects as a full-width empty line.
+    let end = el;
+    while (end.lastChild) end = end.lastChild;
+    if (end.nodeType === Node.TEXT_NODE) end.data = end.data.replace(/\n$/, "");
     const wrap = h("div", "chat-copy-wrap");
     const btn = h("button", "chat-copy");
     btn.type = "button";

@@ -722,10 +722,11 @@ describe("ChatView", () => {
     expect(buttons.length).toBe(3);
     for (const b of buttons) b.click();
     expect(calls).toEqual([
-      ["copy", "ls -la\n"],
+      ["copy", "ls -la"],
       ["copy", "git log"],
       ["copy", "out"],
     ]);
+    expect(log().querySelector("pre code").textContent).toBe("ls -la");
     expect(view.text(100)).not.toContain("Copy");
   });
 
