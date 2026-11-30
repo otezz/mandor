@@ -46,6 +46,7 @@ const ICONS = {
   todo: '<path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect x="3" y="4" width="6" height="6" rx="1"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
   chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  arrowDown: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
   copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   send: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
   attach:
@@ -474,9 +475,20 @@ export class ChatView {
         }
         this.lastTop = top;
         this.lastHeight = s.scrollHeight;
+        this.showToBottom();
       },
       { passive: true },
     );
+    this.toBottom = h("button", "chat-to-bottom");
+    this.toBottom.type = "button";
+    this.toBottom.title = "Scroll to bottom";
+    this.toBottom.setAttribute("aria-label", "Scroll to bottom");
+    this.toBottom.append(icon("arrowDown"));
+    this.toBottom.hidden = true;
+    this.toBottom.addEventListener("click", () => this.scrollToEnd());
+    const scrollWrap = h("div", "chat-scroll-wrap");
+    scrollWrap.append(this.scroller, this.toBottom);
+
     this.statusEl = h("div", "chat-status");
     this.statusText = h("span", "chat-status-text");
     const stop = h("button", "chat-stop", "Stop");
@@ -541,7 +553,7 @@ export class ChatView {
     compose.append(this.suggestEl, box);
 
     this.root = h("div", "chat-root");
-    this.root.append(this.scroller, this.statusEl, compose);
+    this.root.append(scrollWrap, this.statusEl, compose);
     el.append(this.root);
 
     this.input.addEventListener("input", () => {
@@ -710,6 +722,12 @@ export class ChatView {
     this.prevHeight = this.height;
     this.height = this.scroller.scrollHeight;
     if (this.follow) this.scrollToEnd();
+    this.showToBottom();
+  }
+
+  showToBottom() {
+    const s = this.scroller;
+    this.toBottom.hidden = s.scrollHeight - s.scrollTop - s.clientHeight < 80;
   }
 
   scrollToEnd() {

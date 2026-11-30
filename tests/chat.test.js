@@ -871,6 +871,22 @@ describe("ChatView", () => {
       expect(top).toBe(1300);
     });
 
+    test("the scroll-to-bottom button shows only away from the bottom", () => {
+      expect(view.toBottom.hidden).toBe(true);
+      top -= 300;
+      fire();
+      expect(view.toBottom.hidden).toBe(false);
+      grow();
+      expect(view.toBottom.hidden).toBe(false);
+      view.toBottom.click();
+      expect(top).toBe(height - 500);
+      expect(view.follow).toBe(true);
+      fire();
+      expect(view.toBottom.hidden).toBe(true);
+      grow();
+      expect(top).toBe(height - 500);
+    });
+
     test("content shrinking at the bottom keeps following", () => {
       height -= 50;
       top = top; // the browser clamps

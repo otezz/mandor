@@ -2609,10 +2609,45 @@ body.remote .window {
     --chat-pad: 48px;
   }
 }
+.chat-scroll-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .chat-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+.chat-to-bottom {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--chat-hairline);
+  background: var(--chat-surface);
+  color: var(--fg-dim);
+  box-shadow: 0 2px 8px color-mix(in srgb, #000 25%, transparent);
+  cursor: pointer;
+}
+.chat-to-bottom:hover {
+  color: var(--fg);
+}
+.chat-to-bottom[hidden] {
+  display: none;
+}
+.chat-to-bottom .chat-icon svg {
+  width: 18px;
+  height: 18px;
 }
 .chat-scroll::-webkit-scrollbar {
   width: 6px;
