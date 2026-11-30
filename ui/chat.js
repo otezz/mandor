@@ -20,6 +20,8 @@ const PERMISSION_MODES = [
   ["plan", "Plan"],
   ["auto", "Auto"],
 ];
+const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+const EFFORT_LABELS = { xhigh: "Extra high" };
 
 function h(tag, cls, text) {
   const el = document.createElement(tag);
@@ -372,7 +374,7 @@ class ChatPicker {
     };
   }
 
-  // items: [{ value, label, description? }]
+  // items: [{ value, label, description?, short? }]
   setItems(items) {
     this.items = items;
     if (this.value != null) this.set(this.value);
@@ -388,7 +390,7 @@ class ChatPicker {
 
   render() {
     const current = this.items.find((i) => i.value === this.value);
-    this.label.textContent = current ? current.label : "";
+    this.label.textContent = current ? current.short || current.label : "";
     this.menu.replaceChildren(
       ...this.items.map((i) => {
         const b = h(
@@ -435,6 +437,8 @@ export class ChatView {
     this.rows = 24;
     this.commands = [];
     this.models = [];
+    this.usage = { ctx: null, windows: {} };
+    this.fullImages = new Map();
     this.sent = [];
     this.sentIndex = -1;
     this.attachments = [];
@@ -514,10 +518,20 @@ export class ChatView {
       PERMISSION_MODES.map(([value, label]) => ({ value, label })),
     );
     this.modePicker.set("default");
-    this.modelPicker = new ChatPicker("chat-model", "Model", (model) =>
-      this.hooks.control({ subtype: "set_model", model }),
-    );
+    this.modelPicker = new ChatPicker("chat-model", "Model", (model) => {
+      this.hooks.control({ subtype: "set_model", model });
+      this.showEffortLevels();
+      this.requestSettings();
+    });
     this.modelPicker.set(model || "default");
+    this.modelPicker.el.hidden = this.modelPicker.value === "default";
+    this.effortPicker = new ChatPicker("chat-effort", "Effort", (effortLevel) =>
+      this.hooks.control({
+        subtype: "apply_flag_settings",
+        settings: { effortLevel },
+      }),
+    );
+    this.effortPicker.el.hidden = true;
     this.attachEl = h("div", "chat-attachments");
     this.attachEl.hidden = true;
     const picker = h("input");
@@ -548,15 +562,22 @@ export class ChatView {
       h("span", "chat-spacer"),
       this.modePicker.el,
       this.modelPicker.el,
+      this.effortPicker.el,
       sendBtn,
     );
     const box = h("div", "chat-box");
     box.append(this.attachEl, this.input, bar);
+    this.usageEl = h("div", "chat-usage");
+    this.usageEl.hidden = true;
     const compose = h("div", "chat-compose");
-    compose.append(this.suggestEl, box);
+    compose.append(this.suggestEl, box, this.usageEl);
 
     this.root = h("div", "chat-root");
     this.root.append(scrollWrap, this.statusEl, compose);
+    this.root.addEventListener("click", (e) => {
+      const thumb = e.target.closest("img.chat-thumb");
+      if (thumb) this.lightbox(thumb.getAttribute("src"));
+    });
     el.append(this.root);
 
     this.input.addEventListener("input", () => {
@@ -600,11 +621,34 @@ export class ChatView {
     this.input.focus();
   }
 
+  // The log keeps only previews; the full image is known to the client that
+  // attached it.
+  lightbox(thumb) {
+    const box = h("div", "chat-lightbox");
+    const img = h("img");
+    img.src = this.fullImages.get(thumb) || thumb;
+    img.alt = "Image";
+    box.append(img);
+    const close = () => {
+      box.remove();
+      document.removeEventListener("keydown", onKey, true);
+    };
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      close();
+    };
+    box.addEventListener("click", close);
+    document.addEventListener("keydown", onKey, true);
+    this.root.append(box);
+  }
+
   dispose() {
     clearInterval(this.timer);
     clearTimeout(this.renderTimer);
     this.modePicker.close();
     this.modelPicker.close();
+    this.effortPicker.close();
     this.root.remove();
   }
 
@@ -654,18 +698,81 @@ export class ChatView {
       this.setMode(init.current_permission_mode);
     if (Array.isArray(init.models)) {
       this.models = init.models;
+      const named = (m) =>
+        init.models.find(
+          (o) => o.value !== m.value && o.resolvedModel === m.resolvedModel,
+        )?.displayName || m.description;
       this.modelPicker.setItems(
         init.models.map((m) => ({
           value: m.value,
           label: m.displayName || m.value,
           description: m.description,
+          short: m.value === "default" ? named(m) : undefined,
         })),
       );
+      this.modelPicker.el.hidden = false;
     }
+    this.showEffortLevels();
+    this.requestSettings();
+    this.requestContext();
   }
 
   setMode(mode) {
     this.modePicker.set(mode);
+  }
+
+  requestContext() {
+    if (!this.replaying) this.hooks.control?.({ subtype: "get_context_usage" });
+  }
+
+  showUsage() {
+    const pct = (v) => `${Math.round(v)}%`;
+    const time = (secs, withDay) =>
+      new Date(secs * 1000).toLocaleString([], {
+        ...(withDay && { weekday: "short" }),
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      });
+    const parts = [];
+    if (this.usage.ctx != null) parts.push(`ctx ${pct(this.usage.ctx)}`);
+    for (const [key, label, withDay] of [
+      ["five_hour", "5h", false],
+      ["seven_day", "7d", true],
+    ]) {
+      const w = this.usage.windows[key];
+      if (!w || typeof w.utilization !== "number") continue;
+      const reset = w.resetsAt ? ` → ${time(w.resetsAt, withDay)}` : "";
+      parts.push(`${label} ${pct(w.utilization * 100)}${reset}`);
+    }
+    this.usageEl.textContent = parts.join(" · ");
+    this.usageEl.hidden = !parts.length;
+  }
+
+  // The live effort is only reported by get_settings (applied.effort); its
+  // response is handled in applyControlResponse.
+  requestSettings() {
+    this.hooks.control?.({ subtype: "get_settings" });
+  }
+
+  showEffortLevels() {
+    const m = this.models.find((m) => m.value === this.modelPicker.value);
+    const levels = m?.supportedEffortLevels?.length
+      ? m.supportedEffortLevels
+      : EFFORT_LEVELS;
+    this.effortPicker.setItems(
+      levels.map((value) => ({
+        value,
+        label: EFFORT_LABELS[value] || value[0].toUpperCase() + value.slice(1),
+      })),
+    );
+    this.effortPicker.el.hidden =
+      m?.supportsEffort === false || this.effortPicker.value == null;
+  }
+
+  showEffort(effort) {
+    this.effortPicker.set(effort);
+    this.showEffortLevels();
   }
 
   // The CLI reports the resolved model id (claude-opus-5-5), which several
@@ -679,6 +786,7 @@ export class ChatView {
       this.models.find((m) => m.value === id) ||
       this.models.find((m) => m.resolvedModel === id && m.value !== "default");
     this.modelPicker.set(match ? match.value : id);
+    this.showEffortLevels();
   }
 
   setBusy(busy) {
@@ -708,7 +816,12 @@ export class ChatView {
 
   applySnapshot(snap) {
     this.setInit(snap.init);
-    this.applyEvents(snap.events);
+    this.replaying = true;
+    try {
+      this.applyEvents(snap.events);
+    } finally {
+      this.replaying = false;
+    }
     this.setBusy(snap.busy);
     this.scrollToEnd();
   }
@@ -882,7 +995,14 @@ export class ChatView {
       case "stream_event":
         return this.applyPartial(ev);
       case "result":
+        if (!history) this.requestContext();
         return this.applyResult(ev);
+      case "rate_limit_event":
+        this.usage.windows = {
+          ...this.usage.windows,
+          ...ev.rate_limit_info?.unifiedWindows,
+        };
+        return this.showUsage();
       case "system":
         return this.applySystem(ev);
       case "control_request":
@@ -1081,6 +1201,13 @@ export class ChatView {
     }
     if (r.subtype === "error") this.note(`Error: ${r.error}`, "error");
     if (typeof r.response?.model === "string") this.showModel(r.response.model);
+    const effort = r.response?.applied?.effort;
+    if (typeof effort === "string") this.showEffort(effort);
+    const ctx = r.response?.contextUsage?.percentage;
+    if (typeof ctx === "number") {
+      this.usage.ctx = ctx;
+      this.showUsage();
+    }
     const url = r.response?.session_url;
     if (url) {
       const n = this.note("Remote control on: ");
@@ -1286,6 +1413,10 @@ export class ChatView {
       this.attachEl.append(chip);
       att.ready.then(
         (img) => {
+          this.fullImages.set(
+            img.thumb,
+            `data:${img.media_type};base64,${img.data}`,
+          );
           chip.classList.remove("pending");
           chip.prepend(imageThumb(img.thumb));
         },

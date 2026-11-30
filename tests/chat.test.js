@@ -986,16 +986,40 @@ describe("ChatView", () => {
       displayName: "Sonnet 5.5",
       resolvedModel: "claude-sonnet-5-5",
     },
+    {
+      value: "haiku",
+      displayName: "Haiku 5.5",
+      resolvedModel: "claude-haiku-5-5",
+      supportsEffort: false,
+    },
   ];
+  const GET_SETTINGS = ["control", { subtype: "get_settings" }];
+  const GET_CONTEXT = ["control", { subtype: "get_context_usage" }];
+  const settings = (effort) => ({
+    type: "control_response",
+    response: {
+      subtype: "success",
+      request_id: "mandor_x",
+      response: { effective: {}, applied: { model: "opus", effort } },
+    },
+  });
 
   test("the model menu comes from init and picking sends set_model", () => {
     view.setInit({ models: MODELS });
-    expect(menuValues(view.modelPicker)).toEqual(["default", "opus", "sonnet"]);
-    expect(view.modelPicker.label.textContent).toBe("Default (recommended)");
+    expect(menuValues(view.modelPicker)).toEqual([
+      "default",
+      "opus",
+      "sonnet",
+      "haiku",
+    ]);
+    expect(view.modelPicker.label.textContent).toBe("Opus 5.5");
     view.modelPicker.button.click();
     view.modelPicker.menu.querySelector('[data-value="sonnet"]').click();
     expect(calls).toEqual([
+      GET_SETTINGS,
+      GET_CONTEXT,
       ["control", { subtype: "set_model", model: "sonnet" }],
+      GET_SETTINGS,
     ]);
     expect(view.modelPicker.label.textContent).toBe("Sonnet 5.5");
   });
@@ -1029,7 +1053,134 @@ describe("ChatView", () => {
     expect(v.modelPicker.label.textContent).toBe("sonnet");
     v.setInit({ models: MODELS });
     expect(v.modelPicker.label.textContent).toBe("Sonnet 5.5");
-    expect(menuValues(v.modelPicker)).toEqual(["default", "opus", "sonnet"]);
+    expect(menuValues(v.modelPicker)).toEqual([
+      "default",
+      "opus",
+      "sonnet",
+      "haiku",
+    ]);
+  });
+
+  test("the effort picker stays hidden until settings report the effort", () => {
+    view.setInit({ models: MODELS });
+    expect(calls).toEqual([GET_SETTINGS, GET_CONTEXT]);
+    expect(view.effortPicker.el.hidden).toBe(true);
+    view.applyEvents([settings("high")]);
+    expect(view.effortPicker.el.hidden).toBe(false);
+    expect(view.effortPicker.label.textContent).toBe("High");
+    expect(menuValues(view.effortPicker)).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    expect(log().children.length).toBe(0);
+  });
+
+  test("picking an effort applies it as a flag setting", () => {
+    view.setInit({ models: MODELS });
+    view.applyEvents([settings("medium")]);
+    calls.length = 0;
+    view.effortPicker.button.click();
+    view.effortPicker.menu.querySelector('[data-value="xhigh"]').click();
+    expect(view.effortPicker.label.textContent).toBe("Extra high");
+    expect(calls).toEqual([
+      [
+        "control",
+        { subtype: "apply_flag_settings", settings: { effortLevel: "xhigh" } },
+      ],
+    ]);
+  });
+
+  test("effort levels follow the model and hide when it has none", () => {
+    const models = MODELS.map((m) =>
+      m.value === "sonnet"
+        ? { ...m, supportsEffort: true, supportedEffortLevels: ["low", "high"] }
+        : m,
+    );
+    view.setInit({ models });
+    view.applyEvents([settings("high")]);
+    view.modelPicker.pick("sonnet");
+    expect(menuValues(view.effortPicker)).toEqual(["low", "high"]);
+    view.modelPicker.pick("haiku");
+    expect(view.effortPicker.el.hidden).toBe(true);
+    view.modelPicker.pick("opus");
+    expect(view.effortPicker.el.hidden).toBe(false);
+  });
+
+  test("the default model is named after what it resolves to", () => {
+    const el = document.createElement("div");
+    const v = new ChatView(el, { hooks: {} });
+    expect(v.modelPicker.el.hidden).toBe(true);
+    v.setInit({ models: MODELS });
+    expect(v.modelPicker.el.hidden).toBe(false);
+    expect(v.modelPicker.label.textContent).toBe("Opus 5.5");
+    const menu = [...v.modelPicker.menu.children].map((b) => b.textContent);
+    expect(menu[0]).toContain("Default (recommended)");
+  });
+
+  test("context and rate limits show below the composer", () => {
+    expect(view.usageEl.hidden).toBe(true);
+    const resets = new Date(2026, 10, 30, 22, 30).getTime() / 1000;
+    view.applyEvents([
+      {
+        type: "rate_limit_event",
+        rate_limit_info: {
+          unifiedWindows: {
+            five_hour: { utilization: 0.28, resetsAt: resets },
+            seven_day: { utilization: 0.5 },
+          },
+        },
+      },
+      {
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: "mandor_x",
+          response: { contextUsage: { percentage: 16 } },
+        },
+      },
+    ]);
+    expect(view.usageEl.hidden).toBe(false);
+    const text = view.usageEl.textContent;
+    expect(text).toStartWith("ctx 16% · 5h 28% → ");
+    expect(text).toContain("22:30");
+    expect(text).toEndWith(" · 7d 50%");
+    expect(log().children.length).toBe(0);
+  });
+
+  test("a finished turn asks for context usage, a replayed one doesn't", () => {
+    view.applyEvents([{ type: "result", subtype: "success" }]);
+    expect(calls).toEqual([GET_CONTEXT]);
+    calls.length = 0;
+    view.applySnapshot({ events: [{ type: "result", subtype: "success" }] });
+    expect(calls).toEqual([]);
+  });
+
+  test("clicking an image preview opens it full size; a click closes it", () => {
+    const thumb = "data:image/jpeg;base64,AAAA";
+    view.fullImages.set(thumb, "data:image/png;base64,FULL");
+    view.applyEvents([{ type: "mandor_user", text: "see", images: [thumb] }]);
+    log().querySelector("img.chat-thumb").click();
+    const box = view.root.querySelector(".chat-lightbox");
+    expect(box.querySelector("img").getAttribute("src")).toBe(
+      "data:image/png;base64,FULL",
+    );
+    box.click();
+    expect(view.root.querySelector(".chat-lightbox")).toBe(null);
+    view.applyEvents([
+      {
+        type: "mandor_user",
+        text: "old",
+        images: ["data:image/jpeg;base64,B"],
+      },
+    ]);
+    log().querySelectorAll("img.chat-thumb")[1].click();
+    const img = view.root.querySelector(".chat-lightbox img");
+    expect(img.getAttribute("src")).toBe("data:image/jpeg;base64,B");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(view.root.querySelector(".chat-lightbox")).toBe(null);
   });
 
   test("Escape and an outside click close the menu", () => {
@@ -1045,7 +1196,7 @@ describe("ChatView", () => {
     view.root.remove();
   });
 
-  test("the live init response fills commands and the permission mode", () => {
+  test("the live init response fills commands, mode and asks for usage", () => {
     view.applyEvents([
       {
         type: "control_response",
@@ -1061,6 +1212,7 @@ describe("ChatView", () => {
     ]);
     expect(log().children.length).toBe(0);
     expect(view.modePicker.value).toBe("auto");
+    expect(calls).toEqual([GET_SETTINGS, GET_CONTEXT]);
     view.input.value = "/re";
     view.input.dispatchEvent(new Event("input"));
     const rows = [...view.suggestEl.children].map((r) => r.dataset.name);

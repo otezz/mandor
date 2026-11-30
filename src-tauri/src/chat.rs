@@ -222,6 +222,18 @@ fn trim_event(mut ev: Value) -> Value {
         obj.remove("tool_use_result");
         obj.remove("toolUseResult");
     }
+    // A get_context_usage response carries a large grid for /context's chart;
+    // only the totals are shown.
+    if let Some(usage) = ev.pointer_mut("/response/response") {
+        if usage.get("gridRows").is_some() {
+            let keep = |k: &str| usage.get(k).cloned().unwrap_or(Value::Null);
+            *usage = json!({"contextUsage": {
+                "totalTokens": keep("totalTokens"),
+                "maxTokens": keep("maxTokens"),
+                "percentage": keep("percentage"),
+            }});
+        }
+    }
     let blocks = ev
         .pointer_mut("/message/content")
         .and_then(Value::as_array_mut);
@@ -1110,6 +1122,19 @@ mod tests {
         );
         let text = out.pointer("/message/content/2/text").unwrap();
         assert_eq!(text.as_str().unwrap().len(), big.len());
+    }
+
+    #[test]
+    fn trim_event_keeps_only_context_usage_totals() {
+        let ev = json!({"type": "control_response", "response": {
+            "subtype": "success", "request_id": "x", "response": {
+                "categories": [], "gridRows": [[{}]], "totalTokens": 31137,
+                "maxTokens": 200000, "percentage": 16}}});
+        assert_eq!(
+            trim_event(ev).pointer("/response/response").unwrap(),
+            &json!({"contextUsage": {
+                "totalTokens": 31137, "maxTokens": 200000, "percentage": 16}})
+        );
     }
 
     #[test]
