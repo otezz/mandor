@@ -211,14 +211,19 @@ pub async fn session_tail(
     max_chars: usize,
 ) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let path = find_transcript(&id, profile_id.as_deref())?;
-        Some(conversation_tail(
-            &read_tail(&path, 1024 * 1024)?,
-            max_chars,
-        ))
+        transcript_tail(&id, profile_id.as_deref(), max_chars)
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Blocking: reads the transcript from disk.
+pub fn transcript_tail(id: &str, profile_id: Option<&str>, max_chars: usize) -> Option<String> {
+    let path = find_transcript(id, profile_id)?;
+    Some(conversation_tail(
+        &read_tail(&path, 1024 * 1024)?,
+        max_chars,
+    ))
 }
 
 fn conversation_tail(jsonl: &str, max_chars: usize) -> String {

@@ -12,7 +12,7 @@
 //! session are not replayed by claude; `chat_history` reads them from the
 //! transcript instead.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -24,7 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, State};
 
-use crate::pty::PtyState;
+use crate::pty::{LiveSession, PtyState};
+use crate::runtime::{RuntimeHandle, SessionRuntime, Status};
 
 const FLUSH_INTERVAL: Duration = Duration::from_millis(40);
 const FLUSH_EVENTS: usize = 256;
@@ -68,6 +69,7 @@ struct ChatSession {
     // `!` commands and their output, sent ahead of the next user message the
     // way the terminal's bash mode records them.
     pending_context: Vec<String>,
+    name: Option<String>,
 }
 
 /// State the batcher thread updates while the session map is not locked.
@@ -82,6 +84,10 @@ struct Shared {
     last_active: Option<Instant>,
     // Where claude actually runs: a `-w` session moves into its worktree.
     cwd: Option<String>,
+    // A turn ended or claude asked for permission, and nobody has looked yet.
+    attention: bool,
+    // Mid-turn but blocked on a permission answer.
+    waiting: bool,
 }
 
 type Sessions = Arc<Mutex<HashMap<String, ChatSession>>>;
@@ -89,11 +95,38 @@ type Sessions = Arc<Mutex<HashMap<String, ChatSession>>>;
 #[derive(Clone, Default)]
 pub struct ChatState {
     sessions: Sessions,
+    // Sessions whose claude quit on its own or was closed, until respawned.
+    exited: Arc<Mutex<HashSet<String>>>,
 }
 
 impl ChatState {
     pub fn is_running(&self, id: &str) -> bool {
         self.sessions.lock().is_ok_and(|m| m.contains_key(id))
+    }
+
+    pub fn runtime(&self, id: &str) -> Option<RuntimeHandle> {
+        let map = self.sessions.lock().ok()?;
+        let rt: RuntimeHandle = map.get(id)?.shared.clone();
+        Some(rt)
+    }
+
+    pub fn has_exited(&self, id: &str) -> bool {
+        self.exited.lock().is_ok_and(|e| e.contains(id))
+    }
+
+    /// Live sessions owned by `profile` (None = the default window).
+    pub fn live_sessions(&self, profile: Option<&str>) -> Vec<LiveSession> {
+        let Ok(map) = self.sessions.lock() else {
+            return Vec::new();
+        };
+        map.iter()
+            .filter(|(_, s)| s.profile_id.as_deref() == profile)
+            .map(|(id, s)| LiveSession {
+                id: id.clone(),
+                cwd: s.cwd.clone(),
+                name: s.name.clone(),
+            })
+            .collect()
     }
 
     /// The session (id, profile) whose session-tools key this is.
@@ -136,6 +169,7 @@ pub struct RunningChat {
     idle_ms: u64,
     started_at_ms: u64,
     busy: bool,
+    status: Status,
 }
 
 #[derive(Serialize)]
@@ -333,6 +367,7 @@ fn publish_local(app: &AppHandle, id: &str, shared: &Arc<Mutex<Shared>>, mut ev:
     if let Ok(mut sh) = shared.lock() {
         push_log(&mut sh, &mut ev);
         sh.last_active = Some(Instant::now());
+        settle_batch(&mut sh, false);
     }
     let _ = app.emit(
         "chat-event",
@@ -353,6 +388,158 @@ fn push_log(sh: &mut Shared, ev: &mut Value) {
     if sh.log.len() > LOG_CAP {
         sh.log.pop_front();
     }
+}
+
+/// A finished turn or a permission prompt is what the terminal bell marks.
+fn needs_you(ev: &Value) -> bool {
+    match ev.get("type").and_then(Value::as_str) {
+        Some("result") => true,
+        Some("control_request") => {
+            ev.pointer("/request/subtype").and_then(Value::as_str) == Some("can_use_tool")
+        }
+        _ => false,
+    }
+}
+
+/// Status after a batch of events, as the frontend's chat-event listener
+/// derives it: a turn end or permission prompt needs attention, anything else
+/// mid-turn means it is working again.
+fn settle_batch(sh: &mut Shared, needs_you: bool) {
+    if needs_you {
+        sh.attention = true;
+        sh.waiting = sh.busy;
+    } else if sh.busy {
+        sh.attention = false;
+        sh.waiting = false;
+    }
+}
+
+impl SessionRuntime for Shared {
+    fn status(&mut self, _now: Instant) -> Status {
+        if self.attention {
+            Status::NeedsAttention
+        } else if self.busy && !self.waiting {
+            Status::Working
+        } else {
+            Status::Idle
+        }
+    }
+
+    fn title(&self) -> Option<String> {
+        None
+    }
+
+    fn text(&mut self, lines: usize) -> String {
+        log_text(self.log.iter(), lines)
+    }
+
+    fn ack_attention(&mut self, _now: Instant) {
+        self.attention = false;
+    }
+}
+
+fn str_at<'a>(v: &'a Value, pointer: &str) -> &'a str {
+    v.pointer(pointer).and_then(Value::as_str).unwrap_or("")
+}
+
+/// The argument a tool card shows, like chat.js's toolArg.
+fn tool_arg(input: &Value) -> &str {
+    const KEYS: [&str; 10] = [
+        "command",
+        "file_path",
+        "notebook_path",
+        "path",
+        "pattern",
+        "url",
+        "query",
+        "skill",
+        "description",
+        "prompt",
+    ];
+    KEYS.iter()
+        .find_map(|k| input.get(*k).and_then(Value::as_str))
+        .unwrap_or("")
+        .lines()
+        .next()
+        .unwrap_or("")
+}
+
+fn tool_line(name: &str, input: &Value) -> String {
+    format!("[{name}] {}", tool_arg(input))
+        .trim_end()
+        .to_string()
+}
+
+/// One logged event as plain text, close to what the chat view shows.
+fn event_text(ev: &Value) -> Option<String> {
+    let text = match ev.get("type").and_then(Value::as_str)? {
+        "mandor_user" => {
+            let images = ev
+                .get("images")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let mut parts = vec!["[image]"; images];
+            parts.push(str_at(ev, "/text"));
+            format!("> {}", parts.join(" ").trim_end())
+        }
+        "mandor_bash" => format!("> ! {}", str_at(ev, "/command")),
+        "mandor_bash_output" => [str_at(ev, "/stdout"), str_at(ev, "/stderr")]
+            .iter()
+            .map(|s| s.trim_matches('\n'))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "assistant" => {
+            if ev.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
+                return None;
+            }
+            ev.pointer("/message/content")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|b| match b.get("type").and_then(Value::as_str)? {
+                    "text" => Some(str_at(b, "/text").trim().to_string()),
+                    "tool_use" => Some(tool_line(str_at(b, "/name"), &b["input"])),
+                    _ => None,
+                })
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        }
+        "result" => {
+            let failed = ev.get("is_error").and_then(Value::as_bool) == Some(true)
+                || ev.get("subtype").and_then(Value::as_str) != Some("success");
+            if !failed {
+                return None;
+            }
+            let why = ev
+                .get("result")
+                .and_then(Value::as_str)
+                .or_else(|| ev.get("subtype").and_then(Value::as_str))
+                .unwrap_or("the turn failed");
+            format!("Error: {why}")
+        }
+        "control_request" if needs_you(ev) => format!(
+            "Permission request: {}",
+            tool_line(str_at(ev, "/request/tool_name"), &ev["request"]["input"])
+        ),
+        "control_cancel_request" => "Cancelled".to_string(),
+        "mandor_resolved" => match str_at(ev, "/behavior") {
+            "allow" => "Allowed".to_string(),
+            _ => "Denied".to_string(),
+        },
+        "conversation_reset" => "Conversation cleared".to_string(),
+        "mandor_stderr" => str_at(ev, "/text").to_string(),
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+/// The last `lines` lines of a chat's event log as plain text.
+fn log_text<'a>(log: impl Iterator<Item = &'a Value>, lines: usize) -> String {
+    let all = log.filter_map(event_text).collect::<Vec<_>>().join("\n\n");
+    let all: Vec<&str> = all.lines().collect();
+    all[all.len().saturating_sub(lines)..].join("\n")
 }
 
 /// Apply one claude event to the shared state; returns whether to keep it in
@@ -490,6 +677,7 @@ pub fn open_chat(
     let batch_id = id.clone();
     let batch_sessions = state.sessions.clone();
     let batch_shared = shared.clone();
+    let batch_exited = state.exited.clone();
     std::thread::spawn(move || {
         loop {
             let first = match rx.recv() {
@@ -512,6 +700,7 @@ pub fn open_chat(
             let mut events = Vec::with_capacity(pending.len());
             if let Ok(mut sh) = batch_shared.lock() {
                 sh.last_active = Some(Instant::now());
+                let needs_you = pending.iter().any(needs_you);
                 for ev in pending {
                     let mut ev = trim_event(ev);
                     if observe(&mut sh, &ev) {
@@ -519,6 +708,7 @@ pub fn open_chat(
                     }
                     events.push(ev);
                 }
+                settle_batch(&mut sh, needs_you);
             }
             let _ = batch_app.emit(
                 "chat-event",
@@ -536,6 +726,9 @@ pub fn open_chat(
                 let _ = session.child.wait();
             }
         }
+        if let Ok(mut exited) = batch_exited.lock() {
+            exited.insert(batch_id.clone());
+        }
         let _ = batch_app.emit("chat-exit", ChatExit { id: batch_id });
     });
 
@@ -545,6 +738,9 @@ pub fn open_chat(
                 "request": {"subtype": "initialize"}}),
     )?;
 
+    if let Ok(mut exited) = state.exited.lock() {
+        exited.remove(&id);
+    }
     state.sessions.lock().map_err(|e| e.to_string())?.insert(
         id.clone(),
         ChatSession {
@@ -557,6 +753,7 @@ pub fn open_chat(
             history_offset,
             shared,
             pending_context: Vec::new(),
+            name: name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()),
         },
     );
 
@@ -882,14 +1079,14 @@ pub fn running_chats(state: State<ChatState>) -> Vec<RunningChat> {
     };
     map.iter()
         .map(|(id, s)| {
-            let (busy, idle_ms) = s
+            let (busy, idle_ms, status) = s
                 .shared
                 .lock()
-                .map(|sh| {
+                .map(|mut sh| {
                     let idle = sh.last_active.map(|t| t.elapsed().as_millis() as u64);
-                    (sh.busy, idle.unwrap_or(0))
+                    (sh.busy, idle.unwrap_or(0), sh.status(Instant::now()))
                 })
-                .unwrap_or((false, 0));
+                .unwrap_or((false, 0, Status::Idle));
             RunningChat {
                 id: id.clone(),
                 cwd: s.cwd.clone(),
@@ -897,6 +1094,7 @@ pub fn running_chats(state: State<ChatState>) -> Vec<RunningChat> {
                 idle_ms,
                 started_at_ms: s.started_at_ms,
                 busy,
+                status,
             }
         })
         .collect()
@@ -1328,6 +1526,96 @@ mod tests {
         assert_eq!(sh.init, Some(json!({"commands": []})));
         let other = json!({"type": "control_response", "response": {"request_id": "x"}});
         assert!(observe(&mut sh, &other));
+    }
+
+    fn batch(sh: &mut Shared, events: &[Value]) {
+        let needs = events.iter().any(needs_you);
+        for ev in events {
+            if observe(sh, ev) {
+                push_log(sh, &mut ev.clone());
+            }
+        }
+        settle_batch(sh, needs);
+    }
+
+    #[test]
+    fn status_follows_turns_and_permission_prompts() {
+        let now = Instant::now();
+        let mut sh = Shared::default();
+        assert_eq!(sh.status(now), Status::Idle);
+        sh.busy = true;
+        settle_batch(&mut sh, false);
+        assert_eq!(sh.status(now), Status::Working);
+
+        let ask = json!({"type": "control_request", "request_id": "r1",
+            "request": {"subtype": "can_use_tool", "tool_name": "Bash",
+                "input": {"command": "ls"}}});
+        batch(&mut sh, &[ask]);
+        assert_eq!(sh.status(now), Status::NeedsAttention);
+        sh.ack_attention(now);
+        assert_eq!(sh.status(now), Status::Idle, "blocked on the answer");
+
+        batch(
+            &mut sh,
+            &[json!({"type": "assistant", "message": {"content": []}})],
+        );
+        assert_eq!(sh.status(now), Status::Working);
+
+        let other = json!({"type": "control_request", "request": {"subtype": "hook"}});
+        assert!(!needs_you(&other));
+        batch(&mut sh, &[json!({"type": "result", "subtype": "success"})]);
+        assert_eq!(sh.status(now), Status::NeedsAttention);
+        batch(&mut sh, &[json!({"type": "system", "subtype": "status"})]);
+        assert_eq!(
+            sh.status(now),
+            Status::NeedsAttention,
+            "idle output keeps it"
+        );
+        sh.ack_attention(now);
+        assert_eq!(sh.status(now), Status::Idle);
+    }
+
+    #[test]
+    fn log_text_reads_like_the_chat_view() {
+        let log = [
+            json!({"type": "mandor_user", "text": "fix it", "images": ["a"]}),
+            json!({"type": "system", "subtype": "init"}),
+            json!({"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "Looking.\n"},
+                {"type": "tool_use", "name": "Read", "input": {"file_path": "/tmp/a.rs"}}
+            ]}}),
+            json!({"type": "assistant", "parent_tool_use_id": "t1",
+                "message": {"content": [{"type": "text", "text": "subagent"}]}}),
+            json!({"type": "control_request", "request": {"subtype": "can_use_tool",
+                "tool_name": "Bash", "input": {"command": "cargo test\nmore"}}}),
+            json!({"type": "mandor_resolved", "behavior": "allow"}),
+            json!({"type": "mandor_bash", "command": "ls"}),
+            json!({"type": "mandor_bash_output", "stdout": "a\nb\n", "stderr": ""}),
+            json!({"type": "result", "subtype": "success", "result": "done"}),
+            json!({"type": "result", "subtype": "error_max_turns", "is_error": true}),
+        ];
+        let expected = [
+            "> [image] fix it",
+            "",
+            "Looking.",
+            "",
+            "[Read] /tmp/a.rs",
+            "",
+            "Permission request: [Bash] cargo test",
+            "",
+            "Allowed",
+            "",
+            "> ! ls",
+            "",
+            "a",
+            "b",
+            "",
+            "Error: error_max_turns",
+        ]
+        .join("\n");
+        assert_eq!(log_text(log.iter(), 400), expected);
+        assert_eq!(log_text(log.iter(), 3), "b\n\nError: error_max_turns");
+        assert_eq!(log_text([].iter(), 10), "");
     }
 
     fn transcript(name: &str, lines: &[Value]) -> std::path::PathBuf {

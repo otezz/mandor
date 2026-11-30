@@ -713,6 +713,7 @@ function persist() {
       noSuspend: !!s.noSuspend, // stays exempt from auto-suspend across restarts
       wantYolo: !!s.wantYolo, // keep skipping permissions when resumed later
       pr: s.pr || null,
+      createdBy: s.createdBy ?? null,
     }));
   invoke("save_store", {
     profileId: PROFILE_ID,
@@ -917,6 +918,7 @@ function reconcileSessionsFromStore(remoteList) {
     s.noSuspend = !!rec.noSuspend;
     s.wantYolo = !!rec.wantYolo;
     s.pr = rec.pr || s.pr || null;
+    s.createdBy = rec.createdBy ?? s.createdBy ?? null;
     // A session suspended on ANOTHER client has no PTY anywhere — reflect that
     // here too, but never wake a session THIS client currently has live.
     // Its pty-exit usually lands first and marks it exited; undo that, and clear
@@ -2295,6 +2297,7 @@ function addSession(rec) {
     suspended: !!rec.suspended, // memory freed; dormant until resumed (shows 💤)
     noSuspend: !!rec.noSuspend, // exempt from idle auto-suspend (shows 📌)
     wantYolo: !!rec.wantYolo, // --dangerously-skip-permissions on every spawn
+    createdBy: rec.createdBy ?? null, // the session whose create_session made it
     exited: false,
     term: null,
     fit: null,
@@ -2817,6 +2820,7 @@ if (!POPOUT) {
 
 function refreshBadge(s) {
   updateAttentionIndicator();
+  reportStatus(s);
   const row = listEl.querySelector(`.session-row[data-id="${s.id}"]`);
   if (!row) return;
   const bg = s.id !== activeId;
@@ -2893,6 +2897,7 @@ function markWorking(s, len = 0) {
     const substantial =
       worked >= WORK_ATTENTION_MS && (s.turnBytes || 0) >= WORK_ATTENTION_BYTES;
     s.turnStart = null; // turn ended
+    if (s.id === activeId) ackAttention(s);
     // Output during the warmup window is replayed transcript on reconnect/resume,
     // not a real turn — ignore it (no dot, sound, or notification, and don't
     // consume the once-per-episode alert, so the first real turn still rings).
@@ -3058,6 +3063,7 @@ function onBell(s) {
     return;
   }
   if (s.id !== activeId) s.attention = true;
+  else ackAttention(s);
   if (!s.alerted && !inStartupGrace()) {
     s.alerted = true;
     playBellSound();
@@ -3365,6 +3371,7 @@ function setFocusedPane(id) {
     s.attention = false;
     s.alerted = false;
     s.lastActivityMs = Date.now();
+    ackAttention(s);
   }
   const split = viewMode === "split" && visibleIds().length > 1;
   for (const [sid, x] of sessions)
@@ -3397,6 +3404,7 @@ function setActive(id, stayInList = false) {
     s.attention = false; // viewing it clears any attention flag
     s.alerted = false; // and re-arms the once-per-episode sound/notification
     s.lastActivityMs = Date.now(); // focusing it counts as activity
+    ackAttention(s);
   }
   // Materialize a cold session (restored across restart) on first activation.
   if (s && !s.term && !s.exited) attachTerminal(s);
@@ -4076,6 +4084,27 @@ function sessionStatus(s) {
     return s.attention ? "needs-attention" : s.working ? "working" : "idle";
   if (s.suspended) return "suspended";
   return s.exited ? "exited" : "not-running";
+}
+
+// The backend computes its own status for each live session (runtime.rs). This
+// window owns its sessions, so it tells the backend when one has been seen, and
+// reports its own status for the backend to log any disagreement.
+function ackAttention(s) {
+  if (IS_REMOTE || POPOUT || !s.live) return;
+  invoke("ack_attention", { id: s.id }).catch(() => {});
+  reportStatus(s);
+}
+
+function reportStatus(s) {
+  if (IS_REMOTE || POPOUT) return;
+  if (!s.live) {
+    s.shadowReported = null;
+    return;
+  }
+  const status = sessionStatus(s);
+  if (status === s.shadowReported) return;
+  s.shadowReported = status;
+  invoke("shadow_status", { id: s.id, status }).catch(() => {});
 }
 
 // The last `count` lines of a terminal's scrollback that end in content, as

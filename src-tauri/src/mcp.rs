@@ -5,15 +5,17 @@
 //!
 //! The server listens on loopback only, on its own port (the remote server is
 //! optional and may be LAN-bound). Each PTY gets a fresh random key, sent as a
-//! bearer token, which identifies the calling session. The session list lives
-//! in the owning window, so tool calls are forwarded to it as an `mcp-request`
-//! event and answered through `mcp_reply`.
+//! bearer token, which identifies the calling session. `list_sessions` and
+//! `read_session` are answered here from the store and the live sessions'
+//! runtimes, so they work with no window open; the other tools still act on the
+//! owning window's session list, so they are forwarded to it as an
+//! `mcp-request` event and answered through `mcp_reply`.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::{
     body::Bytes,
@@ -23,11 +25,15 @@ use axum::{
     routing::post,
     Json, Router,
 };
+use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 
+use crate::chat::ChatState;
 use crate::pty::PtyState;
+use crate::runtime::RuntimeHandle;
+use crate::store::{GroupRecord, StoreState, StoreView};
 
 static PORT: OnceLock<u16> = OnceLock::new();
 
@@ -37,6 +43,7 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(20);
 // a little sooner, so its dialog never outlives the call).
 const APPROVAL_TOOLS: &[&str] = &["close_session"];
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
+const LOCAL_TOOLS: &[&str] = &["list_sessions", "read_session"];
 
 const INSTRUCTIONS: &str = "You are running inside Mandor, a desktop app that hosts several \
 claude sessions side by side, organised into groups (usually one per repository). Use \
@@ -149,10 +156,18 @@ async fn handle(State(app): State<AppHandle>, headers: HeaderMap, body: Bytes) -
             let known = tools()
                 .as_array()
                 .is_some_and(|ts| ts.iter().any(|t| t["name"] == name));
-            let outcome = if known {
-                call_window(&app, &caller, name, args).await
-            } else {
+            let outcome = if !known {
                 Err(format!("unknown tool {name}"))
+            } else if LOCAL_TOOLS.contains(&name) {
+                let (app, caller, name) = (app.clone(), caller.clone(), name.to_string());
+                tauri::async_runtime::spawn_blocking(move || {
+                    call_local(&app, &caller, &name, &args)
+                })
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r)
+            } else {
+                call_window(&app, &caller, name, args).await
             };
             rpc_result(id, tool_result(outcome))
         }
@@ -282,6 +297,228 @@ fn tools() -> Value {
             "inputSchema": { "type": "object", "properties": {} }
         }
     ])
+}
+
+/// A session as the read-only tools see it: its saved record (or, for a live
+/// session the store doesn't list, what it was spawned with) plus its status.
+struct Entry {
+    id: String,
+    name: String,
+    group_id: Option<String>,
+    folder: Option<String>,
+    status: &'static str,
+    created_by: Option<String>,
+    live: Option<RuntimeHandle>,
+}
+
+/// Status as the frontend's sessionStatus reports it.
+fn status_of(
+    live: Option<&RuntimeHandle>,
+    suspended: bool,
+    exited: bool,
+    now: Instant,
+) -> &'static str {
+    if let Some(rt) = live {
+        return rt.lock().map_or("idle", |mut rt| rt.status(now).as_str());
+    }
+    if suspended {
+        "suspended"
+    } else if exited {
+        "exited"
+    } else {
+        "not-running"
+    }
+}
+
+/// `rec.name || baseName(rec.cwd)`, as the window names a saved session.
+fn display_name(name: Option<String>, cwd: Option<&str>) -> String {
+    if let Some(name) = name.filter(|n| !n.is_empty()) {
+        return name;
+    }
+    let cwd = cwd.unwrap_or("");
+    match cwd.trim_end_matches('/').rsplit('/').next() {
+        Some(last) if !last.is_empty() => last.to_string(),
+        _ => cwd.to_string(),
+    }
+}
+
+/// Blocking: may load the store from disk.
+fn gather(app: &AppHandle, profile: Option<&str>) -> (Vec<GroupRecord>, Vec<Entry>) {
+    let store = crate::store::read(&app.state::<StoreState>(), profile.unwrap_or(""));
+    let view = StoreView::from_value(store);
+    let (pty, chat) = (app.state::<PtyState>(), app.state::<ChatState>());
+    let now = Instant::now();
+    let mut entries: Vec<Entry> = view
+        .sessions
+        .into_iter()
+        .map(|r| {
+            let live = crate::runtime::lookup(app, &r.id);
+            let exited = pty.has_exited(&r.id) || chat.has_exited(&r.id);
+            let status = status_of(live.as_ref(), r.suspended == Some(true), exited, now);
+            Entry {
+                name: display_name(r.name, r.cwd.as_deref()),
+                group_id: r.group_id,
+                folder: r.cwd,
+                status,
+                created_by: r.created_by,
+                live,
+                id: r.id,
+            }
+        })
+        .collect();
+    let unsaved: Vec<_> = pty
+        .live_sessions(profile)
+        .into_iter()
+        .chain(chat.live_sessions(profile))
+        .filter(|l| !entries.iter().any(|e| e.id == l.id))
+        .collect();
+    for l in unsaved {
+        let live = crate::runtime::lookup(app, &l.id);
+        entries.push(Entry {
+            name: l.name.unwrap_or_else(|| l.id.clone()),
+            group_id: None,
+            folder: Some(l.cwd),
+            status: status_of(live.as_ref(), false, false, now),
+            created_by: None,
+            live,
+            id: l.id,
+        });
+    }
+    (view.groups, entries)
+}
+
+fn call_local(
+    app: &AppHandle,
+    caller: &(String, Option<String>),
+    tool: &str,
+    args: &Value,
+) -> Result<String, String> {
+    let profile = caller.1.as_deref();
+    let (groups, entries) = gather(app, profile);
+    match tool {
+        "list_sessions" => list_json(&caller.0, &groups, &entries),
+        "read_session" => {
+            let target = find_ref(&entries, &ref_arg(&args["session"]))?;
+            let lines = clamp_lines(&args["lines"]);
+            let screen = target
+                .live
+                .as_ref()
+                .and_then(|rt| rt.lock().ok().map(|mut rt| rt.text(lines)))
+                .filter(|s| !s.is_empty());
+            let tail = match screen {
+                Some(_) => None,
+                None => crate::sessions::transcript_tail(&target.id, profile, lines * 120),
+            };
+            Ok(read_text(target, lines, screen, tail))
+        }
+        _ => Err(format!("unknown tool {tool}")),
+    }
+}
+
+#[derive(Serialize)]
+struct ListOut<'a> {
+    you: &'a str,
+    groups: Vec<GroupOut<'a>>,
+    sessions: Vec<SessionOut<'a>>,
+}
+
+#[derive(Serialize)]
+struct GroupOut<'a> {
+    id: &'a str,
+    name: Option<&'a str>,
+    folder: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionOut<'a> {
+    id: &'a str,
+    name: &'a str,
+    group: Option<&'a str>,
+    folder: Option<&'a str>,
+    status: &'a str,
+    created_by: Option<&'a str>,
+}
+
+/// The same JSON the window's list_sessions returns: `JSON.stringify(v, null, 1)`.
+fn list_json(you: &str, groups: &[GroupRecord], entries: &[Entry]) -> Result<String, String> {
+    let group_name = |id: Option<&str>| {
+        let id = id?;
+        groups.iter().find(|g| g.id == id)?.name.as_deref()
+    };
+    let out = ListOut {
+        you,
+        groups: groups
+            .iter()
+            .map(|g| GroupOut {
+                id: &g.id,
+                name: g.name.as_deref(),
+                folder: g.dir.as_deref().filter(|d| !d.is_empty()),
+            })
+            .collect(),
+        sessions: entries
+            .iter()
+            .map(|e| SessionOut {
+                id: &e.id,
+                name: &e.name,
+                group: group_name(e.group_id.as_deref()),
+                folder: e.folder.as_deref(),
+                status: e.status,
+                created_by: e.created_by.as_deref(),
+            })
+            .collect(),
+    };
+    let mut buf = Vec::new();
+    let fmt = serde_json::ser::PrettyFormatter::with_indent(b" ");
+    let mut ser = serde_json::Serializer::with_formatter(&mut buf, fmt);
+    out.serialize(&mut ser).map_err(|e| e.to_string())?;
+    String::from_utf8(buf).map_err(|e| e.to_string())
+}
+
+/// `String(a.session || "")`, as the window reads a session argument.
+fn ref_arg(v: &Value) -> String {
+    match v {
+        Value::Null | Value::Bool(false) => String::new(),
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// By id first, then by exact name, with the window's error messages.
+fn find_ref<'a>(entries: &'a [Entry], r: &str) -> Result<&'a Entry, String> {
+    if let Some(e) = entries.iter().find(|e| e.id == r) {
+        return Ok(e);
+    }
+    let mut named = entries.iter().filter(|e| e.name == r);
+    match (named.next(), named.next()) {
+        (Some(e), None) => Ok(e),
+        (Some(_), Some(_)) => Err(format!("several sessions are named \"{r}\"; use its id")),
+        _ => Err(format!("no session \"{r}\" (see list_sessions)")),
+    }
+}
+
+/// `Math.min(Math.max(Math.round(Number(a.lines)) || 80, 1), 400)`.
+fn clamp_lines(v: &Value) -> usize {
+    let n = match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) if s.trim().is_empty() => Some(0.0),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+        _ => None,
+    };
+    let n = n.map(f64::round).filter(|n| *n != 0.0 && !n.is_nan());
+    n.unwrap_or(80.0).clamp(1.0, 400.0) as usize
+}
+
+fn read_text(target: &Entry, lines: usize, screen: Option<String>, tail: Option<String>) -> String {
+    let (name, status) = (&target.name, target.status);
+    if let Some(screen) = screen {
+        return format!("\"{name}\" is {status}. Its last {lines} terminal lines:\n\n{screen}");
+    }
+    match tail.filter(|t| !t.is_empty()) {
+        Some(tail) => format!("\"{name}\" is {status}. The end of its conversation:\n\n{tail}"),
+        None => format!("\"{name}\" is {status} and has no saved conversation to read."),
+    }
 }
 
 /// Forward a tool call to the window that owns the calling session and wait for
@@ -414,6 +651,142 @@ mod tests {
         let r = tool_result(Err("boom".into()));
         assert_eq!(r["isError"], true);
         assert_eq!(r["content"][0]["text"], "boom");
+    }
+
+    fn entry(id: &str, name: &str, group: Option<&str>, status: &'static str) -> Entry {
+        Entry {
+            id: id.into(),
+            name: name.into(),
+            group_id: group.map(Into::into),
+            folder: Some("/tmp/repo".into()),
+            status,
+            created_by: None,
+            live: None,
+        }
+    }
+
+    #[test]
+    fn list_matches_the_windows_json() {
+        let groups: Vec<GroupRecord> = serde_json::from_value(json!([
+            {"id": "g1", "name": "Backend", "dir": "/tmp/repo"},
+            {"id": "g2", "name": "Empty", "dir": ""}
+        ]))
+        .unwrap();
+        let mut a = entry("s1", "one", Some("g1"), "idle");
+        a.created_by = Some("s0".into());
+        let b = entry("s2", "two", Some("gone"), "suspended");
+        let out = list_json("s0", &groups, &[a, b]).unwrap();
+        // What JSON.stringify(value, null, 1) prints for the same value.
+        let expected = [
+            "{",
+            " \"you\": \"s0\",",
+            " \"groups\": [",
+            "  {",
+            "   \"id\": \"g1\",",
+            "   \"name\": \"Backend\",",
+            "   \"folder\": \"/tmp/repo\"",
+            "  },",
+            "  {",
+            "   \"id\": \"g2\",",
+            "   \"name\": \"Empty\",",
+            "   \"folder\": null",
+            "  }",
+            " ],",
+            " \"sessions\": [",
+            "  {",
+            "   \"id\": \"s1\",",
+            "   \"name\": \"one\",",
+            "   \"group\": \"Backend\",",
+            "   \"folder\": \"/tmp/repo\",",
+            "   \"status\": \"idle\",",
+            "   \"createdBy\": \"s0\"",
+            "  },",
+            "  {",
+            "   \"id\": \"s2\",",
+            "   \"name\": \"two\",",
+            "   \"group\": null,",
+            "   \"folder\": \"/tmp/repo\",",
+            "   \"status\": \"suspended\",",
+            "   \"createdBy\": null",
+            "  }",
+            " ]",
+            "}",
+        ]
+        .join("\n");
+        assert_eq!(out, expected);
+        assert_eq!(
+            list_json("s0", &[], &[]).unwrap(),
+            "{\n \"you\": \"s0\",\n \"groups\": [],\n \"sessions\": []\n}"
+        );
+    }
+
+    #[test]
+    fn sessions_are_found_by_id_then_unique_name() {
+        let es = [
+            entry("a", "dup", None, "idle"),
+            entry("b", "dup", None, "idle"),
+            entry("c", "a", None, "idle"),
+        ];
+        assert_eq!(find_ref(&es, "a").unwrap().id, "a");
+        assert_eq!(find_ref(&es, "c").unwrap().id, "c");
+        assert_eq!(
+            find_ref(&es, "dup").err().unwrap(),
+            "several sessions are named \"dup\"; use its id"
+        );
+        assert_eq!(
+            find_ref(&es, "nope").err().unwrap(),
+            "no session \"nope\" (see list_sessions)"
+        );
+        assert_eq!(ref_arg(&Value::Null), "");
+        assert_eq!(ref_arg(&json!(5)), "5");
+    }
+
+    #[test]
+    fn an_unnamed_session_is_named_after_its_folder() {
+        assert_eq!(display_name(Some("x".into()), Some("/a/b")), "x");
+        assert_eq!(display_name(Some(String::new()), Some("/a/repo/")), "repo");
+        assert_eq!(display_name(None, Some("/")), "/");
+        assert_eq!(display_name(None, None), "");
+    }
+
+    #[test]
+    fn lines_clamp_like_the_window() {
+        assert_eq!(clamp_lines(&Value::Null), 80);
+        assert_eq!(clamp_lines(&json!(0)), 80);
+        assert_eq!(clamp_lines(&json!("")), 80);
+        assert_eq!(clamp_lines(&json!("abc")), 80);
+        assert_eq!(clamp_lines(&json!(-5)), 1);
+        assert_eq!(clamp_lines(&json!(2.5)), 3);
+        assert_eq!(clamp_lines(&json!("12")), 12);
+        assert_eq!(clamp_lines(&json!(9000)), 400);
+        assert_eq!(clamp_lines(&json!(true)), 1);
+    }
+
+    #[test]
+    fn read_text_prefers_the_screen_then_the_transcript() {
+        let e = entry("a", "worker", None, "working");
+        assert_eq!(
+            read_text(&e, 5, Some("hi".into()), None),
+            "\"worker\" is working. Its last 5 terminal lines:\n\nhi"
+        );
+        assert_eq!(
+            read_text(&e, 5, None, Some("user: x".into())),
+            "\"worker\" is working. The end of its conversation:\n\nuser: x"
+        );
+        let expected = "\"worker\" is working and has no saved conversation to read.";
+        assert_eq!(read_text(&e, 5, None, Some(String::new())), expected);
+        assert_eq!(read_text(&e, 5, None, None), expected);
+    }
+
+    #[test]
+    fn status_falls_back_to_the_record_when_not_live() {
+        let now = Instant::now();
+        assert_eq!(status_of(None, true, true, now), "suspended");
+        assert_eq!(status_of(None, false, true, now), "exited");
+        assert_eq!(status_of(None, false, false, now), "not-running");
+        let rt: RuntimeHandle =
+            std::sync::Arc::new(Mutex::new(crate::runtime::PtyRuntime::new(80, 24, None)));
+        assert_eq!(status_of(Some(&rt), true, false, now), "idle");
     }
 
     #[test]
