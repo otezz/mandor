@@ -2787,6 +2787,8 @@ body.remote .window {
   vertical-align: top;
   text-align: start;
   border-bottom: 1px solid var(--chat-hairline);
+  /* "anywhere" would let a column shrink to one letter wide */
+  overflow-wrap: break-word;
 }
 .chat-md th {
   font-weight: 600;
