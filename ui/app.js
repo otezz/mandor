@@ -4030,6 +4030,7 @@ listen("chat-event", ({ payload }) => {
 listen("chat-exit", ({ payload }) => {
   const s = sessions.get(payload.id);
   if (!s || s.exited || s.suspending) return;
+  if (s.suspended) return; // suspended on another client, whose update came first
   s.exited = true;
   s.live = false;
   s.working = false;
