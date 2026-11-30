@@ -569,6 +569,42 @@ describe("ChatView", () => {
     expect(log().textContent).not.toContain("summary text");
   });
 
+  test("live compaction summary in blocks leaves only the boundary note", () => {
+    view.applyEvents([
+      { type: "system", subtype: "compact_boundary", seq: 1 },
+      {
+        type: "user",
+        isReplay: false,
+        isSynthetic: true,
+        message: { content: [{ type: "text", text: "summary text" }] },
+        seq: 2,
+      },
+    ]);
+    const text = log().textContent;
+    expect(text).not.toContain("summary text");
+    expect(text.match(/Conversation compacted/g)).toHaveLength(1);
+    expect(log().querySelectorAll(".chat-msg.user").length).toBe(0);
+  });
+
+  test("a replayed synthetic message in blocks still renders", () => {
+    view.applyEvents([
+      {
+        type: "user",
+        isReplay: true,
+        isSynthetic: true,
+        message: {
+          content: [
+            {
+              type: "text",
+              text: "<local-command-stdout>Set</local-command-stdout>",
+            },
+          ],
+        },
+      },
+    ]);
+    expect(log().textContent).toContain("Set");
+  });
+
   test("compose: Enter sends, Shift+Enter doesn't, /clear is refused", () => {
     const key = (k, opts = {}) =>
       view.input.dispatchEvent(
