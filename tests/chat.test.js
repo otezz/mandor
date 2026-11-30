@@ -694,11 +694,41 @@ describe("ChatView", () => {
   });
 
   test("an unlisted permission mode is added once", () => {
-    view.setMode("auto");
-    view.setMode("auto");
+    view.setMode("bypassPermissions");
+    view.setMode("bypassPermissions");
     const values = [...view.modeSel.options].map((o) => o.value);
-    expect(values.filter((v) => v === "auto").length).toBe(1);
+    expect(values.filter((v) => v === "bypassPermissions").length).toBe(1);
+    expect(view.modeSel.value).toBe("bypassPermissions");
+  });
+
+  test("auto is a listed permission mode", () => {
+    const options = [...view.modeSel.options];
+    const n = options.length;
+    view.setMode("auto");
+    expect(view.modeSel.options.length).toBe(n);
+    expect(view.modeSel.selectedOptions[0].textContent).toBe("Auto");
+  });
+
+  test("the live init response fills commands and the permission mode", () => {
+    view.applyEvents([
+      {
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: "mandor_init",
+          response: {
+            commands: [{ name: "review", description: "Review" }],
+            current_permission_mode: "auto",
+          },
+        },
+      },
+    ]);
+    expect(log().children.length).toBe(0);
     expect(view.modeSel.value).toBe("auto");
+    view.input.value = "/re";
+    view.input.dispatchEvent(new Event("input"));
+    const rows = [...view.suggestEl.children].map((r) => r.dataset.name);
+    expect(rows).toEqual(["review"]);
   });
 
   test("markEnded disables the compose box; reset re-enables it", () => {

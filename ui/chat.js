@@ -18,6 +18,7 @@ const PERMISSION_MODES = [
   ["default", "Ask"],
   ["acceptEdits", "Accept edits"],
   ["plan", "Plan"],
+  ["auto", "Auto"],
 ];
 
 function h(tag, cls, text) {
@@ -838,6 +839,9 @@ export class ChatView {
 
   applyControlResponse(ev) {
     const r = ev.response || {};
+    if (r.request_id === "mandor_init" && r.response) {
+      return this.setInit(r.response);
+    }
     if (r.subtype === "error") this.note(`Error: ${r.error}`, "error");
     const url = r.response?.session_url;
     if (url) {
