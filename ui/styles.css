@@ -2782,18 +2782,70 @@ img.chat-thumb {
   object-fit: contain;
   border-radius: 6px;
 }
-.chat-usage {
+.chat-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   padding: 6px 6px 0;
   color: var(--fg-dim);
   font-size: calc(var(--chat-fs) * 0.75);
-  text-align: right;
+}
+.chat-footer:not(:has(> :not([hidden]))) {
+  display: none;
+}
+.chat-usage {
+  margin-left: auto;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
 }
-.chat-usage[hidden] {
+.chat-usage[hidden],
+.chat-location[hidden] {
   display: none;
+}
+.chat-location {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: copy;
+}
+.chat-location:hover {
+  color: var(--fg);
+}
+.chat-location .chat-icon svg {
+  width: 12px;
+  height: 12px;
+}
+.chat-location-path {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+}
+.chat-location-branch {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  max-width: 40%;
+  margin-left: 6px;
+  white-space: nowrap;
+}
+.chat-location-branch:empty {
+  display: none;
+}
+.chat-location-branch > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .chat-thumb-none {
   padding: 2px 10px;

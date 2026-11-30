@@ -14,7 +14,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -911,6 +911,61 @@ pub fn chat_snapshot(state: State<ChatState>, id: String) -> Result<ChatSnapshot
     })
 }
 
+#[derive(Serialize)]
+pub struct ChatLocation {
+    cwd: String,
+    branch: Option<String>,
+}
+
+/// Where a chat session's claude works and the git branch checked out there.
+/// `cwd` is the session's folder, used until (or unless) it is running.
+#[tauri::command]
+pub async fn chat_location(
+    state: State<'_, ChatState>,
+    id: String,
+    cwd: String,
+) -> Result<ChatLocation, String> {
+    let actual = state
+        .sessions
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get(&id)
+        .map(|s| {
+            let sh = s.shared.lock().ok().and_then(|sh| sh.cwd.clone());
+            sh.unwrap_or_else(|| s.cwd.clone())
+        });
+    let cwd = actual.unwrap_or(cwd);
+    tauri::async_runtime::spawn_blocking(move || {
+        let branch = git_branch(Path::new(&cwd));
+        ChatLocation { cwd, branch }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Read from `HEAD` directly: cheap enough to call after every turn. A linked
+/// worktree's `.git` is a file pointing at its own git dir. A detached HEAD
+/// shows as a short commit hash.
+fn git_branch(dir: &Path) -> Option<String> {
+    let dot = dir
+        .ancestors()
+        .map(|d| d.join(".git"))
+        .find(|p| p.exists())?;
+    let git_dir = if dot.is_file() {
+        let text = std::fs::read_to_string(&dot).ok()?;
+        let target = PathBuf::from(text.trim().strip_prefix("gitdir:")?.trim());
+        dot.parent()?.join(target)
+    } else {
+        dot
+    };
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    match head.strip_prefix("ref: ") {
+        Some(r) => Some(r.strip_prefix("refs/heads/").unwrap_or(r).to_string()),
+        None => head.get(..7).map(str::to_string),
+    }
+}
+
 /// Earlier conversation from the transcript. For a running session only the
 /// part written before it started (the rest is in its snapshot); otherwise all.
 #[tauri::command]
@@ -1120,6 +1175,37 @@ mod tests {
             ..opts()
         });
         assert!(!resumed.contains(&"-w".to_string()));
+    }
+
+    #[test]
+    fn git_branch_reads_head_in_repos_worktrees_and_detached() {
+        let root = std::env::temp_dir().join(format!("mandor-branch-{}", std::process::id()));
+        let repo = root.join("repo");
+        let sub = repo.join("src/deep");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(repo.join(".git/worktrees/wt")).unwrap();
+        std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/feature/x\n").unwrap();
+        assert_eq!(git_branch(&sub).as_deref(), Some("feature/x"));
+
+        let wt = repo.join(".claude/worktrees/wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: ../../../.git/worktrees/wt\n").unwrap();
+        std::fs::write(
+            repo.join(".git/worktrees/wt/HEAD"),
+            "ref: refs/heads/wt-branch\n",
+        )
+        .unwrap();
+        assert_eq!(git_branch(&wt).as_deref(), Some("wt-branch"));
+
+        let abs = repo.join(".git/worktrees/wt");
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", abs.display())).unwrap();
+        std::fs::write(abs.join("HEAD"), "0123456789abcdef\n").unwrap();
+        assert_eq!(git_branch(&wt).as_deref(), Some("0123456"));
+
+        let plain = root.join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        assert_eq!(git_branch(&plain), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

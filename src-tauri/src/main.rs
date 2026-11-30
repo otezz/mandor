@@ -1106,6 +1106,7 @@ fn main() {
             chat::running_chats,
             chat::chat_snapshot,
             chat::chat_history,
+            chat::chat_location,
             set_claude_path,
             list_sessions,
             store::get_store,

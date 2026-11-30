@@ -475,6 +475,9 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
         }
         "running_chats" => to_value(chat::running_chats(chat_state)),
         "chat_snapshot" => to_value(chat::chat_snapshot(chat_state, req_str(&args, "id")?)?),
+        "chat_location" => to_value(
+            chat::chat_location(chat_state, req_str(&args, "id")?, req_str(&args, "cwd")?).await?,
+        ),
         "chat_history" => to_value(
             chat::chat_history(
                 chat_state,

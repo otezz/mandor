@@ -56,6 +56,10 @@ const ICONS = {
   send: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
   attach:
     '<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>',
+  folder:
+    '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  branch:
+    '<path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>',
 };
 
 function icon(name, cls = "chat-icon") {
@@ -672,8 +676,21 @@ export class ChatView {
     box.append(this.attachEl, this.input, bar);
     this.usageEl = h("div", "chat-usage");
     this.usageEl.hidden = true;
+    this.pathEl = h("span", "chat-location-path");
+    this.branchEl = h("span", "chat-location-branch");
+    this.locationEl = h("button", "chat-location");
+    this.locationEl.type = "button";
+    this.locationEl.hidden = true;
+    this.locationEl.append(icon("folder"), this.pathEl, this.branchEl);
+    this.locationEl.addEventListener("click", () =>
+      this.hooks.copy(this.location.cwd),
+    );
+    this.location = { cwd: "", branch: null };
+    this.locationSeq = 0;
+    const footer = h("div", "chat-footer");
+    footer.append(this.locationEl, this.usageEl);
     const compose = h("div", "chat-compose");
-    compose.append(this.suggestEl, box, this.usageEl);
+    compose.append(this.suggestEl, box, footer);
 
     this.root = h("div", "chat-root");
     this.root.append(scrollWrap, this.statusEl, compose);
@@ -682,6 +699,7 @@ export class ChatView {
       if (thumb) this.lightbox(thumb.getAttribute("src"));
     });
     el.append(this.root);
+    this.refreshLocation();
 
     this.input.addEventListener("input", () => {
       this.autosize();
@@ -928,6 +946,30 @@ export class ChatView {
     }
     this.setBusy(snap.busy);
     this.scrollToEnd();
+    this.refreshLocation();
+  }
+
+  // claude can move to another folder (a -w worktree) or switch branches during
+  // a turn, and so can a ! command, so this re-reads after each.
+  refreshLocation() {
+    const seq = ++this.locationSeq;
+    this.hooks
+      .location?.()
+      ?.then((loc) => {
+        if (seq === this.locationSeq && loc) this.showLocation(loc);
+      })
+      .catch(() => {});
+  }
+
+  showLocation({ cwd, branch }) {
+    this.location = { cwd, branch: branch || null };
+    // The leading LRM keeps a path that starts with "/" reading left to right
+    // inside the rtl box, which is there to elide the start, not the end.
+    this.pathEl.textContent = "\u200e" + cwd;
+    this.branchEl.replaceChildren();
+    if (branch) this.branchEl.append(icon("branch"), h("span", null, branch));
+    this.locationEl.title = `${cwd}${branch ? ` (${branch})` : ""}\nClick to copy the path`;
+    this.locationEl.hidden = !cwd;
   }
 
   applyEvents(events) {
@@ -1120,6 +1162,7 @@ export class ChatView {
         if (!history) this.follow = true;
         return this.userMessage(`! ${ev.command}`);
       case "mandor_bash_output":
+        if (!history && !this.replaying) this.refreshLocation();
         return this.bashOutput(ev);
       case "user":
         return this.applyUser(ev);
@@ -1129,6 +1172,7 @@ export class ChatView {
         return this.applyPartial(ev);
       case "result":
         if (!history) this.requestContext();
+        if (!history && !this.replaying) this.refreshLocation();
         return this.applyResult(ev);
       case "rate_limit_event":
         this.usage.windows = {
@@ -1303,6 +1347,7 @@ export class ChatView {
     switch (ev.subtype) {
       case "init":
         this.setBusy(true);
+        if (!this.replaying) this.refreshLocation();
         if (ev.model) this.showModel(ev.model);
         if (ev.permissionMode) this.setMode(ev.permissionMode);
         if (!this.commands.length && Array.isArray(ev.slash_commands))
