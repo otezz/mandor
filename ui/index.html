@@ -1000,6 +1000,23 @@
               </label>
               <label class="set-row">
                 <span class="set-row-text">
+                  <span class="set-label"
+                    >Let sessions close sessions freely</span
+                  >
+                  <span class="set-hint"
+                    >A session's <code>close_session</code> closes other
+                    sessions without asking you first. Working, prompt-waiting
+                    and incognito sessions are still refused.</span
+                  >
+                </span>
+                <input
+                  id="set-close-no-approval"
+                  class="set-switch"
+                  type="checkbox"
+                />
+              </label>
+              <label class="set-row">
+                <span class="set-row-text">
                   <span class="set-label">Suspend idle sessions</span>
                   <span class="set-hint"
                     >Stops an idle session's <code>claude</code> to free memory;

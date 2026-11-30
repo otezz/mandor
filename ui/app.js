@@ -241,6 +241,7 @@ let settings = {
   resumeOnStart: false, // after a full restart, resume all sessions (staggered)
   remoteByDefault: false,
   chatByDefault: true, // new sessions open in chat view; terminal is the fallback
+  closeWithoutApproval: false, // close_session from an agent skips the approval dialog
   suspendIdle: false, // auto-suspend sessions idle this long, freeing their memory
   suspendIdleHours: 3,
   customThemes: [],
@@ -4230,21 +4231,23 @@ const sessionTools = {
     const refusals = running.map(stopRefusal).filter(Boolean);
     if (refusals.length) throw new Error(refusals.join("; "));
     const from = sessions.get(caller)?.name ?? caller;
-    const approved = await askApproval({
-      title:
-        targets.length > 1
-          ? `Close ${targets.length} sessions?`
-          : `Close "${targets[0].name}"?`,
-      text:
-        `Session "${from}" wants to remove these from the sidebar` +
-        (running.length ? `, stopping the running ones` : "") +
-        `. Their conversations stay on disk and can be reopened from Resume.`,
-      items: targets.map((t) =>
-        `${t.name} (${sessionStatus(t)}) ${t.cwd || ""}`.trim(),
-      ),
-      okLabel: "Close",
-      denyLabel: "Keep",
-    });
+    const approved =
+      settings.closeWithoutApproval ||
+      (await askApproval({
+        title:
+          targets.length > 1
+            ? `Close ${targets.length} sessions?`
+            : `Close "${targets[0].name}"?`,
+        text:
+          `Session "${from}" wants to remove these from the sidebar` +
+          (running.length ? `, stopping the running ones` : "") +
+          `. Their conversations stay on disk and can be reopened from Resume.`,
+        items: targets.map((t) =>
+          `${t.name} (${sessionStatus(t)}) ${t.cwd || ""}`.trim(),
+        ),
+        okLabel: "Close",
+        denyLabel: "Keep",
+      }));
     if (!approved)
       throw new Error("the user declined or didn't answer; nothing was closed");
     // Re-checked: one may have been closed or got busy while the user decided.
@@ -6301,6 +6304,8 @@ function openSettings() {
     !!settings.remoteByDefault;
   document.getElementById("set-chat-default").checked =
     !!settings.chatByDefault;
+  document.getElementById("set-close-no-approval").checked =
+    !!settings.closeWithoutApproval;
   setDefCwdLabelText();
   renderSettingsGroups();
   renderSettingsProfiles();
@@ -6519,6 +6524,12 @@ document.getElementById("set-chat-default").addEventListener("change", (e) => {
   settings.chatByDefault = e.target.checked;
   persist();
 });
+document
+  .getElementById("set-close-no-approval")
+  .addEventListener("change", (e) => {
+    settings.closeWithoutApproval = e.target.checked;
+    persist();
+  });
 document.getElementById("set-fontsize").addEventListener("change", (e) => {
   const n = parseInt(e.target.value, 10);
   settings.terminalFontSize = clampFontPt(isNaN(n) ? 11 : n);
