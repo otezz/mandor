@@ -10,6 +10,7 @@ const {
   fitWithin,
   isImageFile,
   lineDiff,
+  messageTime,
   matchCommands,
   toolArg,
   toolIcon,
@@ -202,6 +203,27 @@ describe("classifyUserText", () => {
   });
 });
 
+describe("messageTime", () => {
+  const now = new Date(2026, 10, 30, 18, 0);
+  const at = (...a) => new Date(...a).getTime();
+  const clock = (ms) =>
+    new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  test("today shows only the time", () => {
+    expect(messageTime(at(2026, 10, 30, 9, 5), now)).toBe(
+      clock(at(2026, 10, 30, 9, 5)),
+    );
+  });
+
+  test("an earlier day adds the date, and another year the year", () => {
+    const ms = at(2026, 10, 29, 23, 59);
+    const day = messageTime(ms, now);
+    expect(day.endsWith(`, ${clock(ms)}`)).toBe(true);
+    expect(day).not.toContain("2026");
+    expect(messageTime(at(2025, 10, 30, 9, 5), now)).toContain("2025");
+  });
+});
+
 describe("toolArg", () => {
   test("picks the meaningful field and trims the cwd", () => {
     expect(toolArg("Read", { file_path: "/w/p/src/a.rs" }, "/w/p")).toBe(
@@ -252,6 +274,44 @@ describe("ChatView", () => {
   });
   const partial = (event) => ({ type: "stream_event", event });
   const log = () => view.log;
+
+  test("messages show when they were sent or received", () => {
+    const sent = Date.now();
+    view.applyEvents([
+      { type: "mandor_user", text: "hi", seq: 1, at: sent },
+      partial({ type: "message_start", message: { id: "m1" } }),
+      partial({
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      }),
+    ]);
+    const [user, streamed] = log().children;
+    expect(user.dataset.time).toBe(messageTime(sent));
+    expect(streamed.dataset.time).toBeUndefined();
+    view.applyEvents([
+      assistant("m1", [{ type: "text", text: "yo" }], { seq: 2, at: sent }),
+      { type: "result", seq: 3, at: sent },
+    ]);
+    expect(streamed.dataset.time).toBe(messageTime(sent));
+    expect(view.text()).not.toContain(messageTime(sent));
+  });
+
+  test("history messages use the transcript's timestamps", () => {
+    view.loadHistory([
+      {
+        type: "user",
+        timestamp: "2026-11-30T09:15:00.000Z",
+        message: { content: "hi" },
+      },
+      assistant("m1", [{ type: "text", text: "yo" }]),
+    ]);
+    const [user, reply] = log().children;
+    expect(user.dataset.time).toBe(
+      messageTime(Date.parse("2026-11-30T09:15:00.000Z")),
+    );
+    expect(reply.dataset.time).toBeUndefined();
+  });
 
   test("streamed text is replaced by the final block, not duplicated", () => {
     view.applyEvents([

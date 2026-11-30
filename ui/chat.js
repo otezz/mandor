@@ -215,6 +215,19 @@ export function toolArg(name, input, cwd = "") {
   return v.split("\n")[0];
 }
 
+// When a message was sent or received: just the time today, the date added before.
+export function messageTime(ms, now = new Date()) {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return time;
+  const date = d.toLocaleDateString([], {
+    month: "short",
+    day: "numeric",
+    ...(d.getFullYear() !== now.getFullYear() && { year: "numeric" }),
+  });
+  return `${date}, ${time}`;
+}
+
 export function isImageFile(file) {
   return /^image\//.test(file?.type || "");
 }
@@ -1053,6 +1066,7 @@ export class ChatView {
     }
     if (text) bubble.append(h("div", "chat-bubble-text", text));
     msg.append(bubble);
+    this.stamp(msg);
     const marks = images.map(() => "[image]").join(" ");
     return this.add(msg, `> ${[marks, text].filter(Boolean).join(" ")}`);
   }
@@ -1127,6 +1141,7 @@ export class ChatView {
     const box = el || h("div", "chat-msg assistant chat-md");
     this.setMarkdown(box, text);
     box.dataset.plain = text;
+    this.stamp(box);
     if (!el) this.add(box);
     return box;
   }
@@ -1148,7 +1163,14 @@ export class ChatView {
     return box;
   }
 
+  // Live events carry Mandor's receive time; transcript entries their own.
+  stamp(el) {
+    const ms = this.event?.at ?? Date.parse(this.event?.timestamp);
+    if (ms) el.dataset.time = messageTime(ms);
+  }
+
   apply(ev, history) {
+    this.event = ev;
     switch (ev.type) {
       case "mandor_user":
         if (!history) this.follow = true;
