@@ -693,20 +693,109 @@ describe("ChatView", () => {
     expect(calls).toEqual([["open", "https://e.com/a"]]);
   });
 
+  const menuValues = (picker) =>
+    [...picker.menu.children].map((b) => b.dataset.value);
+
   test("an unlisted permission mode is added once", () => {
     view.setMode("bypassPermissions");
     view.setMode("bypassPermissions");
-    const values = [...view.modeSel.options].map((o) => o.value);
+    const values = menuValues(view.modePicker);
     expect(values.filter((v) => v === "bypassPermissions").length).toBe(1);
-    expect(view.modeSel.value).toBe("bypassPermissions");
+    expect(view.modePicker.label.textContent).toBe("bypassPermissions");
   });
 
   test("auto is a listed permission mode", () => {
-    const options = [...view.modeSel.options];
-    const n = options.length;
+    const n = menuValues(view.modePicker).length;
     view.setMode("auto");
-    expect(view.modeSel.options.length).toBe(n);
-    expect(view.modeSel.selectedOptions[0].textContent).toBe("Auto");
+    expect(menuValues(view.modePicker).length).toBe(n);
+    expect(view.modePicker.label.textContent).toBe("Auto");
+  });
+
+  test("picking a permission mode sends set_permission_mode", () => {
+    view.modePicker.button.click();
+    expect(view.modePicker.menu.hidden).toBe(false);
+    view.modePicker.menu.querySelector('[data-value="plan"]').click();
+    expect(view.modePicker.menu.hidden).toBe(true);
+    expect(view.modePicker.label.textContent).toBe("Plan");
+    expect(calls).toEqual([
+      ["control", { subtype: "set_permission_mode", mode: "plan" }],
+    ]);
+  });
+
+  const MODELS = [
+    {
+      value: "default",
+      displayName: "Default (recommended)",
+      description: "Opus 5.5",
+      resolvedModel: "claude-opus-5-5",
+    },
+    {
+      value: "opus",
+      displayName: "Opus 5.5",
+      resolvedModel: "claude-opus-5-5",
+    },
+    {
+      value: "sonnet",
+      displayName: "Sonnet 5.5",
+      resolvedModel: "claude-sonnet-5-5",
+    },
+  ];
+
+  test("the model menu comes from init and picking sends set_model", () => {
+    view.setInit({ models: MODELS });
+    expect(menuValues(view.modelPicker)).toEqual(["default", "opus", "sonnet"]);
+    expect(view.modelPicker.label.textContent).toBe("Default (recommended)");
+    view.modelPicker.button.click();
+    view.modelPicker.menu.querySelector('[data-value="sonnet"]').click();
+    expect(calls).toEqual([
+      ["control", { subtype: "set_model", model: "sonnet" }],
+    ]);
+    expect(view.modelPicker.label.textContent).toBe("Sonnet 5.5");
+  });
+
+  test("a resolved model id maps to its alias, keeping a matching pick", () => {
+    view.setInit({ models: MODELS });
+    view.applyEvents([
+      { type: "system", subtype: "init", model: "claude-opus-5-5" },
+    ]);
+    expect(view.modelPicker.value).toBe("default");
+    view.applyEvents([
+      {
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: "x",
+          response: { model: "claude-sonnet-5-5" },
+        },
+      },
+    ]);
+    expect(view.modelPicker.value).toBe("sonnet");
+    view.showModel("claude-opus-5-5");
+    expect(view.modelPicker.value).toBe("opus");
+    view.showModel("claude-unknown-1");
+    expect(view.modelPicker.label.textContent).toBe("claude-unknown-1");
+  });
+
+  test("the model passed at open is shown until init names it", () => {
+    const el = document.createElement("div");
+    const v = new ChatView(el, { model: "sonnet", hooks: {} });
+    expect(v.modelPicker.label.textContent).toBe("sonnet");
+    v.setInit({ models: MODELS });
+    expect(v.modelPicker.label.textContent).toBe("Sonnet 5.5");
+    expect(menuValues(v.modelPicker)).toEqual(["default", "opus", "sonnet"]);
+  });
+
+  test("Escape and an outside click close the menu", () => {
+    document.body.append(view.root);
+    view.modelPicker.button.click();
+    view.modelPicker.el.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    expect(view.modelPicker.menu.hidden).toBe(true);
+    view.modelPicker.button.click();
+    document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(view.modelPicker.menu.hidden).toBe(true);
+    view.root.remove();
   });
 
   test("the live init response fills commands and the permission mode", () => {
@@ -724,7 +813,7 @@ describe("ChatView", () => {
       },
     ]);
     expect(log().children.length).toBe(0);
-    expect(view.modeSel.value).toBe("auto");
+    expect(view.modePicker.value).toBe("auto");
     view.input.value = "/re";
     view.input.dispatchEvent(new Event("input"));
     const rows = [...view.suggestEl.children].map((r) => r.dataset.name);

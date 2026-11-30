@@ -2555,6 +2555,7 @@ function attachChat(s) {
   const report = (e) => s.term?.note(`Error: ${e}`, "error");
   s.term = new ChatView(el, {
     cwd: s.cwd,
+    model: s.wantModel,
     hooks: {
       send: (text, images) => chatSend(s, text, images),
       bash: (command) => {

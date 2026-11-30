@@ -45,6 +45,7 @@ const ICONS = {
   bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
   todo: '<path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect x="3" y="4" width="6" height="6" rx="1"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
   send: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
   attach:
     '<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>',
@@ -316,16 +317,100 @@ function toolInputView(name, input) {
   return h("pre", "chat-pre", JSON.stringify(i, null, 2));
 }
 
+// A button with a menu above it. Native <select> popups follow the GTK theme
+// in WebKitGTK, not the CSS, so they can't match the app's theme.
+class ChatPicker {
+  constructor(cls, title, onPick) {
+    this.items = [];
+    this.value = null;
+    this.onPick = onPick;
+    this.el = h("div", `chat-picker ${cls}`);
+    this.button = h("button", "chat-picker-btn");
+    this.button.type = "button";
+    this.button.title = title;
+    this.label = h("span", "chat-picker-label");
+    this.button.append(this.label, icon("chevronDown"));
+    this.menu = h("div", "ns-menu chat-picker-menu");
+    this.menu.hidden = true;
+    this.el.append(this.button, this.menu);
+    this.button.addEventListener("click", () =>
+      this.menu.hidden ? this.open() : this.close(),
+    );
+    this.el.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !this.menu.hidden) {
+        e.stopPropagation();
+        this.close();
+        this.button.focus();
+      }
+    });
+    this.onOutside = (e) => {
+      if (!this.el.contains(e.target)) this.close();
+    };
+  }
+
+  // items: [{ value, label, description? }]
+  setItems(items) {
+    this.items = items;
+    if (this.value != null) this.set(this.value);
+    else this.render();
+  }
+
+  set(value) {
+    if (!this.items.some((i) => i.value === value))
+      this.items = [...this.items, { value, label: value }];
+    this.value = value;
+    this.render();
+  }
+
+  render() {
+    const current = this.items.find((i) => i.value === this.value);
+    this.label.textContent = current ? current.label : "";
+    this.menu.replaceChildren(
+      ...this.items.map((i) => {
+        const b = h(
+          "button",
+          "ns-menu-item" + (i.value === this.value ? " current" : ""),
+        );
+        b.type = "button";
+        b.dataset.value = i.value;
+        b.append(h("span", "ns-mi-name", i.label));
+        if (i.description)
+          b.append(h("span", "chat-picker-desc", i.description));
+        b.addEventListener("click", () => this.pick(i.value));
+        return b;
+      }),
+    );
+  }
+
+  pick(value) {
+    this.close();
+    if (value === this.value) return;
+    this.set(value);
+    this.onPick(value);
+  }
+
+  open() {
+    this.menu.hidden = false;
+    document.addEventListener("mousedown", this.onOutside, true);
+  }
+
+  close() {
+    this.menu.hidden = true;
+    document.removeEventListener("mousedown", this.onOutside, true);
+  }
+}
+
 export class ChatView {
   // hooks: { send(text, images), interrupt(), answer(requestId, response),
   //          control(request), openUrl(url) }
-  constructor(el, { cwd = "", hooks }) {
+  constructor(el, { cwd = "", model = "", hooks }) {
     this.cwd = cwd;
     this.hooks = hooks;
     this.options = {}; // terminal-settings sink (font/theme), unused here
     this.cols = 80;
     this.rows = 24;
     this.commands = [];
+    this.models = [];
     this.sent = [];
     this.sentIndex = -1;
     this.attachments = [];
@@ -348,20 +433,17 @@ export class ChatView {
     this.input.rows = 1;
     this.input.placeholder =
       "Message claude (/ for commands, ! to run a shell command)";
-    this.modeSel = h("select", "chat-mode");
-    this.modeSel.title = "Permission mode";
-    for (const [value, label] of PERMISSION_MODES) {
-      const o = h("option", null, label);
-      o.value = value;
-      this.modeSel.append(o);
-    }
-    this.modeSel.addEventListener("change", () =>
-      this.hooks.control({
-        subtype: "set_permission_mode",
-        mode: this.modeSel.value,
-      }),
+    this.modePicker = new ChatPicker("chat-mode", "Permission mode", (mode) =>
+      this.hooks.control({ subtype: "set_permission_mode", mode }),
     );
-    this.modelEl = h("span", "chat-model");
+    this.modePicker.setItems(
+      PERMISSION_MODES.map(([value, label]) => ({ value, label })),
+    );
+    this.modePicker.set("default");
+    this.modelPicker = new ChatPicker("chat-model", "Model", (model) =>
+      this.hooks.control({ subtype: "set_model", model }),
+    );
+    this.modelPicker.set(model || "default");
     this.attachEl = h("div", "chat-attachments");
     this.attachEl.hidden = true;
     const picker = h("input");
@@ -390,8 +472,8 @@ export class ChatView {
       attachBtn,
       picker,
       h("span", "chat-spacer"),
-      this.modeSel,
-      this.modelEl,
+      this.modePicker.el,
+      this.modelPicker.el,
       sendBtn,
     );
     const box = h("div", "chat-box");
@@ -447,6 +529,8 @@ export class ChatView {
   dispose() {
     clearInterval(this.timer);
     clearTimeout(this.renderTimer);
+    this.modePicker.close();
+    this.modelPicker.close();
     this.root.remove();
   }
 
@@ -491,15 +575,33 @@ export class ChatView {
     if (Array.isArray(init.commands)) this.commands = init.commands;
     if (init.current_permission_mode)
       this.setMode(init.current_permission_mode);
+    if (Array.isArray(init.models)) {
+      this.models = init.models;
+      this.modelPicker.setItems(
+        init.models.map((m) => ({
+          value: m.value,
+          label: m.displayName || m.value,
+          description: m.description,
+        })),
+      );
+    }
   }
 
   setMode(mode) {
-    if (![...this.modeSel.options].some((o) => o.value === mode)) {
-      const o = h("option", null, mode);
-      o.value = mode;
-      this.modeSel.append(o);
-    }
-    this.modeSel.value = mode;
+    this.modePicker.set(mode);
+  }
+
+  // The CLI reports the resolved model id (claude-opus-5-5), which several
+  // aliases can share; keep the current pick if it resolves to that id.
+  showModel(id) {
+    const resolves = (value) =>
+      value === id ||
+      this.models.some((m) => m.value === value && m.resolvedModel === id);
+    if (resolves(this.modelPicker.value)) return;
+    const match =
+      this.models.find((m) => m.value === id) ||
+      this.models.find((m) => m.resolvedModel === id && m.value !== "default");
+    this.modelPicker.set(match ? match.value : id);
   }
 
   setBusy(busy) {
@@ -813,7 +915,7 @@ export class ChatView {
     switch (ev.subtype) {
       case "init":
         this.setBusy(true);
-        if (ev.model) this.modelEl.textContent = ev.model;
+        if (ev.model) this.showModel(ev.model);
         if (ev.permissionMode) this.setMode(ev.permissionMode);
         if (!this.commands.length && Array.isArray(ev.slash_commands))
           this.commands = ev.slash_commands.map((name) => ({ name }));
@@ -843,6 +945,7 @@ export class ChatView {
       return this.setInit(r.response);
     }
     if (r.subtype === "error") this.note(`Error: ${r.error}`, "error");
+    if (typeof r.response?.model === "string") this.showModel(r.response.model);
     const url = r.response?.session_url;
     if (url) {
       const n = this.note("Remote control on: ");

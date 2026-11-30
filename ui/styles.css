@@ -3233,7 +3233,7 @@ details[open] > summary > .chat-chevron {
   padding: 0 8px 8px;
 }
 .chat-attach,
-.chat-mode {
+.chat-picker-btn {
   display: inline-flex;
   align-items: center;
   height: 28px;
@@ -3247,18 +3247,51 @@ details[open] > summary > .chat-chevron {
   font-size: calc(var(--chat-fs) * 0.85);
 }
 .chat-attach:hover,
-.chat-mode:hover {
+.chat-picker-btn:hover,
+.chat-picker-btn:has(+ .chat-picker-menu:not([hidden])) {
   background: var(--chat-hover);
   color: var(--fg);
 }
-.chat-mode option {
-  background: var(--bg-alt);
-  color: var(--fg);
+.chat-picker {
+  position: relative;
+  min-width: 0;
 }
-.chat-model {
-  padding: 0 8px;
-  color: var(--fg-dim);
+.chat-picker-btn {
+  gap: 4px;
+  max-width: 100%;
+}
+.chat-picker-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-picker-btn .chat-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.chat-picker-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+  left: auto;
+  right: 0;
+  width: max-content;
+  min-width: 160px;
+  max-width: min(320px, 80vw);
+  max-height: 360px;
+  z-index: 20;
+}
+.chat-picker-menu[hidden] {
+  display: none;
+}
+.chat-picker-menu .ns-menu-item {
+  font: inherit;
   font-size: calc(var(--chat-fs) * 0.85);
+}
+.chat-picker-desc {
+  display: block;
+  margin-top: 1px;
+  color: var(--fg-dim);
+  font-size: 0.9em;
 }
 .chat-spacer {
   flex: 1;
