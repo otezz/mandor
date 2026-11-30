@@ -746,6 +746,34 @@ describe("ChatView", () => {
     expect(view.text(100)).not.toContain("Copy");
   });
 
+  test("a code block header shows the language and toggles wrapping", () => {
+    // happy-dom's DOMPurify drops the language class.
+    const real = DOMPurify.sanitize;
+    DOMPurify.sanitize = (html) => html;
+    try {
+      view.applyEvents([
+        assistant("m1", [
+          { type: "text", text: "```sh\nls\n```\n\n```\nplain\n```" },
+        ]),
+      ]);
+    } finally {
+      DOMPurify.sanitize = real;
+    }
+    const [sh, plain] = log().querySelectorAll(".chat-code");
+    const lang = (b) => b.querySelector(".chat-code-lang").textContent;
+    expect(lang(sh)).toBe("sh");
+    expect(lang(plain)).toBe("text");
+    const toggle = sh.querySelector(".chat-wrap");
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    toggle.click();
+    expect(sh.classList.contains("nowrap")).toBe(true);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    toggle.click();
+    expect(sh.classList.contains("nowrap")).toBe(false);
+    view.search.findNext("text");
+    expect(view.search.matches("text").length).toBe(0);
+  });
+
   test("a streamed code block keeps its copy button after re-render", async () => {
     view.applyEvents([
       {

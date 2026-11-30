@@ -51,6 +51,7 @@ const ICONS = {
   layers:
     '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
   arrowDown: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+  wrap: '<path d="m16 16-2 2 2 2"/><path d="M3 12h15a3 3 0 1 1 0 6h-4"/><path d="M3 18h7"/><path d="M3 6h18"/>',
   copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   send: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
   attach:
@@ -380,7 +381,7 @@ class ChatSearch {
       NodeFilter.SHOW_TEXT,
       {
         acceptNode: (n) =>
-          n.parentElement.closest("button")
+          n.parentElement.closest("button, .chat-code-head")
             ? NodeFilter.FILTER_REJECT
             : NodeFilter.FILTER_ACCEPT,
       },
@@ -1021,28 +1022,52 @@ export class ChatView {
     );
   }
 
-  // Wraps a <pre> with a copy button; other elements pass through.
-  copyable(el) {
+  // Wraps a <pre> with a copy button; other elements pass through. A code
+  // block gets a header with its language, a wrap toggle and the copy button.
+  copyable(el, code = false) {
     if (el.tagName !== "PRE") return el;
     // A trailing newline selects as a full-width empty line.
     let end = el;
     while (end.lastChild) end = end.lastChild;
     if (end.nodeType === Node.TEXT_NODE) end.data = end.data.replace(/\n$/, "");
+    const button = (cls, name, label, onClick) => {
+      const btn = h("button", cls);
+      btn.type = "button";
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+      btn.append(icon(name));
+      btn.addEventListener("click", onClick);
+      return btn;
+    };
+    const copy = button("chat-copy", "copy", "Copy", () =>
+      this.hooks.copy?.(el.textContent),
+    );
     const wrap = h("div", "chat-copy-wrap");
-    const btn = h("button", "chat-copy");
-    btn.type = "button";
-    btn.title = "Copy";
-    btn.setAttribute("aria-label", "Copy");
-    btn.append(icon("copy"));
-    btn.addEventListener("click", () => this.hooks.copy?.(el.textContent));
     el.replaceWith(wrap);
-    wrap.append(el, btn);
+    if (!code) {
+      wrap.append(el, copy);
+      return wrap;
+    }
+    wrap.classList.add("chat-code");
+    const lang =
+      el.querySelector("code")?.className.match(/language-(\S+)/)?.[1] ||
+      "text";
+    const toggle = button("chat-wrap", "wrap", "Wrap lines", () =>
+      toggle.setAttribute(
+        "aria-pressed",
+        String(!wrap.classList.toggle("nowrap")),
+      ),
+    );
+    toggle.setAttribute("aria-pressed", "true");
+    const head = h("div", "chat-code-head");
+    head.append(h("span", "chat-code-lang", lang), toggle, copy);
+    wrap.append(head, el);
     return wrap;
   }
 
   setMarkdown(el, text) {
     el.innerHTML = markdown(text);
-    for (const pre of el.querySelectorAll("pre")) this.copyable(pre);
+    for (const pre of el.querySelectorAll("pre")) this.copyable(pre, true);
   }
 
   bashOutput(ev) {

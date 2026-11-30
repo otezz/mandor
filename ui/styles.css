@@ -2934,7 +2934,8 @@ img.chat-thumb {
   margin: 0;
   padding-right: 2.6rem;
 }
-.chat-copy {
+.chat-copy,
+.chat-wrap {
   position: absolute;
   top: 6px;
   right: 6px;
@@ -2947,22 +2948,51 @@ img.chat-thumb {
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   border-radius: 6px;
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s;
 }
-.chat-copy-wrap:hover .chat-copy,
-.chat-copy:focus-visible {
-  opacity: 1;
-}
-@media (hover: none) {
-  .chat-copy {
-    opacity: 1;
-  }
-}
-.chat-copy:hover .chat-icon {
+.chat-copy:hover .chat-icon,
+.chat-wrap:hover .chat-icon,
+.chat-wrap[aria-pressed="true"] .chat-icon {
   color: var(--fg);
 }
-.chat-copy .chat-icon svg {
+.chat-code {
+  background: var(--bg-alt);
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 8px;
+}
+.chat-code-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 0.9rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+}
+.chat-code-lang {
+  flex: 1;
+  color: var(--fg-dim);
+  font-size: 0.8em;
+}
+.chat-code .chat-copy,
+.chat-code .chat-wrap {
+  position: static;
+  background: transparent;
+  border-color: transparent;
+}
+.chat-code .chat-copy:hover,
+.chat-code .chat-wrap:hover {
+  border-color: color-mix(in srgb, var(--border) 70%, transparent);
+}
+.chat-copy-wrap.chat-code > pre {
+  background: transparent;
+  border: none;
+  padding-right: 0.9rem;
+}
+.chat-code.nowrap > pre {
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+.chat-copy .chat-icon svg,
+.chat-wrap .chat-icon svg {
   width: 14px;
   height: 14px;
 }
