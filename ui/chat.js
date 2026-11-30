@@ -46,6 +46,7 @@ const ICONS = {
   todo: '<path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect x="3" y="4" width="6" height="6" rx="1"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
   chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   send: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
   attach:
     '<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>',
@@ -72,6 +73,26 @@ export function toolIcon(name) {
 
 function markdown(text) {
   return DOMPurify.sanitize(marked.parse(text || "", { gfm: true }));
+}
+
+// Slash commands matching q, best first: name prefix, then a word in the name
+// starting with q (work-on-jira for "jira"), then substring, then the letters
+// of q in order.
+export function matchCommands(commands, q) {
+  q = q.toLowerCase();
+  const rank = (name) => {
+    if (name.startsWith(q)) return 0;
+    const at = name.indexOf(q);
+    if (at > 0) return /[-_:/ ]/.test(name[at - 1]) ? 1 : 2;
+    let i = 0;
+    for (const ch of name) if (ch === q[i]) i++;
+    return i === q.length ? 3 : -1;
+  };
+  return commands
+    .map((c, i) => ({ c, i, r: rank(c.name.toLowerCase()) }))
+    .filter((x) => x.r >= 0)
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((x) => x.c);
 }
 
 // Line diff of two texts with a few lines of context around the change:
@@ -683,7 +704,30 @@ export class ChatView {
   }
 
   commandOutput(text) {
-    return this.add(h("pre", "chat-pre chat-output", text), text);
+    return this.add(
+      this.copyable(h("pre", "chat-pre chat-output", text)),
+      text,
+    );
+  }
+
+  // Wraps a <pre> with a copy button; other elements pass through.
+  copyable(el) {
+    if (el.tagName !== "PRE") return el;
+    const wrap = h("div", "chat-copy-wrap");
+    const btn = h("button", "chat-copy");
+    btn.type = "button";
+    btn.title = "Copy";
+    btn.setAttribute("aria-label", "Copy");
+    btn.append(icon("copy"));
+    btn.addEventListener("click", () => this.hooks.copy?.(el.textContent));
+    el.replaceWith(wrap);
+    wrap.append(el, btn);
+    return wrap;
+  }
+
+  setMarkdown(el, text) {
+    el.innerHTML = markdown(text);
+    for (const pre of el.querySelectorAll("pre")) this.copyable(pre);
   }
 
   bashOutput(ev) {
@@ -699,7 +743,7 @@ export class ChatView {
 
   assistantText(text, el) {
     const box = el || h("div", "chat-msg assistant chat-md");
-    box.innerHTML = markdown(text);
+    this.setMarkdown(box, text);
     box.dataset.plain = text;
     if (!el) this.add(box);
     return box;
@@ -889,7 +933,7 @@ export class ChatView {
             this.scroller.scrollTop -
             this.scroller.clientHeight <
           80;
-        it.el.innerHTML = markdown(it.text);
+        this.setMarkdown(it.el, it.text);
         if (stick) this.scrollToEnd();
       }
     }, STREAM_RENDER_MS);
@@ -966,7 +1010,7 @@ export class ChatView {
       icon("chevron", "chat-chevron"),
     );
     const body = h("div", "chat-tool-body");
-    body.append(toolInputView(block.name, block.input));
+    body.append(this.copyable(toolInputView(block.name, block.input)));
     const sub = h("div", "chat-tool-sub");
     const result = h("pre", "chat-pre chat-tool-result");
     result.hidden = true;
@@ -1069,7 +1113,7 @@ export class ChatView {
     } else if (r.tool_name === "ExitPlanMode") {
       card.append(h("div", "chat-perm-title", "Ready to implement this plan?"));
       const plan = h("div", "chat-md chat-plan");
-      plan.innerHTML = markdown(input.plan || "");
+      this.setMarkdown(plan, input.plan || "");
       card.append(plan, feedback);
       button("Approve plan", "btn-primary", () =>
         answer({ behavior: "allow", updatedInput: input }),
@@ -1081,7 +1125,7 @@ export class ChatView {
       const name = r.display_name || r.tool_name;
       card.append(h("div", "chat-perm-title", `Allow ${name}?`));
       if (r.description) card.append(h("div", "chat-perm-desc", r.description));
-      card.append(toolInputView(r.tool_name, input));
+      card.append(this.copyable(toolInputView(r.tool_name, input)));
       if (r.blocked_path)
         card.append(
           h("div", "chat-perm-desc", `Outside the project: ${r.blocked_path}`),
@@ -1252,10 +1296,7 @@ export class ChatView {
   updateSuggest() {
     const m = this.input.value.match(/^\/(\S*)$/);
     if (!m) return this.hideSuggest();
-    const q = m[1].toLowerCase();
-    const hits = this.commands
-      .filter((c) => c.name.toLowerCase().startsWith(q))
-      .slice(0, SUGGEST_MAX);
+    const hits = matchCommands(this.commands, m[1]).slice(0, SUGGEST_MAX);
     if (!hits.length) return this.hideSuggest();
     this.suggestEl.replaceChildren(
       ...hits.map((c, i) => {

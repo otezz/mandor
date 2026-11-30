@@ -10,9 +10,41 @@ const {
   fitWithin,
   isImageFile,
   lineDiff,
+  matchCommands,
   toolArg,
   toolIcon,
 } = await import("../ui/chat.js");
+
+describe("matchCommands", () => {
+  const cmds = [
+    "jiraless",
+    "work-on-jira",
+    "plugin:jira-sync",
+    "majira",
+    "just-in-review-again",
+    "compact",
+  ].map((name) => ({ name }));
+  const names = (q) => matchCommands(cmds, q).map((c) => c.name);
+
+  test("ranks prefix, word start, substring, then letters in order", () => {
+    expect(names("jira")).toEqual([
+      "jiraless",
+      "work-on-jira",
+      "plugin:jira-sync",
+      "majira",
+      "just-in-review-again",
+    ]);
+  });
+
+  test("is case-insensitive and drops non-matches", () => {
+    expect(names("WOJ")).toEqual(["work-on-jira"]);
+    expect(names("zzz")).toEqual([]);
+  });
+
+  test("an empty query keeps every command in order", () => {
+    expect(names("")).toEqual(cmds.map((c) => c.name));
+  });
+});
 
 describe("toolIcon", () => {
   test("maps tools to their kind, with fallbacks", () => {
@@ -208,6 +240,7 @@ describe("ChatView", () => {
         answer: (id, r) => calls.push(["answer", id, r]),
         control: (r) => calls.push(["control", r]),
         openUrl: (u) => calls.push(["open", u]),
+        copy: (t) => calls.push(["copy", t]),
       },
     });
   });
@@ -362,7 +395,8 @@ describe("ChatView", () => {
     };
     view.applyEvents([{ type: "control_request", request_id: "r1", request }]);
     const card = log().querySelector(".chat-perm");
-    const buttons = [...card.querySelectorAll("button")];
+    expect(card.querySelectorAll(".chat-copy").length).toBe(1);
+    const buttons = [...card.querySelectorAll("button:not(.chat-copy)")];
     expect(buttons.map((b) => b.textContent)).toEqual([
       "Allow",
       "Always allow",
@@ -654,6 +688,72 @@ describe("ChatView", () => {
     view.setBusy(true);
     esc();
     expect(calls).toEqual([["interrupt"]]);
+  });
+
+  test("slash autocomplete matches a word inside the name", () => {
+    view.setInit({
+      commands: [{ name: "jira-report" }, { name: "work-on-jira" }],
+    });
+    view.input.value = "/work";
+    view.input.dispatchEvent(new Event("input"));
+    expect([...view.suggestEl.children].map((r) => r.dataset.name)).toEqual([
+      "work-on-jira",
+    ]);
+    view.input.value = "/wjira";
+    view.input.dispatchEvent(new Event("input"));
+    view.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+    expect(view.input.value).toBe("/work-on-jira ");
+  });
+
+  test("code blocks, commands and ! output get a copy button", () => {
+    view.applyEvents([
+      assistant("m1", [{ type: "text", text: "Run:\n\n```sh\nls -la\n```" }]),
+      assistant("m2", [
+        {
+          type: "tool_use",
+          id: "t1",
+          name: "Bash",
+          input: { command: "git log" },
+        },
+      ]),
+      { type: "mandor_bash_output", stdout: "out\n", stderr: "", code: 0 },
+    ]);
+    const buttons = [...log().querySelectorAll(".chat-copy")];
+    expect(buttons.length).toBe(3);
+    for (const b of buttons) b.click();
+    expect(calls).toEqual([
+      ["copy", "ls -la\n"],
+      ["copy", "git log"],
+      ["copy", "out"],
+    ]);
+    expect(view.text(100)).not.toContain("Copy");
+  });
+
+  test("a streamed code block keeps its copy button after re-render", async () => {
+    view.applyEvents([
+      {
+        type: "stream_event",
+        event: { type: "message_start", message: { id: "s1" } },
+      },
+      {
+        type: "stream_event",
+        event: {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        },
+      },
+      {
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "Run:\n\n```\nnpm ci\n```" },
+        },
+      },
+    ]);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(log().querySelectorAll(".chat-copy").length).toBe(1);
   });
 
   test("slash autocomplete from the init command list", () => {

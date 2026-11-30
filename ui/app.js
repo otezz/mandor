@@ -2564,6 +2564,7 @@ function attachChat(s) {
       },
       interrupt: () => chatControl(s, { subtype: "interrupt" }).catch(report),
       control: (request) => chatControl(s, request).catch(report),
+      copy: (text) => copyWithFeedback(text),
       answer: (requestId, response) =>
         invoke("chat_permission", { id: s.id, requestId, response }).catch(
           report,

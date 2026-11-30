@@ -2795,6 +2795,48 @@ body.remote .window {
 .chat-md td:first-child {
   padding-inline-start: 0;
 }
+.chat-md .chat-copy-wrap {
+  margin: 0.65rem 0;
+}
+.chat-copy-wrap {
+  position: relative;
+}
+.chat-copy-wrap > pre {
+  margin: 0;
+  padding-right: 2.6rem;
+}
+.chat-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: var(--bg-alt);
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.chat-copy-wrap:hover .chat-copy,
+.chat-copy:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .chat-copy {
+    opacity: 1;
+  }
+}
+.chat-copy:hover .chat-icon {
+  color: var(--fg);
+}
+.chat-copy .chat-icon svg {
+  width: 14px;
+  height: 14px;
+}
 .chat-output {
   max-height: 20rem;
   overflow: auto;
