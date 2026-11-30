@@ -7,6 +7,12 @@ const DIFF_MAX_CELLS = 200_000;
 const WRITE_PREVIEW_LINES = 400;
 const STREAM_RENDER_MS = 80;
 const SUGGEST_MAX = 8;
+// The API's limits are 5 MB of base64 and 8000 px per image, and it scales
+// anything over ~1568 px down anyway.
+const IMAGE_MAX_EDGE = 2000;
+const IMAGE_MAX_BYTES = 3_700_000;
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const THUMB_EDGE = 240;
 
 const PERMISSION_MODES = [
   ["default", "Ask"],
@@ -128,6 +134,87 @@ export function toolArg(name, input, cwd = "") {
   return v.split("\n")[0];
 }
 
+export function isImageFile(file) {
+  return /^image\//.test(file?.type || "");
+}
+
+// The size to draw an image at so its longest edge is at most `max`.
+export function fitWithin(width, height, max) {
+  const scale = Math.min(1, max / Math.max(width, height, 1));
+  return [
+    Math.max(1, Math.round(width * scale)),
+    Math.max(1, Math.round(height * scale)),
+  ];
+}
+
+function readDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+function loadImage(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("not a readable image"));
+    img.src = url;
+  });
+}
+
+function drawTo(img, max, type, quality) {
+  const [w, hgt] = fitWithin(img.naturalWidth, img.naturalHeight, max);
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = hgt;
+  canvas.getContext("2d").drawImage(img, 0, 0, w, hgt);
+  return new Promise((resolve, reject) =>
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error("couldn't encode image"))),
+      type,
+      quality,
+    ),
+  );
+}
+
+// A pasted/dropped image as the API takes it, re-encoded only when it is too
+// big or in a type the API doesn't accept, plus a small preview.
+async function prepareImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImage(url);
+    let blob = file;
+    const tooBig =
+      file.size > IMAGE_MAX_BYTES ||
+      Math.max(img.naturalWidth, img.naturalHeight) > IMAGE_MAX_EDGE;
+    if (tooBig || !IMAGE_TYPES.includes(file.type)) {
+      blob = await drawTo(img, IMAGE_MAX_EDGE, "image/png");
+      if (blob.size > IMAGE_MAX_BYTES)
+        blob = await drawTo(img, IMAGE_MAX_EDGE, "image/jpeg", 0.85);
+    }
+    const data = (await readDataUrl(blob)).split(",")[1];
+    const thumb = await readDataUrl(
+      await drawTo(img, THUMB_EDGE, "image/jpeg", 0.75),
+    );
+    return { media_type: blob.type, data, thumb };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function imageThumb(src) {
+  if (typeof src === "string" && src.startsWith("data:image/")) {
+    const img = h("img", "chat-thumb");
+    img.src = src;
+    img.alt = "Image";
+    return img;
+  }
+  return h("span", "chat-thumb chat-thumb-none", "Image");
+}
+
 function toolResultText(content) {
   if (typeof content === "string") return content;
   if (Array.isArray(content))
@@ -181,7 +268,7 @@ function toolInputView(name, input) {
 }
 
 export class ChatView {
-  // hooks: { send(text), interrupt(), answer(requestId, response),
+  // hooks: { send(text, images), interrupt(), answer(requestId, response),
   //          control(request), openUrl(url) }
   constructor(el, { cwd = "", hooks }) {
     this.cwd = cwd;
@@ -192,6 +279,7 @@ export class ChatView {
     this.commands = [];
     this.sent = [];
     this.sentIndex = -1;
+    this.attachments = [];
 
     this.scroller = h("div", "chat-scroll");
     this.log = h("div", "chat-log");
@@ -223,13 +311,35 @@ export class ChatView {
       }),
     );
     this.modelEl = h("span", "chat-model");
+    this.attachEl = h("div", "chat-attachments");
+    this.attachEl.hidden = true;
+    const picker = h("input");
+    picker.type = "file";
+    picker.accept = IMAGE_TYPES.join(",");
+    picker.multiple = true;
+    picker.hidden = true;
+    picker.addEventListener("change", () => {
+      this.addImages(picker.files);
+      picker.value = "";
+    });
+    const attachBtn = h("button", "chat-attach", "Image");
+    attachBtn.type = "button";
+    attachBtn.title = "Attach images (or paste them)";
+    attachBtn.addEventListener("click", () => picker.click());
     const sendBtn = h("button", "chat-send", "Send");
     sendBtn.type = "button";
     sendBtn.addEventListener("click", () => this.submit());
     const bar = h("div", "chat-compose-bar");
-    bar.append(this.modeSel, this.modelEl, h("span", "chat-spacer"), sendBtn);
+    bar.append(
+      this.modeSel,
+      this.modelEl,
+      h("span", "chat-spacer"),
+      attachBtn,
+      picker,
+      sendBtn,
+    );
     const compose = h("div", "chat-compose");
-    compose.append(this.suggestEl, this.input, bar);
+    compose.append(this.suggestEl, this.attachEl, this.input, bar);
 
     this.root = h("div", "chat-root");
     this.root.append(this.scroller, this.statusEl, compose);
@@ -240,6 +350,18 @@ export class ChatView {
       this.updateSuggest();
     });
     this.input.addEventListener("keydown", (e) => this.onKey(e));
+    this.input.addEventListener("paste", (e) => {
+      const data = e.clipboardData;
+      let files = [...(data?.files || [])];
+      if (!files.length)
+        files = [...(data?.items || [])]
+          .filter((i) => i.kind === "file")
+          .map((i) => i.getAsFile())
+          .filter(Boolean);
+      if (!files.some(isImageFile)) return;
+      e.preventDefault();
+      this.addImages(files);
+    });
     this.log.addEventListener("click", (e) => {
       const a = e.target.closest("a[href]");
       if (!a) return;
@@ -384,10 +506,20 @@ export class ChatView {
     return this.add(h("div", `chat-note ${cls}`.trim(), text));
   }
 
-  userMessage(text) {
+  // `images`: a preview data URL per attached image, or null when there is
+  // none to show (images from the transcript aren't kept).
+  userMessage(text, images = []) {
     const msg = h("div", "chat-msg user");
-    msg.append(h("div", "chat-bubble", text));
-    return this.add(msg, `> ${text}`);
+    const bubble = h("div", "chat-bubble");
+    if (images.length) {
+      const row = h("div", "chat-thumbs");
+      row.append(...images.map(imageThumb));
+      bubble.append(row);
+    }
+    if (text) bubble.append(h("div", "chat-bubble-text", text));
+    msg.append(bubble);
+    const marks = images.map(() => "[image]").join(" ");
+    return this.add(msg, `> ${[marks, text].filter(Boolean).join(" ")}`);
   }
 
   commandOutput(text) {
@@ -421,7 +553,10 @@ export class ChatView {
       case "mandor_user":
         this.busySince = null;
         this.setBusy(true);
-        return this.userMessage(ev.text);
+        return this.userMessage(
+          ev.text,
+          Array.isArray(ev.images) ? ev.images : [],
+        );
       case "user":
         return this.applyUser(ev);
       case "assistant":
@@ -459,11 +594,21 @@ export class ChatView {
     if (ev.isSynthetic && typeof content === "string") return;
     const parent = ev.parent_tool_use_id;
     if (Array.isArray(content)) {
+      const images = parent ? [] : content.filter((b) => b.type === "image");
+      const typed = [];
       for (const block of content) {
         if (block.type === "tool_result") this.toolResult(block);
-        else if (block.type === "text" && !parent) this.userText(block.text);
-        else if (block.type === "image" && !parent) this.userMessage("[image]");
+        else if (block.type === "text" && !parent) {
+          const c = classifyUserText(block.text);
+          if (images.length && c.kind === "text") typed.push(c.text);
+          else this.userText(block.text);
+        }
       }
+      if (images.length)
+        this.userMessage(
+          typed.join("\n"),
+          images.map(() => null),
+        );
       return;
     }
     if (typeof content === "string" && !parent) this.userText(content);
@@ -800,9 +945,52 @@ export class ChatView {
     this.input.style.height = `${Math.min(this.input.scrollHeight + border, 240)}px`;
   }
 
-  submit() {
+  // Take image files as attachments; returns the files that aren't images.
+  addImages(files) {
+    const rest = [];
+    for (const file of [...files]) {
+      if (!isImageFile(file)) {
+        rest.push(file);
+        continue;
+      }
+      const chip = h("div", "chat-attachment pending");
+      const remove = h("button", "chat-attachment-remove", "×");
+      remove.type = "button";
+      remove.title = "Remove";
+      chip.append(remove);
+      const att = { chip, ready: prepareImage(file) };
+      remove.addEventListener("click", () => this.dropAttachment(att));
+      this.attachments.push(att);
+      this.attachEl.append(chip);
+      att.ready.then(
+        (img) => {
+          chip.classList.remove("pending");
+          chip.prepend(imageThumb(img.thumb));
+        },
+        (e) => {
+          this.dropAttachment(att);
+          this.note(
+            `Couldn't attach ${file.name || "the image"}: ${e?.message || e}`,
+            "error",
+          );
+        },
+      );
+    }
+    this.attachEl.hidden = !this.attachments.length;
+    if (rest.length < files.length) this.input.focus();
+    return rest;
+  }
+
+  dropAttachment(att) {
+    this.attachments = this.attachments.filter((a) => a !== att);
+    att.chip.remove();
+    this.attachEl.hidden = !this.attachments.length;
+  }
+
+  async submit() {
     const text = this.input.value.trim();
-    if (!text || this.ended) return;
+    const pending = this.attachments;
+    if ((!text && !pending.length) || this.ended) return;
     this.hideSuggest();
     if (/^\/clear(\s|$)/.test(text)) {
       this.note(
@@ -812,9 +1000,18 @@ export class ChatView {
     }
     this.input.value = "";
     this.autosize();
-    this.sent.push(text);
+    this.attachments = [];
+    this.attachEl.replaceChildren();
+    this.attachEl.hidden = true;
+    if (text) this.sent.push(text);
     this.sentIndex = -1;
-    this.hooks.send(text);
+    if (!pending.length) return this.hooks.send(text, []);
+    const settled = await Promise.allSettled(pending.map((a) => a.ready));
+    const images = settled
+      .filter((r) => r.status === "fulfilled")
+      .map((r) => r.value);
+    if (!text && !images.length) return;
+    this.hooks.send(text, images);
   }
 
   onKey(e) {

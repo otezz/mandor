@@ -2537,10 +2537,10 @@ function chatControl(s, request) {
   return invoke("chat_control", { id: s.id, request });
 }
 
-function chatSend(s, text) {
+function chatSend(s, text, images) {
   if (!s.live) return s.term?.note("Session isn't running.", "error");
   s.lastActivityMs = Date.now();
-  invoke("chat_send", { id: s.id, text }).catch((e) =>
+  invoke("chat_send", { id: s.id, text, images }).catch((e) =>
     s.term?.note(`Couldn't send: ${e}`, "error"),
   );
 }
@@ -2556,7 +2556,7 @@ function attachChat(s) {
   s.term = new ChatView(el, {
     cwd: s.cwd,
     hooks: {
-      send: (text) => chatSend(s, text),
+      send: (text, images) => chatSend(s, text, images),
       interrupt: () => chatControl(s, { subtype: "interrupt" }).catch(report),
       control: (request) => chatControl(s, request).catch(report),
       answer: (requestId, response) =>
@@ -5132,6 +5132,11 @@ appWindow.onDragDropEvent((event) => {
   dropOverlay.hidden = true; // drop / leave / cancel
   if (p.type !== "drop" || !Array.isArray(p.paths) || !p.paths.length) return;
   if (!activeId) return;
+  const s = sessions.get(activeId);
+  if (s?.kind === "chat") {
+    s.term?.paste(pathsToTerminalText(p.paths));
+    return;
+  }
   invoke("write_pty", {
     id: activeId,
     data: pathsToTerminalText(p.paths),
@@ -5183,6 +5188,14 @@ async function uploadAndInsert(fileList) {
   }
   if (failures.length) showToast(failures.join("; "), true, 6000);
   else showToast(`Added ${paths.length} file${paths.length > 1 ? "s" : ""}`);
+}
+
+// A chat view attaches images itself; everything else uploads as a path.
+function uploadOrAttach(fileList) {
+  const s = sessions.get(activeId);
+  const rest =
+    s?.kind === "chat" && s.term ? s.term.addImages(fileList) : [...fileList];
+  if (rest.length) uploadAndInsert(rest);
 }
 
 // A phone has no way to paste into the terminal: xterm's input is an off-screen
@@ -5377,7 +5390,7 @@ if (IS_REMOTE) {
   uploadBtn.hidden = false;
   uploadBtn.addEventListener("click", () => uploadInput.click());
   uploadInput.addEventListener("change", () => {
-    uploadAndInsert(uploadInput.files);
+    uploadOrAttach(uploadInput.files);
     uploadInput.value = "";
   });
 
@@ -5389,7 +5402,7 @@ if (IS_REMOTE) {
       if (!e.clipboardData?.files.length) return;
       e.preventDefault();
       e.stopPropagation();
-      uploadAndInsert(e.clipboardData.files);
+      uploadOrAttach(e.clipboardData.files);
     },
     true,
   );
@@ -5407,7 +5420,7 @@ if (IS_REMOTE) {
     if (!hasFiles(e)) return;
     e.preventDefault();
     dropOverlay.hidden = true;
-    uploadAndInsert(e.dataTransfer.files);
+    uploadOrAttach(e.dataTransfer.files);
   });
 }
 

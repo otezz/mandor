@@ -74,7 +74,11 @@ async fn run(app: AppHandle, config: RemoteConfig) -> Result<(), String> {
     let token = config.token.trim().to_string();
     let router = crate::webeditor::mount(Router::new(), editor_proxy)
         .route("/ws", get(ws_handler))
-        .route("/api/invoke/{command}", post(invoke_handler))
+        // Above the 2 MB default: a chat message can carry pasted images.
+        .route(
+            "/api/invoke/{command}",
+            post(invoke_handler).layer(DefaultBodyLimit::max(MAX_INVOKE_BYTES)),
+        )
         .route("/api/upload", upload_route())
         .fallback(get(asset_handler))
         .layer(axum::middleware::from_fn(move |req, next| {
@@ -169,6 +173,7 @@ async fn asset_handler(uri: axum::http::Uri) -> Response {
 // --- file uploads: browser paste / drop / picker -> a path claude can read ---
 
 const MAX_UPLOAD_BYTES: usize = 50 * 1024 * 1024;
+const MAX_INVOKE_BYTES: usize = 32 * 1024 * 1024;
 const UPLOAD_RETENTION: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 fn uploads_dir() -> Option<PathBuf> {
@@ -426,6 +431,11 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
                 app.clone(),
                 req_str(&args, "id")?,
                 req_str(&args, "text")?,
+                args.get("images")
+                    .filter(|v| !v.is_null())
+                    .map(|v| serde_json::from_value(v.clone()))
+                    .transpose()
+                    .map_err(|e| format!("images: {e}"))?,
             )?;
             Ok(Value::Null)
         }

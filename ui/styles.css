@@ -2622,6 +2622,27 @@ body.remote .window {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.chat-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chat-thumbs + .chat-bubble-text {
+  margin-top: 6px;
+}
+.chat-thumb {
+  display: block;
+  max-width: 160px;
+  max-height: 120px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+.chat-thumb-none {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  color: var(--fg-dim);
+  font-size: calc(var(--chat-fs) * 0.85);
+}
 .chat-md {
   overflow-wrap: anywhere;
 }
@@ -2960,6 +2981,67 @@ body.remote .window {
 }
 .chat-input:focus {
   border-color: var(--accent);
+}
+.chat-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  padding: 6px 6px 0;
+}
+.chat-attachments[hidden] {
+  display: none;
+}
+.chat-attachments:not([hidden]) + .chat-input {
+  border-top: none;
+  border-radius: 0;
+}
+.chat-attachment {
+  position: relative;
+  min-width: 48px;
+  height: 48px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.chat-attachment.pending {
+  animation: chat-pulse 1.2s ease-in-out infinite;
+}
+.chat-attachment .chat-thumb {
+  height: 48px;
+  max-height: none;
+  max-width: 96px;
+  border-radius: 0;
+}
+.chat-attachment-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  line-height: 18px;
+  cursor: pointer;
+}
+.chat-attach {
+  background: transparent;
+  color: var(--fg-dim);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 10px;
+  cursor: pointer;
+  font: inherit;
+  font-size: calc(var(--chat-fs) * 0.85);
+}
+.chat-attach:hover {
+  color: var(--fg);
 }
 .chat-compose-bar {
   display: flex;

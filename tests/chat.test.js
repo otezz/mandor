@@ -4,8 +4,31 @@ import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 GlobalRegistrator.register();
 globalThis.marked = (await import("marked")).marked;
 globalThis.DOMPurify = (await import("dompurify")).default;
-const { ChatView, classifyUserText, lineDiff, toolArg } =
-  await import("../ui/chat.js");
+const {
+  ChatView,
+  classifyUserText,
+  fitWithin,
+  isImageFile,
+  lineDiff,
+  toolArg,
+} = await import("../ui/chat.js");
+
+describe("image helpers", () => {
+  test("fitWithin scales the longest edge down, never up", () => {
+    expect(fitWithin(4000, 2000, 2000)).toEqual([2000, 1000]);
+    expect(fitWithin(1000, 3000, 1500)).toEqual([500, 1500]);
+    expect(fitWithin(800, 600, 2000)).toEqual([800, 600]);
+    expect(fitWithin(5000, 1, 100)).toEqual([100, 1]);
+    expect(fitWithin(0, 0, 100)).toEqual([1, 1]);
+  });
+
+  test("isImageFile goes by MIME type", () => {
+    expect(isImageFile({ type: "image/png" })).toBe(true);
+    expect(isImageFile({ type: "application/pdf" })).toBe(false);
+    expect(isImageFile({ type: "" })).toBe(false);
+    expect(isImageFile(null)).toBe(false);
+  });
+});
 
 describe("lineDiff", () => {
   test("marks a changed line with context around it", () => {
@@ -152,7 +175,8 @@ describe("ChatView", () => {
     view = new ChatView(host, {
       cwd: "/w",
       hooks: {
-        send: (t) => calls.push(["send", t]),
+        send: (t, images) =>
+          calls.push(images?.length ? ["send", t, images] : ["send", t]),
         interrupt: () => calls.push(["interrupt"]),
         answer: (id, r) => calls.push(["answer", id, r]),
         control: (r) => calls.push(["control", r]),
@@ -439,6 +463,98 @@ describe("ChatView", () => {
     key("Enter");
     expect(calls.length).toBe(1);
     expect(log().textContent).toContain("/clear isn't supported");
+  });
+
+  const fakeAttachment = (ready) => {
+    const chip = document.createElement("div");
+    view.attachEl.append(chip);
+    view.attachEl.hidden = false;
+    const att = { chip, ready };
+    view.attachments.push(att);
+    return att;
+  };
+  const img = {
+    media_type: "image/png",
+    data: "QUJD",
+    thumb: "data:image/jpeg;base64,QUJD",
+  };
+
+  test("compose: images send with the text, and alone", async () => {
+    fakeAttachment(Promise.resolve(img));
+    view.input.value = "what is this";
+    await view.submit();
+    expect(calls).toEqual([["send", "what is this", [img]]]);
+    expect(view.attachments).toEqual([]);
+    expect(view.attachEl.hidden).toBe(true);
+    expect(view.attachEl.children.length).toBe(0);
+
+    fakeAttachment(Promise.resolve(img));
+    await view.submit();
+    expect(calls[1]).toEqual(["send", "", [img]]);
+    expect(view.sent).toEqual(["what is this"]);
+  });
+
+  test("compose: nothing is sent when every image failed and there's no text", async () => {
+    const failed = Promise.reject(new Error("bad"));
+    failed.catch(() => {});
+    fakeAttachment(failed);
+    await view.submit();
+    expect(calls).toEqual([]);
+    await view.submit(); // empty compose: no-op
+    expect(calls).toEqual([]);
+  });
+
+  test("a removed attachment isn't sent", async () => {
+    const att = fakeAttachment(Promise.resolve(img));
+    view.dropAttachment(att);
+    expect(view.attachEl.hidden).toBe(true);
+    view.input.value = "hi";
+    await view.submit();
+    expect(calls).toEqual([["send", "hi"]]);
+  });
+
+  test("addImages hands back files that aren't images", () => {
+    const pdf = new File(["x"], "a.pdf", { type: "application/pdf" });
+    expect(view.addImages([pdf])).toEqual([pdf]);
+    expect(view.attachments.length).toBe(0);
+    expect(view.attachEl.hidden).toBe(true);
+  });
+
+  test("user message shows image previews; transcript images get a placeholder", () => {
+    view.applyEvents([
+      { type: "mandor_user", text: "look", images: [img.thumb, null] },
+    ]);
+    const bubble = log().querySelector(".chat-bubble");
+    expect(bubble.querySelector("img.chat-thumb").src).toBe(img.thumb);
+    expect(bubble.querySelector(".chat-thumb-none").textContent).toBe("Image");
+    expect(bubble.querySelector(".chat-bubble-text").textContent).toBe("look");
+    expect(view.text(5)).toBe("> [image] [image] look");
+
+    view.reset();
+    view.loadHistory([
+      {
+        type: "user",
+        message: {
+          content: [
+            { type: "image" },
+            { type: "image" },
+            { type: "text", text: "two shots" },
+          ],
+        },
+      },
+    ]);
+    const msgs = log().querySelectorAll(".chat-msg.user");
+    expect(msgs.length).toBe(1);
+    expect(msgs[0].querySelectorAll(".chat-thumb-none").length).toBe(2);
+    expect(msgs[0].textContent).toContain("two shots");
+  });
+
+  test("a preview that isn't an image data URL isn't loaded", () => {
+    view.applyEvents([
+      { type: "mandor_user", text: "", images: ["https://example.com/x.png"] },
+    ]);
+    expect(log().querySelector("img")).toBeNull();
+    expect(log().querySelector(".chat-thumb-none")).not.toBeNull();
   });
 
   test("Escape interrupts only while busy", () => {

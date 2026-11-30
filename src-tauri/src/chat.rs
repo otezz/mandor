@@ -20,7 +20,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, State};
 
@@ -221,7 +221,14 @@ fn trim_event(mut ev: Value) -> Value {
         .pointer_mut("/message/content")
         .and_then(Value::as_array_mut);
     for block in blocks.into_iter().flatten() {
-        if block.get("type").and_then(Value::as_str) != Some("tool_result") {
+        let kind = block.get("type").and_then(Value::as_str);
+        if kind == Some("image") {
+            if let Some(b) = block.as_object_mut() {
+                b.remove("source");
+            }
+            continue;
+        }
+        if kind != Some("tool_result") {
             continue;
         }
         match block.get_mut("content") {
@@ -508,7 +515,7 @@ pub fn open_chat(
     );
 
     if let Some(p) = prompt.filter(|p| resume.is_none() && !p.trim().is_empty()) {
-        chat_send(state, app, id, p)?;
+        chat_send(state, app, id, p, None)?;
     }
     Ok(())
 }
@@ -523,28 +530,64 @@ fn with_session<T>(
     f(session)
 }
 
+#[derive(Deserialize)]
+pub struct ChatImage {
+    pub media_type: String,
+    pub data: String,
+    /// A small preview for the message bubble; the full image stays out of
+    /// the event log so snapshots stay light.
+    #[serde(default)]
+    pub thumb: Option<String>,
+}
+
+const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/// A user turn: plain text, or image blocks followed by the text when there
+/// are attachments.
+fn user_content(text: &str, images: &[ChatImage]) -> Result<Value, String> {
+    if images.is_empty() {
+        return Ok(json!(text));
+    }
+    let mut blocks = Vec::with_capacity(images.len() + 1);
+    for img in images {
+        if !IMAGE_TYPES.contains(&img.media_type.as_str()) {
+            return Err(format!("unsupported image type {}", img.media_type));
+        }
+        blocks.push(json!({"type": "image", "source": {
+            "type": "base64", "media_type": img.media_type, "data": img.data}}));
+    }
+    if !text.trim().is_empty() {
+        blocks.push(json!({"type": "text", "text": text}));
+    }
+    Ok(Value::Array(blocks))
+}
+
 #[tauri::command]
 pub fn chat_send(
     state: State<ChatState>,
     app: AppHandle,
     id: String,
     text: String,
+    images: Option<Vec<ChatImage>>,
 ) -> Result<(), String> {
+    let images = images.unwrap_or_default();
+    let content = user_content(&text, &images)?;
     let shared = with_session(&state, &id, |s| {
         write_line(
             &mut s.stdin,
-            &json!({"type": "user", "message": {"role": "user", "content": text}}),
+            &json!({"type": "user", "message": {"role": "user", "content": content}}),
         )?;
         Ok(s.shared.clone())
     })?;
     if let Ok(mut sh) = shared.lock() {
         sh.busy = true;
     }
+    let thumbs: Vec<_> = images.iter().map(|i| i.thumb.clone()).collect();
     publish_local(
         &app,
         &id,
         &shared,
-        json!({"type": "mandor_user", "text": text, "at": now_ms()}),
+        json!({"type": "mandor_user", "text": text, "images": thumbs, "at": now_ms()}),
     );
     Ok(())
 }
@@ -684,6 +727,43 @@ mod tests {
         args.windows(2).any(|w| w[0] == flag && w[1] == value)
     }
 
+    fn img(media_type: &str) -> ChatImage {
+        ChatImage {
+            media_type: media_type.into(),
+            data: "QUJD".into(),
+            thumb: None,
+        }
+    }
+
+    #[test]
+    fn text_only_turn_stays_a_string() {
+        assert_eq!(user_content("hi", &[]).unwrap(), json!("hi"));
+    }
+
+    #[test]
+    fn images_come_before_the_text() {
+        let c = user_content("what is this", &[img("image/png")]).unwrap();
+        assert_eq!(
+            c,
+            json!([
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "QUJD"}},
+                {"type": "text", "text": "what is this"}
+            ])
+        );
+    }
+
+    #[test]
+    fn image_without_text_has_no_empty_text_block() {
+        let c = user_content("  ", &[img("image/jpeg"), img("image/webp")]).unwrap();
+        assert_eq!(c.as_array().unwrap().len(), 2);
+        assert!(c.as_array().unwrap().iter().all(|b| b["type"] == "image"));
+    }
+
+    #[test]
+    fn unsupported_image_type_is_refused() {
+        assert!(user_content("x", &[img("image/svg+xml")]).is_err());
+    }
+
     #[test]
     fn args_always_use_stream_json_and_stdio_permissions() {
         let args = build_args(&opts());
@@ -747,8 +827,13 @@ mod tests {
                 {"type": "tool_result", "content": [
                     {"type": "text", "text": "short"},
                     {"type": "image", "source": {"data": "AAAA"}}]},
-                {"type": "text", "text": big}]}});
+                {"type": "text", "text": big},
+                {"type": "image", "source": {"data": "BBBB"}}]}});
         let out = trim_event(ev);
+        assert_eq!(
+            out.pointer("/message/content/3").unwrap(),
+            &json!({"type": "image"})
+        );
         assert!(out.get("tool_use_result").is_none());
         let first = out.pointer("/message/content/0/content").unwrap();
         let first = first.as_str().unwrap();
