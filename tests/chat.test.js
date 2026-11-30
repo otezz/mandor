@@ -565,6 +565,22 @@ describe("ChatView", () => {
     expect(calls).toEqual([]);
   });
 
+  test("autosize keeps the box height while measuring and the input's scroll", () => {
+    const box = view.input.parentElement;
+    let heldDuringMeasure;
+    Object.defineProperty(view.input, "scrollHeight", {
+      get: () => ((heldDuringMeasure = box.style.minHeight), 400),
+      configurable: true,
+    });
+    view.input.scrollTop = 120;
+    view.input.value = "many\nlines";
+    view.autosize();
+    expect(heldDuringMeasure).not.toBe("");
+    expect(box.style.minHeight).toBe("");
+    expect(view.input.style.height).toBe("240px");
+    expect(view.input.scrollTop).toBe(120);
+  });
+
   test("compose: ! runs a shell command and keeps the attachments", async () => {
     const att = fakeAttachment(Promise.resolve(img));
     view.input.value = "!  git status ";
@@ -898,6 +914,17 @@ describe("ChatView", () => {
       grow();
       expect(view.follow).toBe(false);
       expect(top).toBe(1300);
+    });
+
+    test("a shrinking log keeps its end in view only while following", () => {
+      height += 200;
+      view.keepEnd(); // e.g. the composer grew
+      expect(top).toBe(height - 500);
+      top -= 300;
+      fire();
+      const kept = top;
+      view.keepEnd();
+      expect(top).toBe(kept);
     });
 
     test("the scroll-to-bottom button shows only away from the bottom", () => {

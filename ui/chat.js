@@ -494,6 +494,13 @@ export class ChatView {
     this.toBottom.addEventListener("click", () => this.scrollToEnd());
     const scrollWrap = h("div", "chat-scroll-wrap");
     scrollWrap.append(this.scroller, this.toBottom);
+    // The composer growing (typing, attachments) shrinks the scroller without
+    // moving its scrollTop, which would hide the end of the log.
+    this.resizeObserver =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver(() => this.keepEnd())
+        : null;
+    this.resizeObserver?.observe(this.scroller);
 
     this.statusEl = h("div", "chat-status");
     this.statusText = h("span", "chat-status-text");
@@ -644,6 +651,7 @@ export class ChatView {
   }
 
   dispose() {
+    this.resizeObserver?.disconnect();
     clearInterval(this.timer);
     clearTimeout(this.renderTimer);
     this.modePicker.close();
@@ -853,6 +861,11 @@ export class ChatView {
     this.follow = true;
     this.scroller.scrollTop = this.scroller.scrollHeight;
     this.autoTop = this.scroller.scrollTop;
+  }
+
+  keepEnd() {
+    if (this.follow) this.scrollToEnd();
+    this.showToBottom();
   }
 
   add(el, plain) {
@@ -1387,11 +1400,19 @@ export class ChatView {
 
   autosize() {
     this.input.classList.toggle("bash", this.input.value.startsWith("!"));
+    // Measuring collapses the textarea for a moment; hold the box's height
+    // so the log doesn't grow and get its scroll position clamped, and keep
+    // the textarea's own scroll position.
+    const box = this.input.parentElement;
+    const { scrollTop } = this.input;
+    box.style.minHeight = `${box.offsetHeight}px`;
     this.input.style.height = "auto";
     const border = this.input.offsetHeight - this.input.clientHeight;
     const height = this.input.scrollHeight + border;
     this.input.style.height = `${Math.min(height, 240)}px`;
     this.input.style.overflowY = height > 240 ? "auto" : "hidden";
+    box.style.minHeight = "";
+    this.input.scrollTop = scrollTop;
   }
 
   // Take image files as attachments; returns the files that aren't images.
