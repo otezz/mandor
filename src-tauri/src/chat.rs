@@ -302,6 +302,9 @@ fn read_history(path: &Path, until: Option<u64>) -> Vec<Value> {
             continue;
         }
         let mut slim = json!({ "type": kind, "message": entry.get("message") });
+        if let Some(ts) = entry.get("timestamp").filter(|t| t.is_string()) {
+            slim["timestamp"] = ts.clone();
+        }
         for flag in ["isMeta", "isCompactSummary"] {
             if entry.get(flag).and_then(Value::as_bool) == Some(true) {
                 slim[flag] = json!(true);
@@ -344,6 +347,7 @@ fn push_log(sh: &mut Shared, ev: &mut Value) {
     sh.seq += 1;
     if let Some(obj) = ev.as_object_mut() {
         obj.insert("seq".to_string(), json!(sh.seq));
+        obj.entry("at").or_insert_with(|| json!(now_ms()));
     }
     sh.log.push_back(ev.clone());
     if sh.log.len() > LOG_CAP {
@@ -633,7 +637,7 @@ pub fn chat_send(
         &app,
         &id,
         &shared,
-        json!({"type": "mandor_user", "text": text, "images": thumbs, "at": now_ms()}),
+        json!({"type": "mandor_user", "text": text, "images": thumbs}),
     );
     Ok(())
 }
@@ -793,7 +797,7 @@ pub async fn chat_bash(
         &app,
         &id,
         &shared,
-        json!({"type": "mandor_bash", "command": command, "at": now_ms()}),
+        json!({"type": "mandor_bash", "command": command}),
     );
     let cmd = command.clone();
     let out = tauri::async_runtime::spawn_blocking(move || run_bash(&cwd, &cmd, BASH_TIMEOUT))
@@ -1294,13 +1298,17 @@ mod tests {
         let mut first = json!({"type": "assistant"});
         push_log(&mut sh, &mut first);
         assert_eq!(first["seq"], 1);
+        assert!(first["at"].as_u64().unwrap() > 0, "stamped on arrival");
+        let mut sent = json!({"type": "mandor_user", "at": 5});
+        push_log(&mut sh, &mut sent);
+        assert_eq!(sent["at"], 5, "an existing time is kept");
         let mut odd = json!(42);
         push_log(&mut sh, &mut odd);
         for _ in 0..LOG_CAP {
             push_log(&mut sh, &mut json!({"type": "x"}));
         }
         assert_eq!(sh.log.len(), LOG_CAP);
-        assert_eq!(sh.log.back().unwrap()["seq"], LOG_CAP as u64 + 2);
+        assert_eq!(sh.log.back().unwrap()["seq"], LOG_CAP as u64 + 3);
     }
 
     #[test]
@@ -1333,7 +1341,8 @@ mod tests {
 
     #[test]
     fn history_keeps_conversation_and_stops_at_the_offset() {
-        let user = json!({"type": "user", "message": {"role": "user", "content": "hi"}});
+        let user = json!({"type": "user", "timestamp": "2026-11-30T09:15:00.000Z",
+            "message": {"role": "user", "content": "hi"}});
         let noise = json!({"type": "file-history-snapshot"});
         let side = json!({"type": "assistant", "isSidechain": true, "message": {}});
         let meta = json!({"type": "user", "isMeta": true, "message": {"content": "m"}});
@@ -1347,6 +1356,8 @@ mod tests {
         let all = read_history(&path, None);
         assert_eq!(all.len(), 4);
         assert_eq!(all[0]["message"]["content"], "hi");
+        assert_eq!(all[0]["timestamp"], "2026-11-30T09:15:00.000Z");
+        assert!(all[1].get("timestamp").is_none());
         assert_eq!(all[1]["isMeta"], true);
         assert_eq!(all[2]["isCompactSummary"], true);
         assert!(all[2].get("isMeta").is_none());

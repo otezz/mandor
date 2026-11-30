@@ -2748,6 +2748,16 @@ body.active-chat .keybar {
   max-width: 80%;
   margin: 8px 0;
 }
+.chat-msg[data-time]::after {
+  content: attr(data-time);
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+.chat-msg.user[data-time]::after {
+  text-align: right;
+}
 .chat-bubble {
   background: var(--chat-surface);
   border-radius: 16px;
