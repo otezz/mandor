@@ -198,19 +198,50 @@ where
     })
 }
 
+pub(crate) const STALE: &str = "stale store";
+
+fn rev(value: &Value) -> u64 {
+    value.get("rev").and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// Saves `value` as the next revision, unless the store moved past `base_rev`:
+/// a client that missed someone else's save (a phone asleep through it) would
+/// otherwise write its old session list back over theirs.
+fn next_revision(
+    current: &Value,
+    mut value: Value,
+    base_rev: Option<u64>,
+) -> Result<Value, String> {
+    if base_rev != Some(rev(current)) {
+        return Err(STALE.into());
+    }
+    let obj = value
+        .as_object_mut()
+        .ok_or("store value must be an object")?;
+    obj.insert("rev".into(), (rev(current) + 1).into());
+    Ok(value)
+}
+
 #[tauri::command]
 pub fn save_store(
     app: AppHandle,
     state: State<StoreState>,
     profile_id: Option<String>,
     value: Value,
-) {
+    base_rev: Option<u64>,
+) -> Result<u64, String> {
     let key = profile_id.unwrap_or_default();
-    {
+    let value = {
         let mut cache = state.cache.lock().unwrap();
-        cache.insert(key.clone(), value.clone());
-    }
-    save_to_disk(&key, &value);
+        let current = cache
+            .entry(key.clone())
+            .or_insert_with(|| load_from_disk(&key));
+        let value = next_revision(current, value, base_rev)?;
+        *current = value.clone();
+        save_to_disk(&key, &value);
+        value
+    };
+    let saved = rev(&value);
     // Fire-and-forget: the saving client already has this value locally, so a
     // failed/absent listener elsewhere is fine — this is only for OTHER clients.
     let _ = app.emit(
@@ -220,6 +251,7 @@ pub fn save_store(
             value,
         },
     );
+    Ok(saved)
 }
 
 /// Whether the remote web server (`webserver.rs`) runs at all, and how. This is
@@ -358,5 +390,19 @@ mod tests {
         assert_eq!(s.group_id, None);
         assert!(StoreView::from_value(json!("garbage")).sessions.is_empty());
         assert!(StoreView::from_value(json!({})).sessions.is_empty());
+    }
+
+    #[test]
+    fn saves_on_top_of_the_current_revision_only() {
+        let first = next_revision(&json!({}), json!({"sessions": []}), Some(0)).unwrap();
+        assert_eq!(first["rev"], 1);
+        let second = next_revision(&first, json!({"sessions": [1]}), Some(1)).unwrap();
+        assert_eq!(second, json!({"sessions": [1], "rev": 2}));
+        assert_eq!(
+            next_revision(&second, json!({"sessions": []}), Some(1)).unwrap_err(),
+            STALE
+        );
+        assert_eq!(next_revision(&second, json!({}), None).unwrap_err(), STALE);
+        assert!(next_revision(&second, json!([]), Some(2)).is_err());
     }
 }
