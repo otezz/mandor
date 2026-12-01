@@ -208,6 +208,47 @@ fn build_args<'a>(o: &SpawnOptions<'a>) -> Vec<String> {
     args
 }
 
+/// The account's latest quota reading, in the status line's `rate_limits`
+/// shape, for tools outside Mandor (a panel indicator) that can't see
+/// `claude -p` output. Usage is account-wide, so any session may write it.
+fn rate_limits_json(ev: &Value, written_at: f64) -> Option<Value> {
+    let windows = ev.pointer("/rate_limit_info/unifiedWindows")?.as_object()?;
+    let limits: serde_json::Map<String, Value> = windows
+        .iter()
+        .filter_map(|(name, w)| {
+            let used = w.get("utilization")?.as_f64()?;
+            Some((
+                name.clone(),
+                json!({ "used_percentage": (used * 100.0).round() as i64,
+                        "resets_at": w.get("resetsAt")? }),
+            ))
+        })
+        .collect();
+    if limits.is_empty() {
+        return None;
+    }
+    Some(json!({ "rate_limits": limits, "written_at": written_at, "source": "mandor" }))
+}
+
+fn write_rate_limits(ev: &Value) {
+    static WRITE: Mutex<()> = Mutex::new(());
+    let written_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let (Some(value), Some(dir)) = (
+        rate_limits_json(ev, written_at),
+        crate::pty::mandor_cache_dir(),
+    ) else {
+        return;
+    };
+    // Sessions share one temp file name, so concurrent writes would interleave.
+    let _guard = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Err(e) = crate::store::save_to_disk_at(&dir.join("claude-rate-limits.json"), &value) {
+        eprintln!("[mandor] rate limits: {e}");
+    }
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -522,6 +563,13 @@ pub fn open_chat(
                     }
                     events.push(ev);
                 }
+            }
+            if let Some(ev) = events
+                .iter()
+                .rev()
+                .find(|e| e.get("type").and_then(Value::as_str) == Some("rate_limit_event"))
+            {
+                write_rate_limits(ev);
             }
             let _ = batch_app.emit(
                 "chat-event",
@@ -1126,6 +1174,36 @@ mod tests {
         assert!(out.timed_out);
         assert_eq!(out.stdout.trim(), "hi");
         assert!(out.stderr.contains("timed out"), "{}", out.stderr);
+    }
+
+    #[test]
+    fn rate_limits_use_the_status_line_shape() {
+        let ev = json!({"type": "rate_limit_event", "rate_limit_info": {
+        "rateLimitType": "five_hour",
+        "unifiedWindows": {
+            "five_hour": {"resetsAt": 1796123400, "status": "allowed", "utilization": 0.545},
+            "seven_day": {"resetsAt": 1796248800, "status": "allowed", "utilization": 0.68},
+            "seven_day_fable": {"resetsAt": 1796248800, "utilization": 0.004},
+            "broken": {"status": "allowed"}
+        }}});
+        assert_eq!(
+            rate_limits_json(&ev, 12.5),
+            Some(json!({
+                "rate_limits": {
+                    "five_hour": {"used_percentage": 55, "resets_at": 1796123400},
+                    "seven_day": {"used_percentage": 68, "resets_at": 1796248800},
+                    "seven_day_fable": {"used_percentage": 0, "resets_at": 1796248800}
+                },
+                "written_at": 12.5,
+                "source": "mandor"
+            }))
+        );
+        let empty = json!({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {}}});
+        assert_eq!(rate_limits_json(&empty, 1.0), None);
+        assert_eq!(
+            rate_limits_json(&json!({"type": "rate_limit_event"}), 1.0),
+            None
+        );
     }
 
     #[test]
