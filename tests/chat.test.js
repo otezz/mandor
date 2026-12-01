@@ -778,7 +778,7 @@ describe("ChatView", () => {
     expect(log().querySelectorAll(".chat-msg.user").length).toBe(0);
   });
 
-  test("compaction summary without isReplay is hidden, later synthetic text isn't", () => {
+  test("compaction summary without isReplay is hidden, and so is later synthetic text", () => {
     view.applyEvents([
       { type: "system", subtype: "compact_boundary", seq: 1 },
       {
@@ -796,8 +796,60 @@ describe("ChatView", () => {
     ]);
     const text = log().textContent;
     expect(text).not.toContain("summary text");
-    expect(text).toContain("skill body");
+    expect(text).not.toContain("skill body");
     expect(text.match(/Conversation compacted/g)).toHaveLength(1);
+  });
+
+  test("a skill's injected instructions don't render as user messages", () => {
+    view.applyEvents([
+      {
+        type: "assistant",
+        message: {
+          content: [
+            {
+              type: "tool_use",
+              id: "s1",
+              name: "Skill",
+              input: { skill: "review-pr-comments" },
+            },
+          ],
+        },
+        seq: 1,
+      },
+      {
+        type: "user",
+        message: {
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "s1",
+              content: "Launching skill: review-pr-comments",
+            },
+          ],
+        },
+        seq: 2,
+      },
+      {
+        type: "user",
+        isSynthetic: true,
+        message: {
+          content: [
+            { type: "text", text: "(Re-invocation of /review-pr-comments)" },
+          ],
+        },
+        seq: 3,
+      },
+      {
+        type: "user",
+        isSynthetic: true,
+        message: { content: [{ type: "text", text: "## Context\n- Open PR" }] },
+        seq: 4,
+      },
+    ]);
+    expect(log().textContent).not.toContain("Re-invocation");
+    expect(log().textContent).not.toContain("Open PR");
+    expect(log().querySelectorAll(".chat-msg.user").length).toBe(0);
+    expect(log().textContent).toContain("review-pr-comments");
   });
 
   test("a replayed synthetic message in blocks still renders", () => {
