@@ -5520,6 +5520,16 @@ if (IS_REMOTE) {
     syncHeight();
   }
 
+  const syncKeyboard = () => {
+    const el = document.activeElement;
+    const typing =
+      el?.matches("input:not([type=checkbox]):not([type=radio]), textarea") ||
+      el?.isContentEditable;
+    document.documentElement.classList.toggle("keyboard-open", !!typing);
+  };
+  document.addEventListener("focusin", syncKeyboard);
+  document.addEventListener("focusout", () => setTimeout(syncKeyboard));
+
   const uploadBtn = document.getElementById("upload-btn");
   const uploadInput = document.getElementById("upload-input");
   uploadBtn.hidden = false;
