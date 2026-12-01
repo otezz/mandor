@@ -88,7 +88,7 @@ fn save_to_disk(profile_id: &str, value: &Value) {
     }
 }
 
-fn save_to_disk_at(path: &Path, value: &Value) -> Result<(), String> {
+pub(crate) fn save_to_disk_at(path: &Path, value: &Value) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
