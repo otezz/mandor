@@ -397,11 +397,21 @@ fn notify(title: String, body: String) -> Result<(), String> {
 /// (avoids asset-protocol scope config for an arbitrary user-picked path).
 #[tauri::command]
 async fn read_audio_data(path: String) -> Result<String, String> {
+    read_base64(path, 5, "audio").await
+}
+
+/// Read an image dropped onto the window, so a chat session can attach it.
+#[tauri::command]
+async fn read_image_data(path: String) -> Result<String, String> {
+    read_base64(path, 30, "image").await
+}
+
+async fn read_base64(path: String, max_mb: u64, what: &'static str) -> Result<String, String> {
     use base64::Engine as _;
     tauri::async_runtime::spawn_blocking(move || {
         let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-        if meta.len() > 5_000_000 {
-            return Err("audio file too large (max 5 MB)".into());
+        if meta.len() > max_mb * 1_000_000 {
+            return Err(format!("{what} file too large (max {max_mb} MB)"));
         }
         let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
         Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
@@ -1087,6 +1097,7 @@ fn main() {
             open_in_terminal,
             detect_terminals,
             read_audio_data,
+            read_image_data,
             session_pr,
             session_cwd,
             worktree::session_worktree,

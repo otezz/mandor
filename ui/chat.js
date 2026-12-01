@@ -247,6 +247,21 @@ export function isImageFile(file) {
   return /^image\//.test(file?.type || "");
 }
 
+const IMAGE_EXTENSIONS = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+};
+
+// The image MIME type a dropped file's path implies, or null for other files.
+export function imageTypeForPath(path) {
+  const ext = /\.([^./\\]+)$/.exec(path)?.[1].toLowerCase();
+  return IMAGE_EXTENSIONS[ext] || null;
+}
+
 // The size to draw an image at so its longest edge is at most `max`.
 export function fitWithin(width, height, max) {
   const scale = Math.min(1, max / Math.max(width, height, 1));

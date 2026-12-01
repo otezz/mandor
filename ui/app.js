@@ -3,7 +3,7 @@
 // (a browser tab reached through webserver.rs, over a tunnel) `invoke`/`listen`
 // are re-implemented over fetch()/WebSocket with the identical call shape, so
 // every line below this point — the whole app — is unaware which one it's on.
-import { ChatView, questionText } from "./chat.js";
+import { ChatView, imageTypeForPath, questionText } from "./chat.js";
 import { mergeSessions } from "./store.js";
 
 const IS_REMOTE = !window.__TAURI__;
@@ -5330,8 +5330,9 @@ if (!POPOUT) {
   setInterval(checkUpdate, 60000);
 }
 
-// Dropping OS files onto the window types their path(s) into the active session
-// (Tauri intercepts native file drops, so HTML5 dnd events don't fire here).
+// Dropping OS files onto the window types their path(s) into the active session,
+// or attaches images in a chat session (Tauri intercepts native file drops, so
+// HTML5 dnd events don't fire here).
 const dropOverlay = document.getElementById("drop-overlay");
 appWindow.onDragDropEvent((event) => {
   const p = event.payload;
@@ -5344,7 +5345,7 @@ appWindow.onDragDropEvent((event) => {
   if (!activeId) return;
   const s = sessions.get(activeId);
   if (s?.kind === "chat") {
-    s.term?.paste(pathsToTerminalText(p.paths));
+    attachDroppedFiles(s, p.paths);
     return;
   }
   invoke("write_pty", {
@@ -5352,6 +5353,28 @@ appWindow.onDragDropEvent((event) => {
     data: pathsToTerminalText(p.paths),
   }).catch(() => {});
 });
+
+// Images become attachments, as if pasted; other files (and images that can't
+// be read) go in as paths for claude to open.
+async function attachDroppedFiles(s, paths) {
+  const files = await Promise.all(
+    paths.map(async (path) => {
+      const type = imageTypeForPath(path);
+      if (!type) return path;
+      try {
+        const data = await invoke("read_image_data", { path });
+        const name = path.split(/[\\/]/).pop();
+        return new File([b64ToArrayBuffer(data)], name, { type });
+      } catch {
+        return path;
+      }
+    }),
+  );
+  const images = files.filter((f) => typeof f !== "string");
+  const rest = files.filter((f) => typeof f === "string");
+  if (images.length) s.term?.addImages(images);
+  if (rest.length) s.term?.paste(pathsToTerminalText(rest));
+}
 
 function pathsToTerminalText(paths) {
   return (

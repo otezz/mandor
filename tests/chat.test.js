@@ -8,6 +8,7 @@ const {
   ChatView,
   classifyUserText,
   fitWithin,
+  imageTypeForPath,
   isImageFile,
   lineDiff,
   messageTime,
@@ -237,6 +238,22 @@ describe("toolArg", () => {
 
   test("does not trim a sibling directory sharing the prefix", () => {
     expect(toolArg("Read", { file_path: "/w/p2/a" }, "/w/p")).toBe("/w/p2/a");
+  });
+});
+
+describe("imageTypeForPath", () => {
+  test("image extensions map to their type, in any case", () => {
+    expect(imageTypeForPath("/home/u/shot.png")).toBe("image/png");
+    expect(imageTypeForPath("/home/u/Photo.JPG")).toBe("image/jpeg");
+    expect(imageTypeForPath("C:\\pics\\a.webp")).toBe("image/webp");
+    expect(imageTypeForPath("/a b/my image.jpeg")).toBe("image/jpeg");
+  });
+
+  test("other files, and dots only in folder names, aren't images", () => {
+    expect(imageTypeForPath("/home/u/notes.txt")).toBeNull();
+    expect(imageTypeForPath("/home/u/Makefile")).toBeNull();
+    expect(imageTypeForPath("/home/u/pics.png/readme")).toBeNull();
+    expect(imageTypeForPath("/home/u/.png")).toBe("image/png");
   });
 });
 
