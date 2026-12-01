@@ -136,6 +136,8 @@ pub struct RunningChat {
     idle_ms: u64,
     started_at_ms: u64,
     busy: bool,
+    /// The last logged event's `seq`, so a remote client can tell it missed events.
+    seq: u64,
 }
 
 #[derive(Serialize)]
@@ -882,14 +884,14 @@ pub fn running_chats(state: State<ChatState>) -> Vec<RunningChat> {
     };
     map.iter()
         .map(|(id, s)| {
-            let (busy, idle_ms) = s
+            let (busy, idle_ms, seq) = s
                 .shared
                 .lock()
                 .map(|sh| {
                     let idle = sh.last_active.map(|t| t.elapsed().as_millis() as u64);
-                    (sh.busy, idle.unwrap_or(0))
+                    (sh.busy, idle.unwrap_or(0), sh.seq)
                 })
-                .unwrap_or((false, 0));
+                .unwrap_or((false, 0, 0));
             RunningChat {
                 id: id.clone(),
                 cwd: s.cwd.clone(),
@@ -897,6 +899,7 @@ pub fn running_chats(state: State<ChatState>) -> Vec<RunningChat> {
                 idle_ms,
                 started_at_ms: s.started_at_ms,
                 busy,
+                seq,
             }
         })
         .collect()
