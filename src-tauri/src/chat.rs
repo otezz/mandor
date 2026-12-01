@@ -82,6 +82,9 @@ struct Shared {
     last_active: Option<Instant>,
     // Where claude actually runs: a `-w` session moves into its worktree.
     cwd: Option<String>,
+    // Messages sent mid-turn that claude has not picked up yet: (id, text).
+    queued: VecDeque<(u64, String)>,
+    next_queued_id: u64,
 }
 
 type Sessions = Arc<Mutex<HashMap<String, ChatSession>>>;
@@ -168,6 +171,7 @@ fn build_args<'a>(o: &SpawnOptions<'a>) -> Vec<String> {
         "--verbose",
         "--include-partial-messages",
         "--prompt-suggestions",
+        "--replay-user-messages",
         "--permission-prompt-tool",
         "stdio",
     ]
@@ -360,6 +364,44 @@ fn push_log(sh: &mut Shared, ev: &mut Value) {
 
 /// Apply one claude event to the shared state; returns whether to keep it in
 /// the log (partial deltas are only streamed).
+/// claude's copy of a message read from stdin (`--replay-user-messages`),
+/// sent the moment it takes the message in.
+fn is_echo(ev: &Value) -> bool {
+    ev.get("type").and_then(Value::as_str) == Some("user")
+        && ev.get("isReplay").and_then(Value::as_bool) == Some(true)
+        && ev.get("parent_tool_use_id").is_none_or(Value::is_null)
+}
+
+/// Drops the queued messages claude has now taken in, returning the
+/// `mandor_delivered` event that tells clients which ones.
+fn take_delivered(sh: &mut Shared, ev: &Value) -> Option<Value> {
+    let n = if is_echo(ev) {
+        let text = match ev.pointer("/message/content") {
+            Some(Value::String(s)) => s.as_str(),
+            Some(Value::Array(blocks)) => blocks
+                .iter()
+                .rev()
+                .find(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+                .and_then(|b| b.get("text")?.as_str())
+                .unwrap_or(""),
+            _ => "",
+        };
+        sh.queued.iter().position(|(_, t)| t == text)? + 1
+    } else if ev.get("type").and_then(Value::as_str) == Some("system")
+        && ev.get("subtype").and_then(Value::as_str) == Some("init")
+    {
+        // Slash commands are never echoed; a queued one runs as this turn.
+        sh.queued
+            .iter()
+            .take_while(|(_, t)| t.starts_with('/'))
+            .count()
+    } else {
+        return None;
+    };
+    let ids: Vec<u64> = sh.queued.drain(..n).map(|(id, _)| id).collect();
+    (!ids.is_empty()).then(|| json!({"type": "mandor_delivered", "ids": ids}))
+}
+
 fn observe(sh: &mut Shared, ev: &Value) -> bool {
     let kind = ev.get("type").and_then(Value::as_str).unwrap_or("");
     match kind {
@@ -516,11 +558,16 @@ pub fn open_chat(
             if let Ok(mut sh) = batch_shared.lock() {
                 sh.last_active = Some(Instant::now());
                 for ev in pending {
-                    let mut ev = trim_event(ev);
-                    if observe(&mut sh, &ev) {
-                        push_log(&mut sh, &mut ev);
+                    let ev = trim_event(ev);
+                    let delivered = take_delivered(&mut sh, &ev);
+                    // The echo only says "taken in"; the message is already shown.
+                    let shown = (!is_echo(&ev)).then_some(ev);
+                    for mut ev in shown.into_iter().chain(delivered) {
+                        if observe(&mut sh, &ev) {
+                            push_log(&mut sh, &mut ev);
+                        }
+                        events.push(ev);
                     }
-                    events.push(ev);
                 }
             }
             let _ = batch_app.emit(
@@ -623,24 +670,34 @@ pub fn chat_send(
     images: Option<Vec<ChatImage>>,
 ) -> Result<(), String> {
     let images = images.unwrap_or_default();
-    let shared = with_session(&state, &id, |s| {
+    let thumbs: Vec<_> = images.iter().map(|i| i.thumb.clone()).collect();
+    let mut ev = json!({"type": "mandor_user", "text": text, "images": thumbs});
+    with_session(&state, &id, |s| {
         let content = user_content(&s.pending_context, &text, &images)?;
+        // Held across the write, so claude's echo is logged after this message.
+        let mut sh = s.shared.lock().map_err(|e| e.to_string())?;
         write_line(
             &mut s.stdin,
             &json!({"type": "user", "message": {"role": "user", "content": content}}),
         )?;
         s.pending_context.clear();
-        Ok(s.shared.clone())
-    })?;
-    if let Ok(mut sh) = shared.lock() {
+        if sh.busy {
+            sh.next_queued_id += 1;
+            let qid = sh.next_queued_id;
+            sh.queued.push_back((qid, text.clone()));
+            ev["queued"] = json!(qid);
+        }
         sh.busy = true;
-    }
-    let thumbs: Vec<_> = images.iter().map(|i| i.thumb.clone()).collect();
-    publish_local(
-        &app,
-        &id,
-        &shared,
-        json!({"type": "mandor_user", "text": text, "images": thumbs}),
+        sh.last_active = Some(Instant::now());
+        push_log(&mut sh, &mut ev);
+        Ok(())
+    })?;
+    let _ = app.emit(
+        "chat-event",
+        ChatEvents {
+            id,
+            events: vec![ev],
+        },
     );
     Ok(())
 }
@@ -1135,6 +1192,7 @@ mod tests {
         assert!(has_pair(&args, "--output-format", "stream-json"));
         assert!(has_pair(&args, "--permission-prompt-tool", "stdio"));
         assert!(args.contains(&"--prompt-suggestions".to_string()));
+        assert!(args.contains(&"--replay-user-messages".to_string()));
         assert!(args.contains(&"-p".to_string()));
         assert!(!args.contains(&"--dangerously-skip-permissions".to_string()));
     }
@@ -1333,6 +1391,47 @@ mod tests {
         assert_eq!(sh.init, Some(json!({"commands": []})));
         let other = json!({"type": "control_response", "response": {"request_id": "x"}});
         assert!(observe(&mut sh, &other));
+    }
+
+    #[test]
+    fn echoes_and_turn_starts_deliver_queued_messages() {
+        let echo = |text: &str| {
+            json!({"type": "user", "isReplay": true,
+                   "message": {"content": [{"type": "image"}, {"type": "text", "text": text}]}})
+        };
+        let init = json!({"type": "system", "subtype": "init"});
+        let mut sh = Shared::default();
+        for (id, t) in [(1, "first"), (2, "/cost"), (3, "second"), (4, "/compact")] {
+            sh.queued.push_back((id, t.to_string()));
+        }
+
+        assert_eq!(take_delivered(&mut sh, &init), None);
+        assert_eq!(take_delivered(&mut sh, &echo("unknown")), None);
+        let tool_result = json!({"type": "user", "isReplay": true, "parent_tool_use_id": "t",
+                                 "message": {"content": [{"type": "text", "text": "second"}]}});
+        assert_eq!(take_delivered(&mut sh, &tool_result), None);
+
+        // An echo also settles the unechoed slash command queued before it.
+        assert_eq!(
+            take_delivered(&mut sh, &echo("second")),
+            Some(json!({"type": "mandor_delivered", "ids": [1, 2, 3]}))
+        );
+        assert_eq!(
+            take_delivered(&mut sh, &init),
+            Some(json!({"type": "mandor_delivered", "ids": [4]}))
+        );
+        assert!(sh.queued.is_empty());
+
+        sh.queued.push_back((5, String::new()));
+        let images_only = json!({"type": "user", "isReplay": true,
+                                 "message": {"content": [{"type": "image"}]}});
+        assert_eq!(
+            take_delivered(&mut sh, &images_only),
+            Some(json!({"type": "mandor_delivered", "ids": [5]}))
+        );
+        assert!(!is_echo(
+            &json!({"type": "user", "message": {"content": "x"}})
+        ));
     }
 
     fn transcript(name: &str, lines: &[Value]) -> std::path::PathBuf {

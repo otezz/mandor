@@ -297,6 +297,22 @@ describe("ChatView", () => {
     expect(view.text()).not.toContain(messageTime(sent));
   });
 
+  test("a message sent mid-turn shows as queued until claude takes it in", () => {
+    view.applyEvents([
+      { type: "mandor_user", text: "first", seq: 1 },
+      { type: "mandor_user", text: "second", queued: 1, seq: 2 },
+      { type: "mandor_user", text: "third", queued: 2, seq: 3 },
+    ]);
+    const queued = () =>
+      [...log().querySelectorAll(".chat-msg.queued")].map((m) => m.textContent);
+    expect(queued()).toEqual(["second", "third"]);
+    view.applyEvents([{ type: "mandor_delivered", ids: [1], seq: 4 }]);
+    expect(queued()).toEqual(["third"]);
+    expect(log().children.length).toBe(3);
+    view.markEnded();
+    expect(queued()).toEqual([]);
+  });
+
   test("history messages use the transcript's timestamps", () => {
     view.loadHistory([
       {
