@@ -529,15 +529,14 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
         }
         "browse_dir" => Ok(browse_dir(opt_str(&args, "path"))),
         "get_store" => Ok(store::get_store(store_state, opt_str(&args, "profileId"))),
-        "save_store" => {
-            store::save_store(
-                app.clone(),
-                store_state,
-                opt_str(&args, "profileId"),
-                args.get("value").cloned().unwrap_or(Value::Null),
-            );
-            Ok(Value::Null)
-        }
+        "save_store" => store::save_store(
+            app.clone(),
+            store_state,
+            opt_str(&args, "profileId"),
+            args.get("value").cloned().unwrap_or(Value::Null),
+            args.get("baseRev").and_then(Value::as_u64),
+        )
+        .map(Value::from),
         "get_profiles" => Ok(store::get_profiles()),
         "save_profiles" => {
             store::save_profiles(args.get("profiles").cloned().unwrap_or(Value::Null))?;

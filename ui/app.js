@@ -4,6 +4,7 @@
 // are re-implemented over fetch()/WebSocket with the identical call shape, so
 // every line below this point — the whole app — is unaware which one it's on.
 import { ChatView, questionText } from "./chat.js";
+import { mergeSessions } from "./store.js";
 
 const IS_REMOTE = !window.__TAURI__;
 let invoke, listen, appWindow, uploadFile;
@@ -137,6 +138,8 @@ if (!IS_REMOTE) {
       wsReconnectDelay = 1000;
       setConnected(true);
       syncRemoteLiveState(); // a no-op until restore() has finished
+      // Store updates sent while the socket was down never arrive.
+      if (restoreDone) refreshStore().catch(() => {});
     });
     sock.addEventListener("message", (ev) => {
       if (ws !== sock) return;
@@ -708,9 +711,55 @@ function persistClient() {
 // store — get_store/save_store in store.rs — so every client attached to this
 // profile (the desktop window, any remote browser) sees the same data. Fire-
 // and-forget like every other invoke() call here: no caller awaits persist().
+//
+// Saves go one at a time, each on top of the store revision this client last
+// saw: the backend refuses one made from an older copy, so a client that slept
+// through other clients' saves can't write its old session list back.
+let storeRev = 0;
+let storeBaseIds = new Set(); // the session ids in that revision
+let storeSaving = false;
+let storeSaveAgain = false;
+
 function persist() {
   if (POPOUT) return; // the main window owns persistence
-  const sess = sessionOrder
+  persistClient();
+  if (storeSaving) storeSaveAgain = true;
+  else saveStore();
+}
+
+async function saveStore() {
+  storeSaving = true;
+  let stale = 0;
+  try {
+    do {
+      storeSaveAgain = false;
+      const sess = sharedSessions();
+      try {
+        storeRev = await invoke("save_store", {
+          profileId: PROFILE_ID,
+          value: { groups, recentDirs, settings, sessions: sess },
+          baseRev: storeRev,
+        });
+        storeBaseIds = new Set(sess.map((r) => r.id));
+      } catch (e) {
+        if (String(e?.message ?? e) !== "stale store" || ++stale > 3) throw e;
+        await refreshStore(); // asks to save again if anything here is unsaved
+      }
+    } while (storeSaveAgain);
+  } catch (e) {
+    console.error(e);
+  } finally {
+    storeSaving = false;
+  }
+}
+
+async function refreshStore() {
+  const data = await invoke("get_store", { profileId: PROFILE_ID });
+  if (data) applyStore(data);
+}
+
+function sharedSessions() {
+  return sessionOrder
     .map((id) => sessions.get(id))
     .filter(Boolean)
     .filter((s) => !s.incognito) // incognito sessions are ephemeral
@@ -726,11 +775,6 @@ function persist() {
       wantYolo: !!s.wantYolo, // keep skipping permissions when resumed later
       pr: s.pr || null,
     }));
-  invoke("save_store", {
-    profileId: PROFILE_ID,
-    value: { groups, recentDirs, settings, sessions: sess },
-  }).catch((e) => console.error(e));
-  persistClient();
 }
 
 // Before the backend-owned store existed, EVERYTHING (sessions, groups,
@@ -830,6 +874,8 @@ async function loadStore() {
 
     let data =
       (await invokeWithRetry("get_store", { profileId: PROFILE_ID })) || {};
+    storeRev = data.rev || 0;
+    storeBaseIds = new Set((data.sessions || []).map((r) => r.id));
     if (!Array.isArray(data.sessions) || data.sessions.length === 0) {
       const legacy = migrateLegacyStore();
       if (legacy) data = legacy;
@@ -898,9 +944,14 @@ function migrateLegacyStore() {
     settings: legacy.settings,
     sessions: legacy.sessions,
   };
-  invoke("save_store", { profileId: PROFILE_ID, value: shared }).catch((e) =>
-    console.error(e),
-  );
+  storeBaseIds = new Set((shared.sessions || []).map((r) => r.id));
+  invoke("save_store", {
+    profileId: PROFILE_ID,
+    value: shared,
+    baseRev: storeRev,
+  })
+    .then((rev) => (storeRev = rev))
+    .catch((e) => console.error(e));
   localStorage.removeItem(LEGACY_STORE_KEY);
   return shared;
 }
@@ -4469,37 +4520,46 @@ if (!IS_REMOTE && !POPOUT) {
 if (!POPOUT) {
   listen("store-update", ({ payload }) => {
     if ((payload.profileId || null) !== (PROFILE_ID || null)) return;
-    const data = payload.value || {};
-    // Update existing group objects in place: an open edit (rename, menu) holds
-    // a reference to its group, and this client's own save echoes back here, so
-    // swapping in fresh objects would drop that edit onto a detached copy.
-    if (Array.isArray(data.groups)) {
-      const byId = new Map(groups.map((g) => [g.id, g]));
-      groups = data.groups.map((next) => {
-        const g = byId.get(next.id);
-        if (!g) return next;
-        for (const k of Object.keys(g)) if (!(k in next)) delete g[k];
-        return Object.assign(g, next);
-      });
-    }
-    if (Array.isArray(data.recentDirs)) recentDirs = data.recentDirs;
-    if (data.settings && typeof data.settings === "object") {
-      // Every persist() (including this client's own — the emit isn't
-      // self-excluded) resends the full settings blob; applySettings() redoes
-      // real work (retheme every terminal, redecode the bell, an invoke call),
-      // so only run it when something actually changed.
-      const changed =
-        JSON.stringify(data.settings) !== JSON.stringify(settings);
-      settings = { ...settings, ...data.settings };
-      if (changed) applySettings();
-    }
-    reconcileSessionsFromStore(
-      Array.isArray(data.sessions) ? data.sessions : [],
-    );
-    renderView();
-    renderSessionList();
-    updateAttentionIndicator();
+    // Its own save echoes back too, and an echo can trail a newer save.
+    if ((payload.value?.rev || 0) > storeRev) applyStore(payload.value);
   });
+}
+
+function applyStore(data) {
+  // Update existing group objects in place: an open edit (rename, menu) holds
+  // a reference to its group, and this client's own save echoes back here, so
+  // swapping in fresh objects would drop that edit onto a detached copy.
+  if (Array.isArray(data.groups)) {
+    const byId = new Map(groups.map((g) => [g.id, g]));
+    groups = data.groups.map((next) => {
+      const g = byId.get(next.id);
+      if (!g) return next;
+      for (const k of Object.keys(g)) if (!(k in next)) delete g[k];
+      return Object.assign(g, next);
+    });
+  }
+  if (Array.isArray(data.recentDirs)) recentDirs = data.recentDirs;
+  if (data.settings && typeof data.settings === "object") {
+    // Every persist() (including this client's own — the emit isn't
+    // self-excluded) resends the full settings blob; applySettings() redoes
+    // real work (retheme every terminal, redecode the bell, an invoke call),
+    // so only run it when something actually changed.
+    const changed = JSON.stringify(data.settings) !== JSON.stringify(settings);
+    settings = { ...settings, ...data.settings };
+    if (changed) applySettings();
+  }
+  const { list, unsaved } = mergeSessions(
+    Array.isArray(data.sessions) ? data.sessions : [],
+    sharedSessions(),
+    storeBaseIds,
+  );
+  storeRev = data.rev || 0;
+  storeBaseIds = new Set((data.sessions || []).map((r) => r.id));
+  reconcileSessionsFromStore(list);
+  renderView();
+  renderSessionList();
+  updateAttentionIndicator();
+  if (unsaved) persist();
 }
 
 const resizeObserver = new ResizeObserver(() => {
