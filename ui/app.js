@@ -4560,20 +4560,10 @@ const nsWorktree = document.getElementById("ns-worktree");
 const nsRemote = document.getElementById("ns-remote");
 const nsIncognito = document.getElementById("ns-incognito");
 const nsYolo = document.getElementById("ns-yolo");
-const nsChat = document.getElementById("ns-chat");
-// Incognito needs a terminal session: its isolated config dir isn't wired up
-// for chat. Picking one unpicks the other.
-nsChat.addEventListener("change", () => {
-  if (nsChat.checked && nsIncognito.checked) {
-    nsIncognito.checked = false;
-    nsIncognito.dispatchEvent(new Event("change"));
-  }
-});
 // Incognito shouldn't broadcast to the Claude app by default — turning it on
 // clears remote control; turning it off restores the configured default. Either
 // way the user can still toggle remote control manually afterward.
 nsIncognito.addEventListener("change", () => {
-  if (nsIncognito.checked) nsChat.checked = false;
   nsRemote.checked = nsIncognito.checked ? false : !!settings.remoteByDefault;
 });
 const nsCwdLabel = document.getElementById("ns-cwd-label");
@@ -4858,7 +4848,6 @@ function openNewSession(presetGroupId = null) {
   nsRemote.checked = !!settings.remoteByDefault;
   nsIncognito.checked = false;
   nsYolo.checked = false; // never sticky: opting out of permissions is deliberate
-  nsChat.checked = !!settings.chatByDefault;
   setCwdLabel();
   setGroupLabel();
   setModelLabel();
@@ -4901,7 +4890,8 @@ async function createFromModal() {
   const remoteControl = nsRemote.checked;
   const incognito = nsIncognito.checked;
   const yolo = nsYolo.checked;
-  const kind = nsChat.checked ? "chat" : "terminal";
+  // Incognito's isolated config dir isn't wired up for chat.
+  const kind = incognito ? "terminal" : defaultKind();
   closeNewModal();
   startSession(cwd, {
     kind,
