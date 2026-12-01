@@ -3526,10 +3526,6 @@ details[open] > summary > .chat-chevron,
 .chat-perm-feedback:focus {
   border-color: color-mix(in srgb, var(--accent) 70%, transparent);
 }
-.chat-plan {
-  max-height: 360px;
-  overflow: auto;
-}
 .chat-question {
   display: flex;
   flex-direction: column;
