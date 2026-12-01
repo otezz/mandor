@@ -92,11 +92,18 @@ fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     opts.open(path)?.write_all(bytes)
 }
 
+fn stored_key_pair(encoded: &str) -> Option<ES256KeyPair> {
+    let bytes = B64URL.decode(encoded).ok()?;
+    // from_bytes panics, rather than erring, on anything but a 32-byte scalar.
+    if bytes.len() != 32 {
+        return None;
+    }
+    ES256KeyPair::from_bytes(&bytes).ok()
+}
+
 fn key_pair(file: &mut PushFile) -> Result<ES256KeyPair, String> {
-    if let Ok(bytes) = B64URL.decode(&file.vapid_private) {
-        if let Ok(kp) = ES256KeyPair::from_bytes(&bytes) {
-            return Ok(kp);
-        }
+    if let Some(kp) = stored_key_pair(&file.vapid_private) {
+        return Ok(kp);
     }
     let kp = ES256KeyPair::generate();
     file.vapid_private = B64URL.encode(kp.to_bytes());
@@ -361,6 +368,16 @@ mod tests {
             },
         };
         assert!(build_request(&sub, &kp, b"x").is_err());
+    }
+
+    #[test]
+    fn stored_key_round_trips_and_bad_ones_are_ignored() {
+        let kp = ES256KeyPair::generate();
+        let stored = stored_key_pair(&B64URL.encode(kp.to_bytes())).unwrap();
+        assert_eq!(public_key_of(&stored), public_key_of(&kp));
+        for bad in ["", "AQ", "not base64!", &B64URL.encode([1u8; 33])] {
+            assert!(stored_key_pair(bad).is_none(), "{bad:?}");
+        }
     }
 
     #[test]
