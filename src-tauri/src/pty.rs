@@ -397,8 +397,10 @@ pub struct RunningPty {
 
 /// Kebab-case a display name into a valid worktree segment: lowercase, runs of
 /// non-alphanumerics collapsed to single dashes, no leading/trailing dash.
-/// "Remove Auth0" -> "remove-auth0".
+/// "Remove Auth0" -> "remove-auth0". Capped at claude's 64-character limit,
+/// cut at a word boundary when there is one.
 pub(crate) fn slugify(name: &str) -> String {
+    const MAX: usize = 64;
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
@@ -406,6 +408,14 @@ pub(crate) fn slugify(name: &str) -> String {
         } else if !out.ends_with('-') && !out.is_empty() {
             out.push('-');
         }
+    }
+    if out.len() > MAX {
+        let cut = if out.as_bytes()[MAX] == b'-' {
+            MAX
+        } else {
+            out[..MAX].rfind('-').unwrap_or(MAX)
+        };
+        out.truncate(cut);
     }
     while out.ends_with('-') {
         out.pop();
@@ -795,5 +805,26 @@ mod tests {
         assert_eq!(slugify("already-kebab"), "already-kebab");
         assert_eq!(slugify("!!!"), "");
         assert_eq!(slugify(""), "");
+    }
+
+    #[test]
+    fn slugify_caps_at_claudes_worktree_limit() {
+        let long =
+            "Investigate why the background sync job retries forever after a token refresh fails";
+        let slug = slugify(long);
+        assert!(slug.len() <= 64);
+        assert_eq!(
+            slug,
+            "investigate-why-the-background-sync-job-retries-forever-after-a"
+        );
+
+        let word_ends_at_limit = format!("{} next", "a".repeat(64));
+        assert_eq!(slugify(&word_ends_at_limit), "a".repeat(64));
+
+        assert_eq!(slugify(&"b".repeat(70)), "b".repeat(64));
+        assert_eq!(slugify(&"c".repeat(64)), "c".repeat(64));
+
+        let dash_at_63 = format!("{} {}", "d".repeat(63), "e".repeat(10));
+        assert_eq!(slugify(&dash_at_63), "d".repeat(63));
     }
 }
