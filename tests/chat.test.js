@@ -1076,6 +1076,30 @@ describe("ChatView", () => {
     expect(view.suggestEl.hidden).toBe(true);
   });
 
+  test("slash autocomplete works mid-message and replaces only that word", () => {
+    view.setInit({ commands: [{ name: "commit" }, { name: "compact" }] });
+    const type = (value, caret = value.length) => {
+      view.input.value = value;
+      view.input.setSelectionRange(caret, caret);
+      view.input.dispatchEvent(new Event("input"));
+    };
+    const rows = () => [...view.suggestEl.children].map((r) => r.dataset.name);
+    type("then run /comm");
+    expect(view.suggestEl.hidden).toBe(false);
+    expect(rows()).toEqual(["commit"]);
+    view.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+    expect(view.input.value).toBe("then run /commit ");
+    type("run /comp please", "run /comp".length);
+    expect(rows()).toEqual(["compact"]);
+    view.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(view.input.value).toBe("run /compact please");
+    expect(view.input.selectionStart).toBe("run /compact ".length);
+    for (const v of ["a/comm", "see /etc/co", "run /comp"]) {
+      type(v, v === "run /comp" ? 6 : v.length);
+      expect(view.suggestEl.hidden).toBe(true);
+    }
+  });
+
   test("text() returns the newest lines for read_session", () => {
     view.applyEvents([
       { type: "mandor_user", text: "q", seq: 1 },
