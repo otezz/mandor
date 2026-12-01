@@ -12,6 +12,7 @@ const {
   lineDiff,
   messageTime,
   matchCommands,
+  questionText,
   toolArg,
   toolIcon,
 } = await import("../ui/chat.js");
@@ -236,6 +237,44 @@ describe("toolArg", () => {
 
   test("does not trim a sibling directory sharing the prefix", () => {
     expect(toolArg("Read", { file_path: "/w/p2/a" }, "/w/p")).toBe("/w/p2/a");
+  });
+});
+
+describe("questionText", () => {
+  const ask = (tool_name, input = {}) => ({
+    type: "control_request",
+    request_id: "r1",
+    request: { subtype: "can_use_tool", tool_name, input },
+  });
+
+  test("a turn end or plain output is not a question", () => {
+    expect(questionText([])).toBeNull();
+    expect(
+      questionText([
+        { type: "assistant", message: { content: [] } },
+        { type: "result", subtype: "success" },
+      ]),
+    ).toBeNull();
+    expect(
+      questionText([{ type: "control_request", request: { subtype: "interrupt" } }]),
+    ).toBeNull();
+  });
+
+  test("AskUserQuestion shows the first question", () => {
+    const q = ask("AskUserQuestion", {
+      questions: [{ question: "Which database?" }, { question: "Second?" }],
+    });
+    expect(questionText([{ type: "result" }, q])).toBe("Which database?");
+    expect(questionText([ask("AskUserQuestion", { questions: [] })])).toBe(
+      "Claude has a question",
+    );
+  });
+
+  test("permission prompts name the tool", () => {
+    expect(questionText([ask("Bash", { command: "ls" })])).toBe(
+      "Needs permission to use Bash",
+    );
+    expect(questionText([ask("ExitPlanMode")])).toBe("Plan ready for review");
   });
 });
 

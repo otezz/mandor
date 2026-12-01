@@ -3,7 +3,7 @@
 // (a browser tab reached through webserver.rs, over a tunnel) `invoke`/`listen`
 // are re-implemented over fetch()/WebSocket with the identical call shape, so
 // every line below this point — the whole app — is unaware which one it's on.
-import { ChatView } from "./chat.js";
+import { ChatView, questionText } from "./chat.js";
 
 const IS_REMOTE = !window.__TAURI__;
 let invoke, listen, appWindow, uploadFile;
@@ -2950,12 +2950,12 @@ function markWorking(s, len = 0) {
     const warming = Date.now() < (s.warmUntil || 0);
     if (substantial && !warming) {
       if (s.id !== activeId) s.attention = true;
-      // Alert once per episode; skip the sound/notification during the startup
-      // grace so reconnecting sessions don't ring (the dot above still updates).
+      // Ring once per episode; skip it during the startup grace so reconnecting
+      // sessions don't ring (the dot above still updates). A turn end doesn't
+      // notify: only claude's own bell, when it asks, does.
       if (!s.alerted && !inStartupGrace()) {
         s.alerted = true;
         playBellSound();
-        notifyAttention(s); // guarded by unfocused
       }
       refreshBadge(s);
     }
@@ -3098,8 +3098,9 @@ function playBellSound() {
   synthBeep();
 }
 
-// Terminal bell — claude rings it when a turn finishes / it needs input.
-function onBell(s) {
+// Terminal bell: claude rings it when it needs input. Chat sessions call this
+// for a turn end too, with no `question`, which rings but doesn't notify.
+function onBell(s, question = "Claude needs your input") {
   clearTimeout(s.workTimer);
   clearTimeout(s.turnTimer); // claude's bell is the precise end — cancel the debounce
   s.working = false;
@@ -3109,10 +3110,11 @@ function onBell(s) {
     return;
   }
   if (s.id !== activeId) s.attention = true;
-  if (!s.alerted && !inStartupGrace()) {
+  if (!inStartupGrace()) {
+    if (!s.alerted) playBellSound(); // once per episode
     s.alerted = true;
-    playBellSound();
-    notifyAttention(s); // once per episode; silenced during the startup grace
+    // Every question notifies, even later in an episode a turn end opened.
+    if (question) notifyAttention(s, question);
   }
   refreshBadge(s);
   refreshSessionPr(s);
@@ -3125,7 +3127,7 @@ function appInForeground() {
   return document.hasFocus() && document.visibilityState !== "hidden";
 }
 
-function notifyAttention(s) {
+function notifyAttention(s, body) {
   // Every attached client (desktop + any remote browser) independently detects
   // the same session going idle from the same PTY output, so without this only
   // the local desktop fires the actual OS notification — otherwise a remote
@@ -3133,11 +3135,10 @@ function notifyAttention(s) {
   // Mandor runs on. The desktop client's own dot/badge/sound are unaffected;
   // this only gates the `notify` side effect.
   if (IS_REMOTE || appInForeground()) return;
-  const body = "Claude finished / needs input";
   if (notificationsEnabled)
     invoke("notify", { title: s.name, body }).catch(() => {});
   // Devices that turned on push (see push.rs) get it too. The desktop is the
-  // only sender, so one episode never pushes twice; a pop-out defers to the
+  // only sender, so a question never pushes twice; a pop-out defers to the
   // main window for the same reason.
   if (!POPOUT)
     invoke("push_notify", { title: s.name, body, sessionId: s.id }).catch(
@@ -4099,13 +4100,11 @@ listen("chat-event", ({ payload }) => {
   s.term.applyEvents(payload.events);
   if (POPOUT) return;
   s.lastActivityMs = Date.now();
-  // A finished turn or a permission prompt is what the terminal bell marks.
-  const needsYou = payload.events.some(
-    (ev) =>
-      ev.type === "result" ||
-      (ev.type === "control_request" && ev.request?.subtype === "can_use_tool"),
-  );
-  if (needsYou) onBell(s);
+  // A finished turn or a question is what the terminal bell marks; only a
+  // question notifies.
+  const question = questionText(payload.events);
+  if (question || payload.events.some((ev) => ev.type === "result"))
+    onBell(s, question);
   else if (s.term.busy && !s.working) {
     s.working = true;
     s.attention = false;
