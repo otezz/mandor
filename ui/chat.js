@@ -772,6 +772,7 @@ export class ChatView {
     this.perms = new Map();
     this.stream = null;
     this.lastSeq = 0;
+    this.compactPending = false;
     this.showPromptSuggestion("");
     this.ended = false;
     this.input.disabled = false;
@@ -1294,10 +1295,13 @@ export class ChatView {
 
   applyUser(ev) {
     if (ev.isMeta) return;
-    // The compaction summary. Reopened history flags it; live, claude sends it
-    // as the only synthetic non-replay, next to compact_boundary's own note.
+    // The compaction summary. Reopened history flags it; live, it is the
+    // synthetic message right after compact_boundary, which has its own note.
+    // Older CLIs also marked it isReplay: false; newer ones leave that out.
     if (ev.isCompactSummary) return this.note("Conversation compacted");
-    if (ev.isSynthetic && ev.isReplay === false) return;
+    const afterCompact = this.compactPending;
+    if (!ev.parent_tool_use_id) this.compactPending = false;
+    if (ev.isSynthetic && (afterCompact || ev.isReplay === false)) return;
     const content = ev.message?.content;
     if (ev.isSynthetic && typeof content === "string") return;
     const parent = ev.parent_tool_use_id;
@@ -1456,6 +1460,7 @@ export class ChatView {
               : this.statusDetail;
         return;
       case "compact_boundary":
+        this.compactPending = true;
         return this.note("Conversation compacted");
       case "bridge_state":
         return this.note(`Remote control: ${ev.state}`, "dim");

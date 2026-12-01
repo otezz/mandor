@@ -723,6 +723,28 @@ describe("ChatView", () => {
     expect(log().querySelectorAll(".chat-msg.user").length).toBe(0);
   });
 
+  test("compaction summary without isReplay is hidden, later synthetic text isn't", () => {
+    view.applyEvents([
+      { type: "system", subtype: "compact_boundary", seq: 1 },
+      {
+        type: "user",
+        isSynthetic: true,
+        message: { content: [{ type: "text", text: "summary text" }] },
+        seq: 2,
+      },
+      {
+        type: "user",
+        isSynthetic: true,
+        message: { content: [{ type: "text", text: "skill body" }] },
+        seq: 3,
+      },
+    ]);
+    const text = log().textContent;
+    expect(text).not.toContain("summary text");
+    expect(text).toContain("skill body");
+    expect(text.match(/Conversation compacted/g)).toHaveLength(1);
+  });
+
   test("a replayed synthetic message in blocks still renders", () => {
     view.applyEvents([
       {
