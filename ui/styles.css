@@ -703,6 +703,20 @@ body:not(.remote) #open-editor-btn,
   outline: none;
 }
 
+.s-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.s-text .s-name {
+  display: block;
+}
+
+.s-sub,
+.group-add {
+  display: none;
+}
+
 .s-incognito {
   flex: none;
   font-size: 11px;
@@ -2615,18 +2629,66 @@ body.active-chat .keybar {
   }
 
   .session-row {
-    gap: 10px;
-    padding: 14px 12px 14px 18px;
+    gap: 14px;
+    padding: 12px 14px 12px 18px;
     font-size: 17px;
     border-radius: 10px;
   }
 
   .session-row .s-badge {
-    width: 9px;
-    height: 9px;
+    width: 12px;
+    height: 12px;
+    box-sizing: border-box;
+    border: 1.5px solid var(--fg-dim);
   }
 
-  .session-row :is(.s-yolo, .s-pinned, .s-suspended, .s-incognito) {
+  .session-row.working .s-badge {
+    border-color: var(--accent);
+  }
+
+  .session-row:is(.cold, .exited) .s-badge {
+    border-style: dashed;
+    opacity: 0.6;
+  }
+
+  .session-row.has-attention .s-badge {
+    background: transparent;
+  }
+
+  .session-row.has-attention::after {
+    content: "";
+    order: 2;
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .s-text .s-name {
+    color: var(--fg);
+  }
+
+  .session-row.cold .s-name {
+    font-style: normal;
+  }
+
+  .s-sub {
+    display: block;
+    margin-top: 2px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 14px;
+    color: var(--fg-dim);
+  }
+
+  .session-row .s-suspended {
+    display: none;
+  }
+
+  .session-row :is(.s-yolo, .s-pinned, .s-incognito) {
+    order: 1;
     font-size: 14px;
   }
 
@@ -2636,15 +2698,30 @@ body.active-chat .keybar {
   }
 
   .group-header {
-    padding: 14px 10px 8px;
+    padding: 18px 10px 6px 18px;
   }
 
   .group-name {
-    font-size: 14px;
+    font-size: 15px;
+    font-weight: 400;
   }
 
   .group-count {
-    font-size: 13px;
+    display: none;
+  }
+
+  .group-add {
+    display: block;
+    width: 36px;
+    height: 32px;
+    margin: -6px 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--fg-dim);
+    font: inherit;
+    font-size: 26px;
+    line-height: 1;
   }
 
   body.active-chat #upload-btn {
