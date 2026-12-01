@@ -228,6 +228,21 @@ export function messageTime(ms, now = new Date()) {
   return `${date}, ${time}`;
 }
 
+// Notification text for the first question claude asks in `events`, or null
+// when none of them waits on the user.
+export function questionText(events) {
+  const ask = events.find(
+    (ev) =>
+      ev.type === "control_request" && ev.request?.subtype === "can_use_tool",
+  );
+  if (!ask) return null;
+  const { tool_name, input } = ask.request;
+  if (tool_name === "AskUserQuestion")
+    return input?.questions?.[0]?.question || "Claude has a question";
+  if (tool_name === "ExitPlanMode") return "Plan ready for review";
+  return `Needs permission to use ${tool_name}`;
+}
+
 export function isImageFile(file) {
   return /^image\//.test(file?.type || "");
 }
