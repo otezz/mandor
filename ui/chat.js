@@ -1821,10 +1821,19 @@ export class ChatView {
     }
   }
 
+  // A /word at the caret, at the start or after a space, so a command (often a
+  // skill) can be named mid-message; "/etc/hosts" stops matching at its second /.
+  slashWordAtCaret() {
+    const { value, selectionStart: pos, selectionEnd } = this.input;
+    if (pos !== selectionEnd || /^\S/.test(value.slice(pos))) return null;
+    const m = value.slice(0, pos).match(/(?:^|\s)\/([^\s/]*)$/);
+    return m && { query: m[1], start: pos - m[1].length - 1, end: pos };
+  }
+
   updateSuggest() {
-    const m = this.input.value.match(/^\/(\S*)$/);
-    if (!m) return this.hideSuggest();
-    const hits = matchCommands(this.commands, m[1]).slice(0, SUGGEST_MAX);
+    const word = this.slashWordAtCaret();
+    if (!word) return this.hideSuggest();
+    const hits = matchCommands(this.commands, word.query).slice(0, SUGGEST_MAX);
     if (!hits.length) return this.hideSuggest();
     this.suggestEl.replaceChildren(
       ...hits.map((c, i) => {
@@ -1845,7 +1854,16 @@ export class ChatView {
   }
 
   pickSuggestion(name) {
-    this.input.value = `/${name} `;
+    const word = this.slashWordAtCaret();
+    if (!word) return this.hideSuggest();
+    const { start, end } = word;
+    const { value } = this.input;
+    const inserted = `/${name} `;
+    this.input.value =
+      value.slice(0, start) + inserted + value.slice(end).replace(/^ /, "");
+    const caret = start + inserted.length;
+    this.input.setSelectionRange(caret, caret);
+    this.autosize();
     this.hideSuggest();
     this.input.focus();
   }
