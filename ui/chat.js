@@ -700,10 +700,19 @@ export class ChatView {
     );
     this.location = { cwd: "", branch: null };
     this.locationSeq = 0;
+    this.tasksEl = h("button", "chat-tasks");
+    this.tasksEl.type = "button";
+    this.tasksEl.hidden = true;
+    this.tasksListEl = h("ul", "chat-tasks-list");
+    this.tasksListEl.hidden = true;
+    this.tasksEl.addEventListener("click", () => {
+      this.tasksListEl.hidden = !this.tasksListEl.hidden;
+      this.tasksEl.setAttribute("aria-expanded", !this.tasksListEl.hidden);
+    });
     const footer = h("div", "chat-footer");
-    footer.append(this.locationEl, this.usageEl);
+    footer.append(this.locationEl, this.tasksEl, this.usageEl);
     const compose = h("div", "chat-compose");
-    compose.append(this.suggestEl, box, footer);
+    compose.append(this.suggestEl, box, footer, this.tasksListEl);
 
     this.root = h("div", "chat-root");
     this.root.append(scrollWrap, this.statusEl, compose);
@@ -749,6 +758,29 @@ export class ChatView {
     this.ended = false;
     this.input.disabled = false;
     this.setBusy(false);
+    this.showTasks([]);
+  }
+
+  // Ambient tasks (watchers, transcript-less work) are not activity, so the
+  // CLI asks hosts to leave them out of indicators.
+  showTasks(tasks) {
+    const active = (Array.isArray(tasks) ? tasks : []).filter(
+      (t) => !t.ambient,
+    );
+    const n = active.length;
+    this.tasksEl.hidden = !n;
+    this.tasksEl.replaceChildren(
+      h("span", "chat-tasks-dot"),
+      h("span", "", `${n} background task${n === 1 ? "" : "s"}`),
+    );
+    this.tasksEl.title = active.map((t) => t.description).join("\n");
+    this.tasksListEl.replaceChildren(
+      ...active.map((t) => h("li", "", t.description || t.task_type)),
+    );
+    if (!n) {
+      this.tasksListEl.hidden = true;
+      this.tasksEl.setAttribute("aria-expanded", false);
+    }
   }
 
   focus() {
@@ -822,6 +854,7 @@ export class ChatView {
   markEnded() {
     this.ended = true;
     this.setBusy(false);
+    this.showTasks([]);
     this.note("Session ended. Restart it from the session's menu.");
     this.input.disabled = true;
   }
@@ -1390,6 +1423,8 @@ export class ChatView {
         return this.note("Conversation compacted");
       case "bridge_state":
         return this.note(`Remote control: ${ev.state}`, "dim");
+      case "background_tasks_changed":
+        return this.showTasks(ev.tasks);
       case "task_notification":
         // A task started by a tool call (a Bash command, an agent) is already
         // shown by that call's card; its summary is often just the command.

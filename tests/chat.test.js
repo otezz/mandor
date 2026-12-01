@@ -585,6 +585,57 @@ describe("ChatView", () => {
     expect(notes).toEqual(["Background job done"]);
   });
 
+  test("background tasks show a count, list and clear", () => {
+    const chip = () => view.root.querySelector(".chat-tasks");
+    const list = () => view.root.querySelector(".chat-tasks-list");
+    expect(chip().hidden).toBe(true);
+    view.applyEvents([
+      {
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks: [
+          { task_id: "a", task_type: "local_bash", description: "dev server" },
+          { task_id: "b", task_type: "local_agent", description: "research" },
+          { task_id: "c", task_type: "monitor", description: "w", ambient: true },
+        ],
+      },
+    ]);
+    expect(chip().hidden).toBe(false);
+    expect(chip().textContent).toBe("2 background tasks");
+    expect(list().hidden).toBe(true);
+    chip().click();
+    expect(list().hidden).toBe(false);
+    expect([...list().children].map((li) => li.textContent)).toEqual([
+      "dev server",
+      "research",
+    ]);
+    view.applyEvents([
+      {
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks: [{ task_id: "a", task_type: "local_bash", description: "x" }],
+      },
+    ]);
+    expect(chip().textContent).toBe("1 background task");
+    view.applyEvents([
+      { type: "system", subtype: "background_tasks_changed", tasks: [] },
+    ]);
+    expect(chip().hidden).toBe(true);
+    expect(list().hidden).toBe(true);
+  });
+
+  test("ending the session clears background tasks", () => {
+    view.applyEvents([
+      {
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks: [{ task_id: "a", task_type: "local_bash", description: "x" }],
+      },
+    ]);
+    view.markEnded();
+    expect(view.root.querySelector(".chat-tasks").hidden).toBe(true);
+  });
+
   test("live synthetic compaction summary is hidden", () => {
     view.applyEvents([
       { type: "user", isSynthetic: true, message: { content: "summary text" } },
