@@ -875,6 +875,8 @@ export class ChatView {
     this.setBusy(false);
     this.showTasks([]);
     this.showPromptSuggestion("");
+    for (const msg of this.log.querySelectorAll(".chat-msg.queued"))
+      msg.classList.remove("queued");
     this.note("Session ended. Restart it from the session's menu.");
     this.input.disabled = true;
   }
@@ -1238,15 +1240,27 @@ export class ChatView {
   apply(ev, history) {
     this.event = ev;
     switch (ev.type) {
-      case "mandor_user":
+      case "mandor_user": {
         if (!history) this.follow = true;
         this.showPromptSuggestion("");
         this.busySince = null;
         this.setBusy(true);
-        return this.userMessage(
+        const msg = this.userMessage(
           ev.text,
           Array.isArray(ev.images) ? ev.images : [],
         );
+        if (ev.queued) {
+          msg.classList.add("queued");
+          msg.dataset.queued = ev.queued;
+        }
+        return msg;
+      }
+      case "mandor_delivered":
+        for (const id of ev.ids || [])
+          this.log
+            .querySelector(`.chat-msg.queued[data-queued="${Number(id)}"]`)
+            ?.classList.remove("queued");
+        return;
       case "mandor_bash":
         if (!history) this.follow = true;
         this.showPromptSuggestion("");

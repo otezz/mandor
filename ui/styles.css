@@ -2844,6 +2844,20 @@ body.active-chat .keybar {
 .chat-msg.user[data-time]::after {
   text-align: right;
 }
+.chat-msg.user.queued .chat-bubble {
+  opacity: 0.6;
+}
+.chat-msg.user.queued::after {
+  content: "Queued";
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--fg-dim);
+  text-align: right;
+}
+.chat-msg.user.queued[data-time]::after {
+  content: "Queued · " attr(data-time);
+}
 .chat-bubble {
   background: var(--chat-surface);
   border-radius: 16px;
