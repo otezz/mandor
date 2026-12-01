@@ -787,7 +787,6 @@ export class ChatView {
     this.perms = new Map();
     this.stream = null;
     this.lastSeq = 0;
-    this.compactPending = false;
     this.showPromptSuggestion("");
     this.ended = false;
     this.input.disabled = false;
@@ -1324,15 +1323,11 @@ export class ChatView {
 
   applyUser(ev) {
     if (ev.isMeta) return;
-    // The compaction summary. Reopened history flags it; live, it is the
-    // synthetic message right after compact_boundary, which has its own note.
-    // Older CLIs also marked it isReplay: false; newer ones leave that out.
     if (ev.isCompactSummary) return this.note("Conversation compacted");
-    const afterCompact = this.compactPending;
-    if (!ev.parent_tool_use_id) this.compactPending = false;
-    if (ev.isSynthetic && (afterCompact || ev.isReplay === false)) return;
     const content = ev.message?.content;
-    if (ev.isSynthetic && typeof content === "string") return;
+    // Live, claude injects text of its own as synthetic messages (compaction
+    // summaries, skill bodies); only replayed command output is shown.
+    if (ev.isSynthetic && (!ev.isReplay || typeof content === "string")) return;
     const parent = ev.parent_tool_use_id;
     if (Array.isArray(content)) {
       const images = parent ? [] : content.filter((b) => b.type === "image");
@@ -1489,7 +1484,6 @@ export class ChatView {
               : this.statusDetail;
         return;
       case "compact_boundary":
-        this.compactPending = true;
         return this.note("Conversation compacted");
       case "bridge_state":
         return this.note(`Remote control: ${ev.state}`, "dim");
