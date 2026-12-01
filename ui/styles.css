@@ -2830,8 +2830,43 @@ img.chat-thumb {
   font-variant-numeric: tabular-nums;
 }
 .chat-usage[hidden],
-.chat-location[hidden] {
+.chat-location[hidden],
+.chat-tasks[hidden],
+.chat-tasks-list[hidden] {
   display: none;
+}
+.chat-tasks {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.chat-tasks:hover {
+  color: var(--fg);
+}
+.chat-tasks-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: chat-pulse 1.2s ease-in-out infinite;
+}
+.chat-tasks-list {
+  margin: 4px 0 0;
+  padding: 0 6px 0 24px;
+  color: var(--fg-dim);
+  font-size: calc(var(--chat-fs) * 0.75);
+}
+.chat-tasks-list li {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .chat-location {
   display: flex;
