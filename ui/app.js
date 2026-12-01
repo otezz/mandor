@@ -7,6 +7,7 @@ import { ChatView } from "./chat.js";
 
 const IS_REMOTE = !window.__TAURI__;
 let invoke, listen, appWindow, uploadFile;
+let reconnectEvents = () => {};
 
 // crypto.randomUUID() needs a secure context (https:, or localhost/127.0.0.1) —
 // exactly what a remote browser reached over plain http on a LAN/Tailscale IP
@@ -126,17 +127,19 @@ if (!IS_REMOTE) {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     // clientId tags this connection so the backend can release this client's
     // claimed session sizes (see resize_pty/claim_control) when it closes.
-    ws = new WebSocket(
+    const sock = (ws = new WebSocket(
       withToken(
         `${proto}//${location.host}/ws?clientId=${encodeURIComponent(CLIENT_ID)}`,
       ),
-    );
-    ws.addEventListener("open", () => {
+    ));
+    sock.addEventListener("open", () => {
+      if (ws !== sock) return;
       wsReconnectDelay = 1000;
       setConnected(true);
       syncRemoteLiveState(); // a no-op until restore() has finished
     });
-    ws.addEventListener("message", (ev) => {
+    sock.addEventListener("message", (ev) => {
+      if (ws !== sock) return;
       let msg;
       try {
         msg = JSON.parse(ev.data);
@@ -146,13 +149,21 @@ if (!IS_REMOTE) {
       const cbs = remoteListeners.get(msg.event);
       if (cbs) for (const cb of cbs) cb({ payload: msg.payload });
     });
-    ws.addEventListener("close", () => {
+    sock.addEventListener("close", () => {
+      if (ws !== sock) return;
       setConnected(false);
       setTimeout(connectRemoteWs, wsReconnectDelay);
       wsReconnectDelay = Math.min(wsReconnectDelay * 1.5, 15000);
     });
   }
   connectRemoteWs();
+  // A socket can look open yet deliver nothing (a phone that slept, a proxy
+  // that dropped it); closing one like that can hang, so replace it outright.
+  reconnectEvents = () => {
+    const old = ws;
+    connectRemoteWs();
+    old?.close();
+  };
 
   listen = async (event, cb) => {
     if (!remoteListeners.has(event)) remoteListeners.set(event, new Set());
@@ -4010,7 +4021,8 @@ async function syncRemoteLiveState() {
     // Sessions unknown here are deliberately ignored: persisted ones reach this
     // tab as cold pills via store-update (and are adopted on the next pass),
     // and incognito ones are never shared between clients.
-    for (const { id, idleMs, startedAtMs, kind } of running) {
+    let missedEvents = false;
+    for (const { id, idleMs, startedAtMs, kind, seq } of running) {
       const s = sessions.get(id);
       if (!s || s.spawning) continue;
       // Mid view switch: the store hasn't told this client the new kind yet.
@@ -4018,7 +4030,16 @@ async function syncRemoteLiveState() {
       if (!s.live) adopt(s, startedAtMs, idleMs);
       else if (s.ptyStartedAt === undefined) s.ptyStartedAt = startedAtMs;
       else if (s.ptyStartedAt !== startedAtMs) adopt(s, startedAtMs, idleMs);
+      else if (kind === "chat" && s.term && !s.chatBuffer) {
+        // Events the backend had a poll ago should have arrived by now.
+        if (s.term.lastSeq < (s.backendSeq ?? 0)) {
+          missedEvents = true;
+          syncChat(s);
+        }
+      }
+      if (kind === "chat") s.backendSeq = seq;
     }
+    if (missedEvents) reconnectEvents();
 
     for (const s of sessions.values()) {
       // `spawning`: live here but the backend doesn't list it until open_pty
