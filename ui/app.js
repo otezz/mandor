@@ -1226,7 +1226,17 @@ function buildGroupHeader(g, count) {
   countEl.textContent = String(
     count ?? [...sessions.values()].filter((s) => s.groupId === g.id).length,
   );
-  header.append(caret, name, countEl);
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "group-add";
+  add.textContent = "+";
+  add.title = `New session in ${g.name}`;
+  add.setAttribute("aria-label", add.title);
+  add.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openNewSession(g.id);
+  });
+  header.append(caret, name, countEl, add);
 
   header.addEventListener("click", () => {
     if (justDragged || name.isContentEditable) return;
@@ -1326,7 +1336,13 @@ function buildRow(s) {
     z.title = "Suspended to free memory — click to resume";
     row.append(z);
   }
-  row.append(name);
+  const text = document.createElement("span");
+  text.className = "s-text";
+  const sub = document.createElement("span");
+  sub.className = "s-sub";
+  sub.textContent = sessionSubtitle(s);
+  text.append(name, sub);
+  row.append(text);
   if (s.pr && s.pr.prUrl) {
     const pr = document.createElement("span");
     pr.className = "s-pr";
@@ -2827,6 +2843,29 @@ function refreshBadge(s) {
   const bg = s.id !== activeId;
   row.classList.toggle("has-attention", bg && !!s.attention);
   row.classList.toggle("working", bg && !!s.working && !s.attention);
+  const sub = row.querySelector(".s-sub");
+  if (sub) sub.textContent = sessionSubtitle(s);
+}
+
+// The session list's second line on mobile: what the session is doing, then its
+// latest reply (chat view) or its folder.
+function sessionSubtitle(s) {
+  const status = sessionStatus(s);
+  const waiting =
+    s.live && s.kind === "chat" && s.term?.pendingPermissions() > 0;
+  const label = waiting
+    ? "Waiting for you"
+    : {
+        working: "Working",
+        suspended: "Suspended",
+        exited: "Exited",
+        "not-running": "Not running",
+      }[status];
+  const detail =
+    (s.kind === "chat" && s.term?.lastReplyText?.()) ||
+    (s.cwd || "").split("/").filter(Boolean).pop() ||
+    s.cwd;
+  return [label, detail].filter(Boolean).join(" · ");
 }
 
 // Treat output→idle as "finished a turn" only if the burst lasted at least this

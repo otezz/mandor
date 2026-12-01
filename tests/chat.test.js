@@ -624,6 +624,28 @@ describe("ChatView", () => {
     expect(list().hidden).toBe(true);
   });
 
+  test("lastReplyText is the latest reply as one plain line", () => {
+    expect(view.lastReplyText()).toBe("");
+    view.applyEvents([
+      {
+        type: "assistant",
+        message: { id: "m1", content: [{ type: "text", text: "first" }] },
+      },
+      {
+        type: "assistant",
+        message: {
+          id: "m2",
+          content: [
+            { type: "text", text: "## Done\n\nPushed **the** `branch`.\n" },
+          ],
+        },
+      },
+    ]);
+    expect(view.lastReplyText()).toBe("Done Pushed the branch.");
+    view.reset();
+    expect(view.lastReplyText()).toBe("");
+  });
+
   test("ending the session clears background tasks", () => {
     view.applyEvents([
       {

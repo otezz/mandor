@@ -751,6 +751,7 @@ export class ChatView {
 
   reset() {
     this.log.replaceChildren();
+    this.lastReply = null;
     this.tools = new Map();
     this.perms = new Map();
     this.stream = null;
@@ -1176,7 +1177,20 @@ export class ChatView {
     box.dataset.plain = text;
     this.stamp(box);
     if (!el) this.add(box);
+    this.lastReply = { text, plain: null };
     return box;
+  }
+
+  // The latest reply as one line of plain text, for the session list. Parsed
+  // in an inert document so its images don't load.
+  lastReplyText() {
+    const r = this.lastReply;
+    if (!r) return "";
+    r.plain ??= new DOMParser()
+      .parseFromString(markdown(r.text), "text/html")
+      .body.textContent.replace(/\s+/g, " ")
+      .trim();
+    return r.plain;
   }
 
   thinking(text, el) {
