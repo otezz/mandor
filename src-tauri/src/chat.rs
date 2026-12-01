@@ -167,6 +167,7 @@ fn build_args<'a>(o: &SpawnOptions<'a>) -> Vec<String> {
         "stream-json",
         "--verbose",
         "--include-partial-messages",
+        "--prompt-suggestions",
         "--permission-prompt-tool",
         "stdio",
     ]
@@ -1133,6 +1134,7 @@ mod tests {
         assert!(has_pair(&args, "--input-format", "stream-json"));
         assert!(has_pair(&args, "--output-format", "stream-json"));
         assert!(has_pair(&args, "--permission-prompt-tool", "stdio"));
+        assert!(args.contains(&"--prompt-suggestions".to_string()));
         assert!(args.contains(&"-p".to_string()));
         assert!(!args.contains(&"--dangerously-skip-permissions".to_string()));
     }

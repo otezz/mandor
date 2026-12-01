@@ -631,6 +631,15 @@ export class ChatView {
     this.input.placeholder = matchMedia("(max-width: 700px)").matches
       ? "Message claude"
       : "Message claude (/ for commands, ! to run a shell command)";
+    this.defaultPlaceholder = this.input.placeholder;
+    this.promptSuggestion = "";
+    // Touch keyboards have no Tab to take the ghost text, so a chip does.
+    this.promptSuggestEl = h("button", "chat-prompt-suggestion");
+    this.promptSuggestEl.type = "button";
+    this.promptSuggestEl.hidden = true;
+    this.promptSuggestEl.addEventListener("click", () =>
+      this.acceptPromptSuggestion(),
+    );
     this.modePicker = new ChatPicker("chat-mode", "Permission mode", (mode) =>
       this.hooks.control({ subtype: "set_permission_mode", mode }),
     );
@@ -712,7 +721,13 @@ export class ChatView {
     const footer = h("div", "chat-footer");
     footer.append(this.locationEl, this.tasksEl, this.usageEl);
     const compose = h("div", "chat-compose");
-    compose.append(this.suggestEl, box, footer, this.tasksListEl);
+    compose.append(
+      this.suggestEl,
+      this.promptSuggestEl,
+      box,
+      footer,
+      this.tasksListEl,
+    );
 
     this.root = h("div", "chat-root");
     this.root.append(scrollWrap, this.statusEl, compose);
@@ -726,6 +741,7 @@ export class ChatView {
     this.input.addEventListener("input", () => {
       this.autosize();
       this.updateSuggest();
+      this.updatePromptSuggestion();
     });
     this.input.addEventListener("keydown", (e) => this.onKey(e));
     this.input.addEventListener("paste", (e) => {
@@ -756,6 +772,7 @@ export class ChatView {
     this.perms = new Map();
     this.stream = null;
     this.lastSeq = 0;
+    this.showPromptSuggestion("");
     this.ended = false;
     this.input.disabled = false;
     this.setBusy(false);
@@ -856,6 +873,7 @@ export class ChatView {
     this.ended = true;
     this.setBusy(false);
     this.showTasks([]);
+    this.showPromptSuggestion("");
     this.note("Session ended. Restart it from the session's menu.");
     this.input.disabled = true;
   }
@@ -1221,6 +1239,7 @@ export class ChatView {
     switch (ev.type) {
       case "mandor_user":
         if (!history) this.follow = true;
+        this.showPromptSuggestion("");
         this.busySince = null;
         this.setBusy(true);
         return this.userMessage(
@@ -1229,6 +1248,7 @@ export class ChatView {
         );
       case "mandor_bash":
         if (!history) this.follow = true;
+        this.showPromptSuggestion("");
         return this.userMessage(`! ${ev.command}`);
       case "mandor_bash_output":
         if (!history && !this.replaying) this.refreshLocation();
@@ -1263,6 +1283,8 @@ export class ChatView {
         );
       case "control_response":
         return this.applyControlResponse(ev);
+      case "prompt_suggestion":
+        return this.showPromptSuggestion(ev.suggestion);
       case "conversation_reset":
         return this.note("Conversation cleared");
       case "mandor_stderr":
@@ -1762,6 +1784,14 @@ export class ChatView {
         return;
       }
     }
+    if (
+      (e.key === "Tab" || e.key === "ArrowRight") &&
+      !this.input.value &&
+      this.acceptPromptSuggestion()
+    ) {
+      e.preventDefault();
+      return;
+    }
     // Touch keyboards have no Shift+Enter: Enter adds a line, the button sends.
     if (
       e.key === "Enter" &&
@@ -1817,5 +1847,32 @@ export class ChatView {
 
   hideSuggest() {
     this.suggestEl.hidden = true;
+  }
+
+  // claude's predicted next prompt, shown until the next message is sent.
+  showPromptSuggestion(text) {
+    this.promptSuggestion = typeof text === "string" ? text.trim() : "";
+    const touch = matchMedia("(pointer: coarse)").matches;
+    this.input.placeholder =
+      (!touch && this.promptSuggestion) || this.defaultPlaceholder;
+    this.promptSuggestEl.textContent = this.promptSuggestion;
+    this.promptSuggestEl.dataset.touch = touch;
+    this.updatePromptSuggestion();
+  }
+
+  updatePromptSuggestion() {
+    this.promptSuggestEl.hidden =
+      !this.promptSuggestion ||
+      this.promptSuggestEl.dataset.touch !== "true" ||
+      !!this.input.value;
+  }
+
+  acceptPromptSuggestion() {
+    if (!this.promptSuggestion || this.ended) return false;
+    this.input.value = this.promptSuggestion;
+    this.autosize();
+    this.updatePromptSuggestion();
+    this.input.focus();
+    return true;
   }
 }

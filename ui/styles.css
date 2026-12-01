@@ -3579,6 +3579,26 @@ details[open] > summary > .chat-chevron,
 .chat-box:focus-within {
   border-color: color-mix(in srgb, var(--fg) 20%, transparent);
 }
+.chat-prompt-suggestion {
+  display: block;
+  max-width: 100%;
+  margin: 0 0 6px auto;
+  padding: 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent);
+  border-radius: 14px;
+  background: none;
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: calc(var(--chat-fs) * 0.85);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chat-prompt-suggestion[hidden] {
+  display: none;
+}
 .chat-box:has(.chat-input.bash) {
   border-color: color-mix(in srgb, var(--red) 70%, transparent);
 }

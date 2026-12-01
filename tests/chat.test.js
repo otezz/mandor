@@ -646,6 +646,47 @@ describe("ChatView", () => {
     expect(view.lastReplyText()).toBe("");
   });
 
+  test("prompt suggestion is ghost text that Tab takes, until the next send", () => {
+    const placeholder = view.input.placeholder;
+    view.applyEvents([{ type: "prompt_suggestion", suggestion: "run the tests" }]);
+    expect(view.input.placeholder).toBe("run the tests");
+    expect(view.root.querySelector(".chat-prompt-suggestion").hidden).toBe(true);
+    const tab = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+    view.input.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(true);
+    expect(view.input.value).toBe("run the tests");
+    view.input.value = "";
+    view.applyEvents([{ type: "mandor_user", text: "hi" }]);
+    expect(view.input.placeholder).toBe(placeholder);
+    const tab2 = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+    view.input.dispatchEvent(tab2);
+    expect(tab2.defaultPrevented).toBe(false);
+    expect(view.input.value).toBe("");
+  });
+
+  test("prompt suggestion is a tappable chip on touch screens", () => {
+    const real = window.matchMedia;
+    window.matchMedia = (q) => ({ matches: q === "(pointer: coarse)" });
+    try {
+      const placeholder = view.input.placeholder;
+      view.applyEvents([{ type: "prompt_suggestion", suggestion: "commit it" }]);
+      const chip = view.root.querySelector(".chat-prompt-suggestion");
+      expect(view.input.placeholder).toBe(placeholder);
+      expect(chip.hidden).toBe(false);
+      expect(chip.textContent).toBe("commit it");
+      chip.click();
+      expect(view.input.value).toBe("commit it");
+      expect(chip.hidden).toBe(true);
+      view.input.value = "";
+      view.input.dispatchEvent(new Event("input"));
+      expect(chip.hidden).toBe(false);
+      view.markEnded();
+      expect(chip.hidden).toBe(true);
+    } finally {
+      window.matchMedia = real;
+    }
+  });
+
   test("ending the session clears background tasks", () => {
     view.applyEvents([
       {
