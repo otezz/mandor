@@ -2532,6 +2532,13 @@ body.remote {
 }
 body.remote .window {
   height: var(--vvh, 100dvh);
+  /* viewport-fit=cover runs the page under an iPhone's rounded corners and
+     home indicator; the open keyboard covers that strip, so it needs none. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+html.keyboard-open body.remote .window {
+  padding-bottom: 0;
 }
 
 /* Touch key bar: the keys a phone keyboard lacks */
@@ -2595,6 +2602,37 @@ body.active-chat .keybar {
 
   body.mobile-list .titlebar-side {
     flex: 1;
+  }
+
+  .sidebar-footer {
+    justify-content: space-around;
+    padding: 2px 4px;
+  }
+
+  .sidebar-footer-btn {
+    width: auto;
+    min-width: 72px;
+    height: 50px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font: inherit;
+    font-size: 11px;
+  }
+
+  .sidebar-footer-btn svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .sidebar-footer-btn::after {
+    content: attr(data-label);
+  }
+
+  .sidebar-quit {
+    margin-left: 0;
   }
 
   .titlebar {
