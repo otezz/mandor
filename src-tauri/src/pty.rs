@@ -426,6 +426,11 @@ struct PtyExit {
 }
 
 #[derive(Clone, Serialize)]
+struct SessionStarted {
+    id: String,
+}
+
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunningPty {
     id: String,
@@ -468,6 +473,12 @@ pub(crate) fn slugify(name: &str) -> String {
         out.pop();
     }
     out
+}
+
+/// Tells every client a session's process is up, so one that didn't start it
+/// (the desktop, when a phone did) can show it as live.
+pub(crate) fn emit_started(app: &AppHandle, id: &str) {
+    let _ = app.emit("session-started", SessionStarted { id: id.to_string() });
 }
 
 /// Spawn interactive `claude` in a PTY under `cwd` and start streaming its output.
@@ -709,7 +720,7 @@ pub fn open_pty(
         exited.remove(&id);
     }
     state.sessions.lock().map_err(|e| e.to_string())?.insert(
-        id,
+        id.clone(),
         PtySession {
             cwd,
             master: pair.master,
@@ -729,6 +740,7 @@ pub fn open_pty(
             name,
         },
     );
+    emit_started(&app, &id);
     Ok(())
 }
 
