@@ -2952,7 +2952,6 @@ img.chat-thumb {
   display: none;
 }
 .chat-usage {
-  margin-left: auto;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -3000,6 +2999,7 @@ img.chat-thumb {
 }
 .chat-location {
   display: flex;
+  flex: 1 1 100%;
   align-items: center;
   gap: 4px;
   min-width: 0;
@@ -3030,7 +3030,8 @@ img.chat-thumb {
   gap: 3px;
   flex: none;
   max-width: 40%;
-  margin-left: 6px;
+  margin-left: auto;
+  padding-left: 12px;
   white-space: nowrap;
 }
 .chat-location-branch:empty {
@@ -3706,6 +3707,20 @@ details[open] > summary > .chat-chevron,
   border-radius: 0;
   box-shadow: none;
   object-fit: cover;
+}
+.chat-attachment-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 0 32px 0 12px;
+  font-size: calc(var(--chat-fs) * 0.85);
+}
+.chat-attachment-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .chat-attachment-remove {
   position: absolute;

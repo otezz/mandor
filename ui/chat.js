@@ -56,6 +56,7 @@ const ICONS = {
   send: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
   attach:
     '<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
   folder:
     '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   branch:
@@ -255,6 +256,11 @@ const IMAGE_EXTENSIONS = {
   webp: "image/webp",
   bmp: "image/bmp",
 };
+
+// Paths as typed into a prompt: space-separated, quoted when they have spaces.
+export function quotePaths(paths) {
+  return paths.map((p) => (/\s/.test(p) ? `"${p}"` : p)).join(" ");
+}
 
 // The image MIME type a dropped file's path implies, or null for other files.
 export function imageTypeForPath(path) {
@@ -1729,15 +1735,11 @@ export class ChatView {
         rest.push(file);
         continue;
       }
-      const chip = h("div", "chat-attachment pending");
-      const remove = h("button", "chat-attachment-remove", "×");
-      remove.type = "button";
-      remove.title = "Remove";
-      chip.append(remove);
-      const att = { chip, ready: prepareImage(file) };
-      remove.addEventListener("click", () => this.dropAttachment(att));
-      this.attachments.push(att);
-      this.attachEl.append(chip);
+      const att = this.attach(
+        h("div", "chat-attachment pending"),
+        prepareImage(file),
+      );
+      const { chip } = att;
       att.ready.then(
         (img) => {
           this.fullImages.set(
@@ -1759,6 +1761,31 @@ export class ChatView {
     this.attachEl.hidden = !this.attachments.length;
     if (rest.length < files.length) this.input.focus();
     return rest;
+  }
+
+  // Other files as chips; their paths go into the message when it is sent.
+  addFiles(paths) {
+    for (const path of paths) {
+      const chip = h("div", "chat-attachment chat-attachment-file");
+      chip.title = path;
+      const name = path.split(/[\\/]/).pop() || path;
+      chip.append(icon("file"), h("span", "chat-attachment-name", name));
+      this.attach(chip, Promise.resolve(null), path);
+    }
+    this.attachEl.hidden = !this.attachments.length;
+    if (paths.length) this.input.focus();
+  }
+
+  attach(chip, ready, path = null) {
+    const remove = h("button", "chat-attachment-remove", "×");
+    remove.type = "button";
+    remove.title = "Remove";
+    chip.append(remove);
+    const att = { chip, ready, path };
+    remove.addEventListener("click", () => this.dropAttachment(att));
+    this.attachments.push(att);
+    this.attachEl.append(chip);
+    return att;
   }
 
   dropAttachment(att) {
@@ -1795,12 +1822,14 @@ export class ChatView {
     if (text) this.sent.push(text);
     this.sentIndex = -1;
     if (!pending.length) return this.hooks.send(text, []);
+    const paths = pending.filter((a) => a.path).map((a) => a.path);
+    const message = [text, quotePaths(paths)].filter(Boolean).join("\n");
     const settled = await Promise.allSettled(pending.map((a) => a.ready));
     const images = settled
-      .filter((r) => r.status === "fulfilled")
+      .filter((r) => r.status === "fulfilled" && r.value)
       .map((r) => r.value);
-    if (!text && !images.length) return;
-    this.hooks.send(text, images);
+    if (!message && !images.length) return;
+    this.hooks.send(message, images);
   }
 
   onKey(e) {
