@@ -403,6 +403,10 @@ function toolInputView(name, input) {
   return h("pre", "chat-pre", JSON.stringify(i, null, 2));
 }
 
+// WebKitGTK revalidates every highlighted range on each repaint, so thousands
+// of matches (the first letter typed) freeze a streaming chat.
+const MAX_HIGHLIGHTS = 200;
+
 // Find in the conversation, with the interface the find bar uses for xterm's
 // SearchAddon. Matches are painted with the CSS Custom Highlight API, so the
 // log's DOM is left alone.
@@ -471,7 +475,12 @@ class ChatSearch {
     const current = ranges[this.index];
     if (current) this.reveal(current);
     if (typeof Highlight === "function" && CSS.highlights) {
-      CSS.highlights.set("chat-find", new Highlight(...ranges));
+      const from = Math.min(
+        Math.max(0, this.index - MAX_HIGHLIGHTS / 2),
+        Math.max(0, n - MAX_HIGHLIGHTS),
+      );
+      const shown = ranges.slice(from, from + MAX_HIGHLIGHTS);
+      CSS.highlights.set("chat-find", new Highlight(...shown));
       const cur = new Highlight(...(current ? [current] : []));
       cur.priority = 1;
       CSS.highlights.set("chat-find-current", cur);
