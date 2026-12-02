@@ -909,8 +909,8 @@ fn load_pending(path: Option<&Path>) -> Vec<BashRun> {
         .unwrap_or_default()
 }
 
-/// Run a `!` command in the session's folder without starting a turn. Its
-/// output shows in the chat now and reaches claude with the next message.
+/// Run a `!` command in the session's folder, show its output in the chat, then
+/// hand it to claude, which answers it like a message.
 #[tauri::command]
 pub async fn chat_bash(
     state: State<'_, ChatState>,
@@ -946,7 +946,19 @@ pub async fn chat_bash(
     // The session may have ended while the command ran; nothing to send then.
     let _ = with_session(&state, &id, |s| {
         s.pending_bash.push(run);
-        save_pending(pending_path(&id).as_deref(), &s.pending_bash);
+        let path = pending_path(&id);
+        save_pending(path.as_deref(), &s.pending_bash);
+        let context: Vec<String> = s.pending_bash.iter().flat_map(bash_context).collect();
+        let mut sh = s.shared.lock().map_err(|e| e.to_string())?;
+        write_line(
+            &mut s.stdin,
+            &json!({"type": "user", "message": {"role": "user",
+                    "content": user_content(&context, "", &[])?}}),
+        )?;
+        s.pending_bash.clear();
+        save_pending(path.as_deref(), &[]);
+        sh.busy = true;
+        sh.last_active = Some(Instant::now());
         Ok(())
     });
     Ok(())
