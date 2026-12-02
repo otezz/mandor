@@ -244,6 +244,12 @@ export function questionText(events) {
   return `Needs permission to use ${tool_name}`;
 }
 
+// On a touch screen, focusing the composer pops up the keyboard, so only a
+// tap on it should do that.
+const touchScreen = () => matchMedia("(pointer: coarse)").matches;
+
+const INTERACTIVE = "a, button, input, textarea, select, summary, [tabindex]";
+
 export function isImageFile(file) {
   return /^image\//.test(file?.type || "");
 }
@@ -769,7 +775,9 @@ export class ChatView {
     this.root.append(scrollWrap, this.statusEl, compose);
     this.root.addEventListener("click", (e) => {
       const thumb = e.target.closest("img.chat-thumb");
-      if (thumb) this.lightbox(thumb.getAttribute("src"));
+      if (thumb) return this.lightbox(thumb.getAttribute("src"));
+      if (e.target.closest(INTERACTIVE) || !getSelection().isCollapsed) return;
+      this.focus();
     });
     el.append(this.root);
     this.refreshLocation();
@@ -838,7 +846,7 @@ export class ChatView {
   }
 
   focus() {
-    this.input.focus();
+    if (!touchScreen()) this.input.focus();
   }
 
   // The log keeps only previews; the full image is known to the client that
@@ -1759,7 +1767,7 @@ export class ChatView {
       );
     }
     this.attachEl.hidden = !this.attachments.length;
-    if (rest.length < files.length) this.input.focus();
+    if (rest.length < files.length) this.focus();
     return rest;
   }
 
@@ -1773,7 +1781,7 @@ export class ChatView {
       this.attach(chip, Promise.resolve(null), path);
     }
     this.attachEl.hidden = !this.attachments.length;
-    if (paths.length) this.input.focus();
+    if (paths.length) this.focus();
   }
 
   attach(chip, ready, path = null) {
