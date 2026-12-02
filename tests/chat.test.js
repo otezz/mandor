@@ -1463,6 +1463,38 @@ describe("ChatView", () => {
       expect(group.classList.contains("open")).toBe(true);
     });
 
+    test("highlights only the matches around the current one", () => {
+      const realHighlight = globalThis.Highlight;
+      const realCSS = Object.getOwnPropertyDescriptor(globalThis, "CSS");
+      const set = new Map();
+      globalThis.Highlight = class {
+        constructor(...ranges) {
+          this.ranges = ranges;
+        }
+      };
+      Object.defineProperty(globalThis, "CSS", {
+        value: { highlights: { set: (k, v) => set.set(k, v) } },
+        configurable: true,
+      });
+      try {
+        view.log.innerHTML = `<div class="chat-msg">${"x ".repeat(1000)}</div>`;
+        view.search.findNext("x");
+        expect(last().resultCount).toBe(1000);
+        expect(set.get("chat-find").ranges.length).toBe(200);
+        expect(set.get("chat-find-current").ranges.length).toBe(1);
+        view.search.findPrevious("x");
+        expect(last().resultIndex).toBe(999);
+        const shown = set.get("chat-find").ranges;
+        const current = set.get("chat-find-current").ranges[0];
+        expect(shown.length).toBe(200);
+        expect(shown).toContain(current);
+        expect(shown[0].startOffset).toBe(800 * 2);
+      } finally {
+        globalThis.Highlight = realHighlight;
+        Object.defineProperty(globalThis, "CSS", realCSS);
+      }
+    });
+
     test("a changed query starts over; clearing resets", () => {
       view.search.findNext("alpha");
       view.search.findNext("alpha");
