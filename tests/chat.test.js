@@ -14,6 +14,7 @@ const {
   messageTime,
   matchCommands,
   questionText,
+  quotePaths,
   toolArg,
   toolIcon,
 } = await import("../ui/chat.js");
@@ -238,6 +239,13 @@ describe("toolArg", () => {
 
   test("does not trim a sibling directory sharing the prefix", () => {
     expect(toolArg("Read", { file_path: "/w/p2/a" }, "/w/p")).toBe("/w/p2/a");
+  });
+});
+
+describe("quotePaths", () => {
+  test("quotes only paths with spaces", () => {
+    expect(quotePaths(["/a/b.txt", "/a b/c.txt"])).toBe('/a/b.txt "/a b/c.txt"');
+    expect(quotePaths([])).toBe("");
   });
 });
 
@@ -1029,6 +1037,29 @@ describe("ChatView", () => {
     view.input.value = "hi";
     await view.submit();
     expect(calls).toEqual([["send", "hi"]]);
+  });
+
+  test("dropped files show as chips and their paths go out on send", async () => {
+    view.addFiles(["/w/notes.txt", "/w/my report.pdf"]);
+    const chips = view.root.querySelectorAll(".chat-attachment-file");
+    expect([...chips].map((c) => c.textContent)).toEqual([
+      "notes.txt×",
+      "my report.pdf×",
+    ]);
+    expect(view.input.value).toBe("");
+    view.input.value = "summarise these";
+    await view.submit();
+    expect(calls).toEqual([
+      ["send", 'summarise these\n/w/notes.txt "/w/my report.pdf"'],
+    ]);
+    expect(view.root.querySelector(".chat-attachments").hidden).toBe(true);
+  });
+
+  test("a file chip alone sends its path; a removed one sends nothing", async () => {
+    view.addFiles(["/w/a.log", "/w/b.log"]);
+    view.root.querySelector(".chat-attachment-remove").click();
+    await view.submit();
+    expect(calls).toEqual([["send", "/w/b.log"]]);
   });
 
   test("addImages hands back files that aren't images", () => {

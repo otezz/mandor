@@ -3,7 +3,12 @@
 // (a browser tab reached through webserver.rs, over a tunnel) `invoke`/`listen`
 // are re-implemented over fetch()/WebSocket with the identical call shape, so
 // every line below this point — the whole app — is unaware which one it's on.
-import { ChatView, imageTypeForPath, questionText } from "./chat.js";
+import {
+  ChatView,
+  imageTypeForPath,
+  questionText,
+  quotePaths,
+} from "./chat.js";
 import { mergeSessions } from "./store.js";
 
 const IS_REMOTE = !window.__TAURI__;
@@ -5326,7 +5331,7 @@ appWindow.onDragDropEvent((event) => {
 });
 
 // Images become attachments, as if pasted; other files (and images that can't
-// be read) go in as paths for claude to open.
+// be read) become file chips, whose paths claude opens.
 async function attachDroppedFiles(s, paths) {
   const files = await Promise.all(
     paths.map(async (path) => {
@@ -5344,13 +5349,11 @@ async function attachDroppedFiles(s, paths) {
   const images = files.filter((f) => typeof f !== "string");
   const rest = files.filter((f) => typeof f === "string");
   if (images.length) s.term?.addImages(images);
-  if (rest.length) s.term?.paste(pathsToTerminalText(rest));
+  if (rest.length) s.term?.addFiles(rest);
 }
 
 function pathsToTerminalText(paths) {
-  return (
-    paths.map((path) => (/\s/.test(path) ? `"${path}"` : path)).join(" ") + " "
-  );
+  return quotePaths(paths) + " ";
 }
 
 // Browsers can't hand claude a local path, so a pasted/dropped/picked file is
@@ -5387,7 +5390,8 @@ async function uploadAndInsert(fileList) {
   if (paths.length) {
     const text = pathsToTerminalText(paths);
     const term = sessions.get(id)?.term;
-    if (term) term.paste(text);
+    if (term?.addFiles) term.addFiles(paths);
+    else if (term) term.paste(text);
     else invoke("write_pty", { id, data: text }).catch(() => {});
   }
   if (failures.length) showToast(failures.join("; "), true, 6000);
