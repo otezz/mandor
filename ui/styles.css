@@ -2941,8 +2941,9 @@ img.chat-thumb {
 }
 .chat-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 2px 12px;
   padding: 6px 6px 0;
   color: var(--fg-dim);
   font-size: calc(var(--chat-fs) * 0.75);
