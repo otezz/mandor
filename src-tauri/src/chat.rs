@@ -66,8 +66,9 @@ struct ChatSession {
     history_offset: u64,
     shared: Arc<Mutex<Shared>>,
     // `!` commands and their output, sent ahead of the next user message the
-    // way the terminal's bash mode records them.
-    pending_context: Vec<String>,
+    // way the terminal's bash mode records them. Kept on disk too, so a
+    // restart before that message doesn't lose them.
+    pending_bash: Vec<BashRun>,
 }
 
 /// State the batcher thread updates while the session map is not locked.
@@ -605,10 +606,27 @@ pub fn open_chat(
             mcp_key,
             started_at_ms: now_ms(),
             history_offset,
-            shared,
-            pending_context: Vec::new(),
+            shared: shared.clone(),
+            pending_bash: Vec::new(),
         },
     );
+
+    let restored = load_pending(pending_path(&id).as_deref());
+    if !restored.is_empty() {
+        for run in &restored {
+            for ev in bash_events(run) {
+                publish_local(&app, &id, &shared, ev);
+            }
+        }
+        if let Some(s) = state
+            .sessions
+            .lock()
+            .map_err(|e| e.to_string())?
+            .get_mut(&id)
+        {
+            s.pending_bash = restored;
+        }
+    }
 
     if let Some(p) = prompt.filter(|p| resume.is_none() && !p.trim().is_empty()) {
         chat_send(state, app, id, p, None)?;
@@ -673,14 +691,18 @@ pub fn chat_send(
     let thumbs: Vec<_> = images.iter().map(|i| i.thumb.clone()).collect();
     let mut ev = json!({"type": "mandor_user", "text": text, "images": thumbs});
     with_session(&state, &id, |s| {
-        let content = user_content(&s.pending_context, &text, &images)?;
+        let context: Vec<String> = s.pending_bash.iter().flat_map(bash_context).collect();
+        let content = user_content(&context, &text, &images)?;
         // Held across the write, so claude's echo is logged after this message.
         let mut sh = s.shared.lock().map_err(|e| e.to_string())?;
         write_line(
             &mut s.stdin,
             &json!({"type": "user", "message": {"role": "user", "content": content}}),
         )?;
-        s.pending_context.clear();
+        if !s.pending_bash.is_empty() {
+            s.pending_bash.clear();
+            save_pending(pending_path(&id).as_deref(), &[]);
+        }
         if sh.busy {
             sh.next_queued_id += 1;
             let qid = sh.next_queued_id;
@@ -702,7 +724,7 @@ pub fn chat_send(
     Ok(())
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct BashOutput {
     stdout: String,
     stderr: String,
@@ -824,8 +846,16 @@ fn run_bash(cwd: &str, command: &str, timeout: Duration) -> Result<BashOutput, S
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct BashRun {
+    command: String,
+    #[serde(flatten)]
+    output: BashOutput,
+}
+
 /// The two user messages the terminal's bash mode writes for a `!` command.
-fn bash_context(command: &str, out: &BashOutput) -> [String; 2] {
+fn bash_context(run: &BashRun) -> [String; 2] {
+    let (command, out) = (&run.command, &run.output);
     [
         format!("<bash-input>{command}</bash-input>"),
         format!(
@@ -834,6 +864,49 @@ fn bash_context(command: &str, out: &BashOutput) -> [String; 2] {
             out.stderr.trim_end()
         ),
     ]
+}
+
+/// The chat events that show a `!` command and its output.
+fn bash_events(run: &BashRun) -> [Value; 2] {
+    let out = &run.output;
+    [
+        json!({"type": "mandor_bash", "command": run.command}),
+        json!({"type": "mandor_bash_output", "stdout": out.stdout, "stderr": out.stderr,
+               "code": out.code, "timed_out": out.timed_out}),
+    ]
+}
+
+/// Where a session's unsent `!` output is kept; None for an id that isn't a
+/// plain file name.
+fn pending_path(id: &str) -> Option<PathBuf> {
+    let plain = id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if id.is_empty() || !plain {
+        return None;
+    }
+    let dir = crate::store::store_dir()?.parent()?.join("chat-pending");
+    Some(dir.join(format!("{id}.json")))
+}
+
+fn save_pending(path: Option<&Path>, runs: &[BashRun]) {
+    let Some(path) = path else { return };
+    if runs.is_empty() {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(text) = serde_json::to_string(runs) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
+fn load_pending(path: Option<&Path>) -> Vec<BashRun> {
+    path.and_then(|p| std::fs::read(p).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 /// Run a `!` command in the session's folder without starting a turn. Its
@@ -853,13 +926,13 @@ pub async fn chat_bash(
         let actual = s.shared.lock().ok().and_then(|sh| sh.cwd.clone());
         Ok((actual.unwrap_or_else(|| s.cwd.clone()), s.shared.clone()))
     })?;
-    publish_local(
-        &app,
-        &id,
-        &shared,
-        json!({"type": "mandor_bash", "command": command}),
-    );
-    let cmd = command.clone();
+    let mut run = BashRun {
+        command,
+        output: BashOutput::default(),
+    };
+    let [started, _] = bash_events(&run);
+    publish_local(&app, &id, &shared, started);
+    let cmd = run.command.clone();
     let out = tauri::async_runtime::spawn_blocking(move || run_bash(&cwd, &cmd, BASH_TIMEOUT))
         .await
         .map_err(|e| e.to_string())?
@@ -867,16 +940,13 @@ pub async fn chat_bash(
             stderr: e,
             ..Default::default()
         });
-    publish_local(
-        &app,
-        &id,
-        &shared,
-        json!({"type": "mandor_bash_output", "stdout": out.stdout, "stderr": out.stderr,
-               "code": out.code, "timed_out": out.timed_out}),
-    );
+    run.output = out;
+    let [_, finished] = bash_events(&run);
+    publish_local(&app, &id, &shared, finished);
     // The session may have ended while the command ran; nothing to send then.
     let _ = with_session(&state, &id, |s| {
-        s.pending_context.extend(bash_context(&command, &out));
+        s.pending_bash.push(run);
+        save_pending(pending_path(&id).as_deref(), &s.pending_bash);
         Ok(())
     });
     Ok(())
@@ -1130,18 +1200,55 @@ mod tests {
 
     #[test]
     fn bash_context_matches_the_terminal_format() {
-        let out = BashOutput {
-            stdout: "a\nb\n".into(),
-            stderr: "warn\n".into(),
-            ..Default::default()
+        let run = BashRun {
+            command: "ls -1".into(),
+            output: BashOutput {
+                stdout: "a\nb\n".into(),
+                stderr: "warn\n".into(),
+                ..Default::default()
+            },
         };
         assert_eq!(
-            bash_context("ls -1", &out),
+            bash_context(&run),
             [
                 "<bash-input>ls -1</bash-input>".to_string(),
                 "<bash-stdout>a\nb</bash-stdout><bash-stderr>warn</bash-stderr>".to_string()
             ]
         );
+    }
+
+    #[test]
+    fn unsent_bash_output_survives_on_disk_until_sent() {
+        let dir = std::env::temp_dir().join(format!("mandor-pending-{}", std::process::id()));
+        let path = dir.join("s.json");
+        assert!(load_pending(Some(&path)).is_empty());
+        let run = BashRun {
+            command: "make".into(),
+            output: BashOutput {
+                stdout: "built".into(),
+                code: Some(2),
+                ..Default::default()
+            },
+        };
+        save_pending(Some(&path), &[run.clone(), run]);
+        let back = load_pending(Some(&path));
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[0].command, "make");
+        assert_eq!(back[0].output.stdout, "built");
+        assert_eq!(back[0].output.code, Some(2));
+        save_pending(Some(&path), &[]);
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pending_path_refuses_ids_that_arent_plain_names() {
+        assert!(pending_path("../../etc/passwd").is_none());
+        assert!(pending_path("a/b").is_none());
+        assert!(pending_path("").is_none());
+        if let Some(p) = pending_path("52fa0b5f-90df_x") {
+            assert!(p.ends_with("chat-pending/52fa0b5f-90df_x.json"));
+        }
     }
 
     #[test]
