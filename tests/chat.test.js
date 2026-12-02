@@ -1769,3 +1769,53 @@ describe("ChatView", () => {
     expect(log().children.length).toBe(0);
   });
 });
+
+describe("composer focus", () => {
+  let el, v;
+  beforeEach(() => {
+    el = document.createElement("div");
+    document.body.append(el);
+    v = new ChatView(el, { hooks: {} });
+    v.applyEvents([{ type: "mandor_user", text: "hello there" }]);
+    document.body.focus();
+  });
+  const withTouch = (fn) => {
+    const real = window.matchMedia;
+    window.matchMedia = (q) => ({ matches: q === "(pointer: coarse)" });
+    try {
+      fn();
+    } finally {
+      window.matchMedia = real;
+    }
+  };
+
+  test("on desktop, clicking the chat focuses the composer", () => {
+    v.log.querySelector(".chat-msg, div").click();
+    expect(document.activeElement).toBe(v.input);
+  });
+
+  test("clicking a button or ending a text selection doesn't", () => {
+    v.root.querySelector("button").click();
+    expect(document.activeElement).not.toBe(v.input);
+    const msg = v.log.querySelector(".chat-msg, div");
+    getSelection().selectAllChildren(msg);
+    msg.click();
+    expect(document.activeElement).not.toBe(v.input);
+    getSelection().removeAllRanges();
+  });
+
+  test("on a touch screen, only a tap on the composer focuses it", () =>
+    withTouch(() => {
+      v.focus();
+      expect(document.activeElement).not.toBe(v.input);
+      v.log.querySelector(".chat-msg, div").click();
+      expect(document.activeElement).not.toBe(v.input);
+      v.addFiles(["/w/a.txt"]);
+      expect(document.activeElement).not.toBe(v.input);
+    }));
+
+  test("on desktop, focus() focuses the composer", () => {
+    v.focus();
+    expect(document.activeElement).toBe(v.input);
+  });
+});
