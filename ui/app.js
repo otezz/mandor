@@ -968,7 +968,6 @@ function migrateLegacyStore() {
 // store (persist() excludes them) so they're untouched by this reconciliation.
 function reconcileSessionsFromStore(remoteList) {
   const remoteIds = new Set(remoteList.map((r) => r.id));
-  let viewSwitched = false;
   for (const rec of remoteList) {
     const s = sessions.get(rec.id);
     if (!s) {
@@ -1005,7 +1004,6 @@ function reconcileSessionsFromStore(remoteList) {
       s.live = false;
       s.exited = false;
       s.ptyStartedAt = undefined;
-      viewSwitched = true;
     }
   }
   for (const id of [...sessionOrder]) {
@@ -1021,9 +1019,9 @@ function reconcileSessionsFromStore(remoteList) {
     dropFromSplit(id);
     if (activeId === id) activeId = pickNextActive(id);
   }
-  // The switching client saves only once the new process is up; adopt it now
-  // rather than on the next poll (the desktop window has none).
-  if (viewSwitched && !POPOUT) syncRemoteLiveState();
+  // A session started, resumed or switched on another client may already be
+  // running; adopt it now rather than on the next poll (the desktop has none).
+  if (!POPOUT) syncRemoteLiveState();
 }
 
 function addRecentDir(dir) {
@@ -4023,8 +4021,13 @@ async function restore() {
 // banner, independent of how (or whether) a proxy surfaces a websocket close.
 let restoreDone = false;
 let liveSyncBusy = false;
+let liveSyncAgain = false; // asked for mid-pass, which may have looked too early
 async function syncRemoteLiveState() {
-  if (!restoreDone || liveSyncBusy) return;
+  if (!restoreDone) return;
+  if (liveSyncBusy) {
+    liveSyncAgain = true;
+    return;
+  }
   liveSyncBusy = true;
   try {
     let running;
@@ -4102,6 +4105,10 @@ async function syncRemoteLiveState() {
     if (changed) renderSessionList();
   } finally {
     liveSyncBusy = false;
+    if (liveSyncAgain) {
+      liveSyncAgain = false;
+      syncRemoteLiveState();
+    }
   }
 }
 if (IS_REMOTE && !POPOUT) setInterval(syncRemoteLiveState, 3000);
@@ -4528,6 +4535,8 @@ if (!POPOUT) {
     // Its own save echoes back too, and an echo can trail a newer save.
     if ((payload.value?.rev || 0) > storeRev) applyStore(payload.value);
   });
+  // The other half of the race: the process may come up after its store save.
+  listen("session-started", () => syncRemoteLiveState());
 }
 
 function applyStore(data) {

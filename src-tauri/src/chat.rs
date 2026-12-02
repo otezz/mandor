@@ -610,6 +610,7 @@ pub fn open_chat(
             pending_bash: Vec::new(),
         },
     );
+    crate::pty::emit_started(&app, &id);
 
     let restored = load_pending(pending_path(&id).as_deref());
     if !restored.is_empty() {
