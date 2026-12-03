@@ -249,6 +249,7 @@ export function questionText(events) {
 const touchScreen = () => matchMedia("(pointer: coarse)").matches;
 
 const INTERACTIVE = "a, button, input, textarea, select, summary, [tabindex]";
+const CHORD_MS = 1500;
 
 export function isImageFile(file) {
   return /^image\//.test(file?.type || "");
@@ -1178,6 +1179,61 @@ export class ChatView {
     return this.add(msg, `> ${[marks, text].filter(Boolean).join(" ")}`);
   }
 
+  // A queued message stays in claude's queue until a turn takes it in: Edit
+  // withdraws it into the composer, Send now stops the turn to run it.
+  queuedActions(msg, ev) {
+    msg.dataset.uuid = ev.uuid;
+    const row = h("div", "chat-perm-actions chat-queued-actions");
+    const button = (label, onClick) => {
+      const b = h("button", null, label);
+      b.type = "button";
+      b.addEventListener("click", onClick);
+      return b;
+    };
+    // Only the images' previews are kept, so a message with images can't be
+    // put back as it was.
+    if (!ev.images?.length) {
+      msg.classList.add("editable");
+      msg.queuedText = ev.text;
+      row.append(button("Edit", () => this.editQueued(msg)));
+    }
+    row.append(button("Send now", () => this.sendNow(ev.uuid)));
+    msg.append(row);
+  }
+
+  editQueued(msg) {
+    const uuid = msg.dataset.uuid;
+    if (this.editing?.uuid === uuid) return;
+    this.editing = { uuid, text: msg.queuedText };
+    this.hooks.control({ subtype: "cancel_async_message", message_uuid: uuid });
+  }
+
+  sendNow(uuid) {
+    this.sendingNow = true;
+    this.hooks.control({
+      subtype: "interrupt",
+      send_now: true,
+      ...(uuid && { message_uuid: uuid }),
+    });
+  }
+
+  // claude's answer to a withdrawal, from any client; only the one that asked
+  // gets the text back.
+  withdrawn(uuid, cancelled) {
+    const mine = this.editing?.uuid === uuid ? this.editing : null;
+    if (mine) this.editing = null;
+    const msg = this.log.querySelector(`.chat-msg.queued[data-uuid="${uuid}"]`);
+    if (!cancelled || !msg) {
+      if (mine) this.note("Already sent to claude.", "dim");
+      return;
+    }
+    msg.remove();
+    if (!mine) return;
+    this.input.value = [mine.text, this.input.value].filter(Boolean).join("\n");
+    this.autosize();
+    this.focus();
+  }
+
   commandOutput(text) {
     return this.add(
       this.copyable(h("pre", "chat-pre chat-output", text)),
@@ -1304,6 +1360,7 @@ export class ChatView {
         if (ev.queued) {
           msg.classList.add("queued");
           msg.dataset.queued = ev.queued;
+          if (ev.uuid) this.queuedActions(msg, ev);
         }
         return msg;
       }
@@ -1542,6 +1599,13 @@ export class ChatView {
       return this.setInit(r.response);
     }
     if (r.subtype === "error") this.note(`Error: ${r.error}`, "error");
+    if (typeof r.response?.cancelled === "boolean" && r.response.message_uuid)
+      return this.withdrawn(r.response.message_uuid, r.response.cancelled);
+    if (r.response?.send_now && this.sendingNow) {
+      this.sendingNow = false;
+      if (r.response.send_now === "nothing_waiting")
+        this.note("Nothing waiting to send.", "dim");
+    }
     if (typeof r.response?.model === "string") this.showModel(r.response.model);
     const effort = r.response?.applied?.effort;
     if (typeof effort === "string") this.showEffort(effort);
@@ -1851,6 +1915,21 @@ export class ChatView {
 
   onKey(e) {
     if (e.isComposing) return;
+    // The CLI's Ctrl+X Ctrl+S; a Ctrl+X with text selected still cuts.
+    const ctrl = (key) => e.ctrlKey && e.key.toLowerCase() === key;
+    if (!["Control", "Shift", "Alt", "Meta"].includes(e.key)) {
+      const chord = Date.now() - (this.chordAt ?? 0) < CHORD_MS;
+      this.chordAt = 0;
+      if (chord && ctrl("s")) {
+        e.preventDefault();
+        return this.sendNow();
+      }
+      const { selectionStart, selectionEnd } = this.input;
+      if (ctrl("x") && selectionStart === selectionEnd) {
+        this.chordAt = Date.now();
+        return;
+      }
+    }
     if (!this.suggestEl.hidden) {
       const items = [...this.suggestEl.children];
       const cur = items.findIndex((x) => x.classList.contains("on"));
@@ -1894,6 +1973,13 @@ export class ChatView {
     } else if (e.key === "Escape" && this.busy) {
       e.preventDefault();
       this.hooks.interrupt();
+    } else if (
+      e.key === "ArrowUp" &&
+      !this.input.value &&
+      this.lastEditable()
+    ) {
+      e.preventDefault();
+      this.editQueued(this.lastEditable());
     } else if (e.key === "ArrowUp" && !this.input.value && this.sent.length) {
       e.preventDefault();
       this.sentIndex =
@@ -1903,6 +1989,10 @@ export class ChatView {
       this.input.value = this.sent[this.sentIndex];
       this.autosize();
     }
+  }
+
+  lastEditable() {
+    return [...this.log.querySelectorAll(".chat-msg.queued.editable")].pop();
   }
 
   // A /word at the caret, at the start or after a space, so a command (often a

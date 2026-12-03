@@ -89,8 +89,8 @@ struct Shared {
     attention: bool,
     // Mid-turn but blocked on a permission answer.
     waiting: bool,
-    // Messages sent mid-turn that claude has not picked up yet: (id, text).
-    queued: VecDeque<(u64, String)>,
+    // Messages sent mid-turn that claude has not picked up yet: (id, text, uuid).
+    queued: VecDeque<(u64, String, String)>,
     next_queued_id: u64,
 }
 
@@ -574,20 +574,49 @@ fn take_delivered(sh: &mut Shared, ev: &Value) -> Option<Value> {
                 .unwrap_or(""),
             _ => "",
         };
-        sh.queued.iter().position(|(_, t)| t == text)? + 1
+        sh.queued.iter().position(|(_, t, _)| t == text)? + 1
     } else if ev.get("type").and_then(Value::as_str) == Some("system")
         && ev.get("subtype").and_then(Value::as_str) == Some("init")
     {
         // Slash commands are never echoed; a queued one runs as this turn.
         sh.queued
             .iter()
-            .take_while(|(_, t)| t.starts_with('/'))
+            .take_while(|(_, t, _)| t.starts_with('/'))
             .count()
     } else {
         return None;
     };
-    let ids: Vec<u64> = sh.queued.drain(..n).map(|(id, _)| id).collect();
+    let ids: Vec<u64> = sh.queued.drain(..n).map(|(id, _, _)| id).collect();
     (!ids.is_empty()).then(|| json!({"type": "mandor_delivered", "ids": ids}))
+}
+
+/// Drops a queued message claude confirms it withdrew (`cancel_async_message`).
+fn forget_withdrawn(sh: &mut Shared, ev: &Value) {
+    if ev.get("type").and_then(Value::as_str) != Some("control_response")
+        || ev.pointer("/response/response/cancelled") != Some(&Value::Bool(true))
+    {
+        return;
+    }
+    if let Some(uuid) = ev
+        .pointer("/response/response/message_uuid")
+        .and_then(Value::as_str)
+    {
+        sh.queued.retain(|(_, _, u)| u != uuid);
+    }
+}
+
+/// A random version 4 UUID, the form claude takes as a message's `uuid`.
+fn new_uuid() -> String {
+    let k = crate::mcp::new_key();
+    let variant = ["8", "9", "a", "b"][usize::from_str_radix(&k[16..17], 16).unwrap_or(0) & 3];
+    format!(
+        "{}-{}-4{}-{variant}{}-{}",
+        &k[..8],
+        &k[8..12],
+        &k[13..16],
+        &k[17..20],
+        &k[20..32]
+    )
 }
 
 fn observe(sh: &mut Shared, ev: &Value) -> bool {
@@ -749,6 +778,7 @@ pub fn open_chat(
                 let needs_you = pending.iter().any(needs_you);
                 for ev in pending {
                     let ev = trim_event(ev);
+                    forget_withdrawn(&mut sh, &ev);
                     let delivered = take_delivered(&mut sh, &ev);
                     // The echo only says "taken in"; the message is already shown.
                     let shown = (!is_echo(&ev)).then_some(ev);
@@ -893,19 +923,23 @@ pub fn chat_send(
         let content = user_content(&context, &text, &images)?;
         // Held across the write, so claude's echo is logged after this message.
         let mut sh = s.shared.lock().map_err(|e| e.to_string())?;
-        write_line(
-            &mut s.stdin,
-            &json!({"type": "user", "message": {"role": "user", "content": content}}),
-        )?;
+        let mut line = json!({"type": "user", "message": {"role": "user", "content": content}});
+        // A queued message carries a uuid, so it can be withdrawn or sent now.
+        let uuid = sh.busy.then(new_uuid);
+        if let Some(uuid) = &uuid {
+            line["uuid"] = json!(uuid);
+        }
+        write_line(&mut s.stdin, &line)?;
         if !s.pending_bash.is_empty() {
             s.pending_bash.clear();
             save_pending(pending_path(&id).as_deref(), &[]);
         }
-        if sh.busy {
+        if let Some(uuid) = uuid {
             sh.next_queued_id += 1;
             let qid = sh.next_queued_id;
-            sh.queued.push_back((qid, text.clone()));
             ev["queued"] = json!(qid);
+            ev["uuid"] = json!(uuid);
+            sh.queued.push_back((qid, text.clone(), uuid));
         }
         sh.busy = true;
         sh.last_active = Some(Instant::now());
@@ -1812,7 +1846,7 @@ mod tests {
         let init = json!({"type": "system", "subtype": "init"});
         let mut sh = Shared::default();
         for (id, t) in [(1, "first"), (2, "/cost"), (3, "second"), (4, "/compact")] {
-            sh.queued.push_back((id, t.to_string()));
+            sh.queued.push_back((id, t.to_string(), String::new()));
         }
 
         assert_eq!(take_delivered(&mut sh, &init), None);
@@ -1832,7 +1866,7 @@ mod tests {
         );
         assert!(sh.queued.is_empty());
 
-        sh.queued.push_back((5, String::new()));
+        sh.queued.push_back((5, String::new(), String::new()));
         let images_only = json!({"type": "user", "isReplay": true,
                                  "message": {"content": [{"type": "image"}]}});
         assert_eq!(
@@ -1842,6 +1876,41 @@ mod tests {
         assert!(!is_echo(
             &json!({"type": "user", "message": {"content": "x"}})
         ));
+    }
+
+    #[test]
+    fn a_confirmed_withdrawal_leaves_the_queue() {
+        let mut sh = Shared::default();
+        sh.queued.push_back((1, "a".into(), "u1".into()));
+        sh.queued.push_back((2, "b".into(), "u2".into()));
+        let answer = |cancelled: bool, uuid: &str| {
+            json!({"type": "control_response", "response": {"subtype": "success",
+                   "request_id": "r", "response": {"cancelled": cancelled, "message_uuid": uuid}}})
+        };
+
+        forget_withdrawn(&mut sh, &answer(false, "u1"));
+        forget_withdrawn(&mut sh, &json!({"type": "user", "message_uuid": "u1"}));
+        assert_eq!(sh.queued.len(), 2);
+
+        forget_withdrawn(&mut sh, &answer(true, "u1"));
+        assert_eq!(
+            sh.queued.iter().map(|(id, _, _)| *id).collect::<Vec<_>>(),
+            [2]
+        );
+    }
+
+    #[test]
+    fn new_uuid_is_a_version_4_uuid() {
+        let u = new_uuid();
+        let parts: Vec<&str> = u.split('-').collect();
+        assert_eq!(
+            parts.iter().map(|p| p.len()).collect::<Vec<_>>(),
+            [8, 4, 4, 4, 12]
+        );
+        assert!(u.chars().all(|c| c == '-' || c.is_ascii_hexdigit()));
+        assert!(parts[2].starts_with('4'));
+        assert!("89ab".contains(&parts[3][..1]));
+        assert_ne!(u, new_uuid());
     }
 
     fn transcript(name: &str, lines: &[Value]) -> std::path::PathBuf {

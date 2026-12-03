@@ -2896,6 +2896,14 @@ body.active-chat .keybar {
 .chat-msg.user.queued[data-time]::after {
   content: "Queued · " attr(data-time);
 }
+.chat-msg.user .chat-queued-actions {
+  display: none;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+.chat-msg.user.queued .chat-queued-actions {
+  display: flex;
+}
 .chat-bubble {
   background: var(--chat-surface);
   border-radius: 16px;
