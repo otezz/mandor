@@ -1200,7 +1200,8 @@ let sessionSearch = "";
 function passesFilter(s) {
   if (!s) return false;
   if (sessionFilter === "live" && !s.live) return false;
-  if (sessionFilter === "attention" && !s.attention) return false;
+  if (sessionFilter === "attention" && !s.attention && !isAsking(s))
+    return false;
   const q = sessionSearch.trim().toLowerCase();
   if (
     q &&
@@ -1276,6 +1277,7 @@ function buildGroupHeader(g, count) {
   const header = document.createElement("div");
   header.className = "group-header";
   header.dataset.group = g.id;
+  if (g.collapsed && groupAsking(g.id)) header.classList.add("asking");
 
   const caret = document.createElement("span");
   caret.className = "group-caret";
@@ -1325,6 +1327,7 @@ function buildGroupHeader(g, count) {
 function buildUngroupedHeader(count) {
   const header = document.createElement("div");
   header.className = "group-header";
+  if (ungroupedCollapsed && groupAsking(null)) header.classList.add("asking");
   const caret = document.createElement("span");
   caret.className = "group-caret";
   caret.textContent = ungroupedCollapsed ? "▸" : "▾";
@@ -1357,6 +1360,7 @@ function buildRow(s) {
   const bg = s.id !== activeId;
   if (bg && s.attention) row.classList.add("has-attention");
   else if (bg && s.working) row.classList.add("working");
+  if (isAsking(s)) row.classList.add("asking");
   row.dataset.id = s.id;
 
   const badge = document.createElement("span");
@@ -2852,14 +2856,31 @@ const attentionDropdown = document.getElementById("attention-dropdown");
 const attentionBtn = document.getElementById("attention-btn");
 const attentionMenu = document.getElementById("attention-menu");
 
+// A chat session with an unanswered question or permission prompt. Unlike
+// `attention`, viewing the session doesn't clear it; answering does.
+function isAsking(s) {
+  return !!(s?.live && s.kind === "chat" && s.term?.pendingPermissions() > 0);
+}
+
+function groupAsking(groupId) {
+  return [...sessions.values()].some(
+    (s) =>
+      isAsking(s) &&
+      (groupId
+        ? s.groupId === groupId
+        : !groups.some((g) => g.id === s.groupId)),
+  );
+}
+
 function buildAttentionMenu() {
   attentionMenu.replaceChildren();
-  for (const id of sessionOrder) {
+  const ids = sessionOrder.filter((id) => sessions.get(id)?.attention);
+  const asking = sessionOrder.filter((id) => isAsking(sessions.get(id)));
+  for (const id of [...new Set([...asking, ...ids])]) {
     const s = sessions.get(id);
-    if (!s || !s.attention) continue;
     const b = document.createElement("button");
     b.type = "button";
-    b.textContent = s.name;
+    b.textContent = isAsking(s) ? `${s.name} · Waiting for you` : s.name;
     b.addEventListener("click", (e) => {
       e.stopPropagation();
       setActive(id); // clears attention; updateAttentionIndicator refreshes below
@@ -2872,10 +2893,16 @@ let _attnKey = "";
 function updateAttentionIndicator() {
   if (POPOUT) return;
   const attn = [...sessions.values()]
-    .filter((x) => x.attention)
+    .filter((x) => x.attention || isAsking(x))
     .map((x) => x.id);
+  const asking = [...sessions.values()].filter(isAsking).length;
   const any = attn.length > 0;
   attentionDropdown.hidden = !any;
+  attentionBtn.classList.toggle("asking", asking > 0);
+  attentionBtn.dataset.count = asking;
+  attentionBtn.title = asking
+    ? `${asking} session${asking > 1 ? "s" : ""} waiting for your answer`
+    : "Sessions that need your attention";
   if (!any) attentionMenu.hidden = true;
   else if (!attentionMenu.hidden) buildAttentionMenu(); // keep an open list fresh
   // Keep the "attention" sidebar filter live, but only re-render the list when the
@@ -2899,11 +2926,19 @@ if (!POPOUT) {
 
 function refreshBadge(s) {
   updateAttentionIndicator();
+  s.askingShown = isAsking(s);
+  const g = groups.find((g) => g.id === s.groupId);
+  const collapsed = g ? g.collapsed : ungroupedCollapsed;
+  groupHeaderEl(g?.id ?? null)?.classList.toggle(
+    "asking",
+    collapsed && groupAsking(g?.id ?? null),
+  );
   const row = listEl.querySelector(`.session-row[data-id="${s.id}"]`);
   if (!row) return;
   const bg = s.id !== activeId;
   row.classList.toggle("has-attention", bg && !!s.attention);
   row.classList.toggle("working", bg && !!s.working && !s.attention);
+  row.classList.toggle("asking", s.askingShown);
   const sub = row.querySelector(".s-sub");
   if (sub) sub.textContent = sessionSubtitle(s);
 }
@@ -2912,9 +2947,7 @@ function refreshBadge(s) {
 // latest reply (chat view) or its folder.
 function sessionSubtitle(s) {
   const status = sessionStatus(s);
-  const waiting =
-    s.live && s.kind === "chat" && s.term?.pendingPermissions() > 0;
-  const label = waiting
+  const label = isAsking(s)
     ? "Waiting for you"
     : {
         working: "Working",
@@ -4172,7 +4205,7 @@ listen("chat-event", ({ payload }) => {
     s.working = true;
     s.attention = false;
     refreshBadge(s);
-  }
+  } else if (isAsking(s) !== !!s.askingShown) refreshBadge(s);
 });
 
 listen("chat-exit", ({ payload }) => {
@@ -4184,6 +4217,7 @@ listen("chat-exit", ({ payload }) => {
   s.working = false;
   s.term?.markEnded();
   renderSessionList();
+  updateAttentionIndicator();
 });
 
 // --- session tools (mcp.rs) ---

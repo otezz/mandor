@@ -290,6 +290,30 @@ body:not(.remote) #open-editor-btn,
   color: #f4b45a;
 }
 
+.attention-btn.asking,
+.attention-btn.asking:hover {
+  position: relative;
+  color: var(--red);
+}
+
+.attention-btn.asking::after {
+  content: attr(data-count);
+  position: absolute;
+  top: 4px;
+  right: 3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: var(--red);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+}
+
 .attention-btn[hidden],
 #upload-btn[hidden],
 #set-push-row[hidden] {
@@ -837,6 +861,39 @@ body:not(.remote) #open-editor-btn,
 .session-row.working .s-badge {
   background: var(--accent);
   animation: badge-pulse 1s ease-in-out infinite;
+}
+
+/* waiting for an answer to a question or permission prompt, until answered */
+.session-row.asking .s-badge,
+.group-header.asking .group-caret::after {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--red);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  font-style: normal;
+  line-height: 1;
+  animation: none;
+}
+
+.session-row.asking .s-badge {
+  margin: 0 -4px;
+}
+
+.session-row.asking .s-badge::before,
+.group-header.asking .group-caret::after {
+  content: "?";
+}
+
+.group-header.asking .group-caret {
+  width: auto;
+  display: flex;
+  align-items: center;
+  gap: 3px;
 }
 
 @keyframes badge-pulse {
@@ -2691,6 +2748,15 @@ body.active-chat .keybar {
 
   .session-row.has-attention .s-badge {
     background: transparent;
+  }
+
+  .session-row.asking .s-badge {
+    width: 16px;
+    height: 16px;
+    margin: 0 -2px;
+    border: none;
+    background: var(--red);
+    font-size: 12px;
   }
 
   .session-row.has-attention::after {
