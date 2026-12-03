@@ -376,14 +376,21 @@ fn show_notification(title: &str, body: &str) -> Result<(), String> {
     // Mandor.desktop and then suppresses its banners (shows them only in the
     // tray). A name with no matching .desktop is treated as a generic
     // notification and always banners — the icon still ties it to Mandor.
-    notify_rust::Notification::new()
+    let handle = notify_rust::Notification::new()
         .summary(title)
         .body(body)
         .icon("mandor")
         .appname("Mandor Sessions")
         .show()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // GNOME Shell maps the sender to Mandor.desktop by PID, then destroys the
+    // notification the moment the sender's D-Bus connection goes away. The
+    // handle owns that connection, so keep it until the notification closes.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    std::thread::spawn(move || handle.wait_for_action(|_| {}));
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    let _ = handle;
+    Ok(())
 }
 
 /// Show a desktop notification (used when a session wants attention while the
