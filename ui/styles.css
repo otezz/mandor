@@ -3206,7 +3206,7 @@ img.chat-thumb {
 .chat-code {
   display: flex;
   flex-direction: column;
-  max-height: 75cqh;
+  max-height: 50cqh;
   background: var(--bg-alt);
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   border-radius: 8px;
