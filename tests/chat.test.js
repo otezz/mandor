@@ -244,7 +244,9 @@ describe("toolArg", () => {
 
 describe("quotePaths", () => {
   test("quotes only paths with spaces", () => {
-    expect(quotePaths(["/a/b.txt", "/a b/c.txt"])).toBe('/a/b.txt "/a b/c.txt"');
+    expect(quotePaths(["/a/b.txt", "/a b/c.txt"])).toBe(
+      '/a/b.txt "/a b/c.txt"',
+    );
     expect(quotePaths([])).toBe("");
   });
 });
@@ -281,7 +283,9 @@ describe("questionText", () => {
       ]),
     ).toBeNull();
     expect(
-      questionText([{ type: "control_request", request: { subtype: "interrupt" } }]),
+      questionText([
+        { type: "control_request", request: { subtype: "interrupt" } },
+      ]),
     ).toBeNull();
   });
 
@@ -375,6 +379,138 @@ describe("ChatView", () => {
     expect(log().children.length).toBe(3);
     view.markEnded();
     expect(queued()).toEqual([]);
+  });
+
+  describe("queued messages", () => {
+    const queue = (extra = {}) =>
+      view.applyEvents([
+        { type: "mandor_user", text: "first", seq: 1 },
+        {
+          type: "mandor_user",
+          text: "second",
+          queued: 1,
+          uuid: "u1",
+          seq: 2,
+          ...extra,
+        },
+      ]);
+    const queuedMsg = () => log().querySelector(".chat-msg.queued");
+    const buttons = () =>
+      [...queuedMsg().querySelectorAll("button")].map((b) => b.textContent);
+    const press = (label) =>
+      [...queuedMsg().querySelectorAll("button")]
+        .find((b) => b.textContent === label)
+        .click();
+    const answer = (response, seq = 3) =>
+      view.applyEvents([
+        {
+          type: "control_response",
+          response: { subtype: "success", request_id: "r", response },
+          seq,
+        },
+      ]);
+    const notes = () =>
+      [...log().querySelectorAll(".chat-note")].map((n) => n.textContent);
+    const key = (k, opts = {}) => {
+      const e = new KeyboardEvent("keydown", {
+        key: k,
+        cancelable: true,
+        ...opts,
+      });
+      view.input.dispatchEvent(e);
+      return e;
+    };
+
+    test("Edit withdraws the message and puts it back in the composer", () => {
+      queue();
+      expect(buttons()).toEqual(["Edit", "Send now"]);
+      expect(view.text()).not.toContain("Edit");
+      view.input.value = "draft";
+      press("Edit");
+      press("Edit");
+      expect(calls).toEqual([
+        ["control", { subtype: "cancel_async_message", message_uuid: "u1" }],
+      ]);
+      expect(queuedMsg()).not.toBeNull();
+      answer({ cancelled: true, message_uuid: "u1" });
+      expect(queuedMsg()).toBeNull();
+      expect(view.input.value).toBe("second\ndraft");
+    });
+
+    test("another client's withdrawal only removes the message", () => {
+      queue();
+      answer({ cancelled: true, message_uuid: "u1" });
+      expect(queuedMsg()).toBeNull();
+      expect(view.input.value).toBe("");
+    });
+
+    test("a withdrawal claude refused says the message was already sent", () => {
+      queue();
+      press("Edit");
+      view.applyEvents([{ type: "mandor_delivered", ids: [1], seq: 3 }]);
+      answer({ cancelled: false, message_uuid: "u1" }, 4);
+      expect(notes()).toContain("Already sent to claude.");
+      expect(view.input.value).toBe("");
+      expect(log().querySelector('[data-uuid="u1"]')).not.toBeNull();
+    });
+
+    test("Send now asks claude to stop the turn and take the message", () => {
+      queue();
+      press("Send now");
+      expect(calls).toEqual([
+        [
+          "control",
+          { subtype: "interrupt", send_now: true, message_uuid: "u1" },
+        ],
+      ]);
+      answer({ still_queued: ["u1"], send_now: "stopped" });
+      expect(notes()).not.toContain("Nothing waiting to send.");
+    });
+
+    test("a message with images can be sent now but not edited", () => {
+      queue({ images: [null] });
+      expect(buttons()).toEqual(["Send now"]);
+      key("ArrowUp");
+      expect(calls).toEqual([]);
+    });
+
+    test("Up in an empty composer edits the last queued message", () => {
+      queue();
+      view.input.value = "x";
+      key("ArrowUp");
+      expect(calls).toEqual([]);
+      view.input.value = "";
+      expect(key("ArrowUp").defaultPrevented).toBe(true);
+      expect(calls).toEqual([
+        ["control", { subtype: "cancel_async_message", message_uuid: "u1" }],
+      ]);
+    });
+
+    test("Ctrl+X Ctrl+S sends every queued message now", () => {
+      queue();
+      key("Control", { ctrlKey: true });
+      key("x", { ctrlKey: true });
+      key("Control", { ctrlKey: true });
+      expect(key("s", { ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(calls).toEqual([
+        ["control", { subtype: "interrupt", send_now: true }],
+      ]);
+      answer({ send_now: "nothing_waiting" });
+      expect(notes()).toContain("Nothing waiting to send.");
+    });
+
+    test("Ctrl+S alone, or after cutting a selection, does nothing", () => {
+      queue();
+      expect(key("s", { ctrlKey: true }).defaultPrevented).toBe(false);
+      key("x", { ctrlKey: true });
+      key("a");
+      key("s", { ctrlKey: true });
+      view.input.value = "abc";
+      view.input.setSelectionRange(0, 2);
+      key("x", { ctrlKey: true });
+      key("s", { ctrlKey: true });
+      expect(calls).toEqual([]);
+    });
   });
 
   test("history messages use the transcript's timestamps", () => {
@@ -676,7 +812,12 @@ describe("ChatView", () => {
         tasks: [
           { task_id: "a", task_type: "local_bash", description: "dev server" },
           { task_id: "b", task_type: "local_agent", description: "research" },
-          { task_id: "c", task_type: "monitor", description: "w", ambient: true },
+          {
+            task_id: "c",
+            task_type: "monitor",
+            description: "w",
+            ambient: true,
+          },
         ],
       },
     ]);
@@ -728,9 +869,13 @@ describe("ChatView", () => {
 
   test("prompt suggestion is ghost text that Tab takes, until the next send", () => {
     const placeholder = view.input.placeholder;
-    view.applyEvents([{ type: "prompt_suggestion", suggestion: "run the tests" }]);
+    view.applyEvents([
+      { type: "prompt_suggestion", suggestion: "run the tests" },
+    ]);
     expect(view.input.placeholder).toBe("run the tests");
-    expect(view.root.querySelector(".chat-prompt-suggestion").hidden).toBe(true);
+    expect(view.root.querySelector(".chat-prompt-suggestion").hidden).toBe(
+      true,
+    );
     const tab = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
     view.input.dispatchEvent(tab);
     expect(tab.defaultPrevented).toBe(true);
@@ -749,7 +894,9 @@ describe("ChatView", () => {
     window.matchMedia = (q) => ({ matches: q === "(pointer: coarse)" });
     try {
       const placeholder = view.input.placeholder;
-      view.applyEvents([{ type: "prompt_suggestion", suggestion: "commit it" }]);
+      view.applyEvents([
+        { type: "prompt_suggestion", suggestion: "commit it" },
+      ]);
       const chip = view.root.querySelector(".chat-prompt-suggestion");
       expect(view.input.placeholder).toBe(placeholder);
       expect(chip.hidden).toBe(false);
