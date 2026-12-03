@@ -499,6 +499,14 @@ class ChatSearch {
       if (a.classList.contains("chat-group")) a.classList.add("open");
       a = a.parentElement;
     }
+    // A long code block scrolls on its own, inside the log.
+    const pre = range.startContainer.parentElement.closest(".chat-code > pre");
+    if (pre) {
+      const r = range.getBoundingClientRect();
+      const box = pre.getBoundingClientRect();
+      if (r.top < box.top || r.bottom > box.bottom)
+        pre.scrollTop += r.top - box.top - box.height / 3;
+    }
     const r = range.getBoundingClientRect();
     const box = scroller.getBoundingClientRect();
     if (r.top >= box.top && r.bottom <= box.bottom) return;

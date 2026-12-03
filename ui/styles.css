@@ -2798,6 +2798,7 @@ body.active-chat .keybar {
 }
 .chat-scroll-wrap {
   position: relative;
+  container-type: size;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -3203,6 +3204,9 @@ img.chat-thumb {
   color: var(--fg);
 }
 .chat-code {
+  display: flex;
+  flex-direction: column;
+  max-height: 75cqh;
   background: var(--bg-alt);
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   border-radius: 8px;
@@ -3230,6 +3234,8 @@ img.chat-thumb {
   border-color: color-mix(in srgb, var(--border) 70%, transparent);
 }
 .chat-copy-wrap.chat-code > pre {
+  min-height: 0;
+  overflow-y: auto;
   background: transparent;
   border: none;
   padding-right: 0.9rem;
