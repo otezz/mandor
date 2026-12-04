@@ -697,6 +697,15 @@ body:not(.remote) #open-editor-btn,
   text-align: center;
 }
 
+.recent-section {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  user-select: none;
+  color: var(--fg-dim);
+}
+
 /* Session rows */
 .session-row {
   display: flex;
@@ -2801,7 +2810,8 @@ body.active-chat .keybar {
     padding: 3px 7px;
   }
 
-  .group-header {
+  .group-header,
+  .recent-section {
     padding: 18px 10px 6px 18px;
   }
 
