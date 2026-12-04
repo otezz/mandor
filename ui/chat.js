@@ -31,10 +31,12 @@ const MCP_SECTIONS = [
     "needs-auth",
     "Needs login",
     "need login",
-    "Connect claude.ai connectors on claude.ai; log in to others with /mcp in the terminal view.",
+    "Connect claude.ai connectors on claude.ai, then use Reload connectors below; log in to others with /mcp in the terminal view.",
   ],
   ["disabled", "Disabled", "disabled"],
 ];
+// The pending-op key for reload_connectors; server names are never empty.
+const RELOAD_CONNECTORS = "";
 
 function h(tag, cls, text) {
   const el = document.createElement(tag);
@@ -898,8 +900,17 @@ export class ChatView {
       "chat-mcp-note",
       "Disable and Enable are saved for this folder, as with /mcp in the terminal.",
     );
+    this.mcpReloadEl = h("button", "chat-mcp-action", "Reload connectors");
+    this.mcpReloadEl.type = "button";
+    this.mcpReloadEl.title =
+      "Pick up claude.ai connectors you connected, added or removed on claude.ai";
+    this.mcpReloadEl.addEventListener("click", () =>
+      this.mcpAction("reload", RELOAD_CONNECTORS),
+    );
+    const foot = h("div", "chat-mcp-foot");
+    foot.append(note, this.mcpReloadEl);
     const box = h("div", "modal-box chat-mcp-box");
-    box.append(header, this.mcpFilterEl, this.mcpListEl, note);
+    box.append(header, this.mcpFilterEl, this.mcpListEl, foot);
     modal.append(backdrop, box);
     this.onMcpKey = (e) => {
       if (e.key !== "Escape") return;
@@ -929,9 +940,11 @@ export class ChatView {
   // the CLI's own /mcp does. Each op's response triggers a fresh status.
   async mcpAction(action, serverName) {
     const request =
-      action === "reconnect"
-        ? { subtype: "mcp_reconnect", serverName }
-        : { subtype: "mcp_toggle", serverName, enabled: action === "enable" };
+      action === "reload"
+        ? { subtype: "reload_connectors" }
+        : action === "reconnect"
+          ? { subtype: "mcp_reconnect", serverName }
+          : { subtype: "mcp_toggle", serverName, enabled: action === "enable" };
     this.mcpOps.set(serverName, null);
     this.showMcp();
     const id = await this.hooks.control?.(request);
@@ -953,6 +966,11 @@ export class ChatView {
     this.mcpEl.classList.toggle("failed", failed);
     this.mcpEl.textContent = `MCP ${connected}/${servers.length}`;
     this.mcpEl.title = failed ? "Some MCP servers failed" : "MCP servers";
+    const reloading = this.mcpOps.has(RELOAD_CONNECTORS);
+    this.mcpReloadEl.disabled = reloading;
+    this.mcpReloadEl.textContent = reloading
+      ? "Reloading…"
+      : "Reload connectors";
     const count = (status) => servers.filter((s) => s.status === status).length;
     this.mcpSummaryEl.textContent = MCP_SECTIONS.map(([status, , summary]) =>
       count(status) ? `${count(status)} ${summary}` : "",

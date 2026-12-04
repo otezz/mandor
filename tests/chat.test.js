@@ -2038,6 +2038,31 @@ describe("ChatView", () => {
     ]);
   });
 
+  test("Reload connectors sends reload_connectors, then refreshes", async () => {
+    view.hooks.control = async (r) => {
+      calls.push(["control", r]);
+      return `mandor_${calls.length}`;
+    };
+    view.applyEvents([mcpStatus(SERVERS)]);
+    view.toggleMcp(true);
+    calls.length = 0;
+    view.mcpReloadEl.click();
+    await Promise.resolve();
+    expect(calls).toEqual([["control", { subtype: "reload_connectors" }]]);
+    expect(view.mcpReloadEl.disabled).toBe(true);
+    expect(view.mcpReloadEl.textContent).toBe("Reloading…");
+    expect(mcpRows()[0][2]).toEqual(["Reconnect", "Disable"]);
+    view.applyEvents([
+      {
+        type: "control_response",
+        response: { subtype: "success", request_id: "mandor_1" },
+      },
+    ]);
+    expect(calls.at(-1)).toEqual(GET_MCP);
+    expect(view.mcpReloadEl.disabled).toBe(false);
+    expect(view.mcpReloadEl.textContent).toBe("Reload connectors");
+  });
+
   test("a response that beats its request id still finishes the action", async () => {
     let answer;
     view.hooks.control = (r) => {
