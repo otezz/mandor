@@ -5491,6 +5491,26 @@ appWindow.onDragDropEvent((event) => {
   }).catch(() => {});
 });
 
+// A drag cancelled over the window doesn't always deliver a leave event on
+// Linux, which left the overlay stuck. The webview gets no pointer events while
+// a drag is in progress, so any pointer activity means the drag is over.
+for (const type of ["pointermove", "pointerdown"]) {
+  document.addEventListener(type, () => {
+    if (!dropOverlay.hidden) dropOverlay.hidden = true;
+  });
+}
+// Capture phase, so the Esc doesn't also reach the terminal and interrupt claude.
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key !== "Escape" || dropOverlay.hidden) return;
+    dropOverlay.hidden = true;
+    e.preventDefault();
+    e.stopPropagation();
+  },
+  true,
+);
+
 // Images become attachments, as if pasted; other files (and images that can't
 // be read) become file chips, whose paths claude opens.
 async function attachDroppedFiles(s, paths) {
