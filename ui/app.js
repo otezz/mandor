@@ -1288,7 +1288,16 @@ function renderRecentList() {
   const ids = sessionOrder
     .filter((id) => passesFilter(sessions.get(id)))
     .sort((a, b) => recentAt(sessions.get(b)) - recentAt(sessions.get(a)));
-  for (const id of ids) listEl.appendChild(buildRow(sessions.get(id)));
+  const active = ids.filter((id) => sessions.get(id).live);
+  const inactive = ids.filter((id) => !sessions.get(id).live);
+  for (const [label, section] of [
+    ["Active", active],
+    ["Inactive", inactive],
+  ]) {
+    if (!section.length) continue;
+    listEl.appendChild(buildRecentSectionHeader(label, section.length));
+    for (const id of section) listEl.appendChild(buildRow(sessions.get(id)));
+  }
   if (!ids.length) {
     const hint = document.createElement("div");
     hint.className = "filter-empty";
@@ -1298,6 +1307,19 @@ function renderRecentList() {
       : "Nothing updated in the last day.";
     listEl.appendChild(hint);
   }
+}
+
+function buildRecentSectionHeader(label, count) {
+  const header = document.createElement("div");
+  header.className = "recent-section";
+  const name = document.createElement("span");
+  name.className = "group-name";
+  name.textContent = label;
+  const c = document.createElement("span");
+  c.className = "group-count";
+  c.textContent = String(count);
+  header.append(name, c);
+  return header;
 }
 
 let recentGen = 0;
@@ -3287,6 +3309,7 @@ async function spawnSession(s) {
   s.suspended = false;
   s.lastActivityMs = Date.now();
   s.live = true;
+  if (sessionFilter === "recent") renderSessionList(); // moves it to Active
   const args = {
     id: s.id,
     cwd: s.cwd,
@@ -3339,6 +3362,7 @@ async function spawnChat(s) {
   s.exited = false;
   s.lastActivityMs = Date.now();
   s.live = true;
+  if (sessionFilter === "recent") renderSessionList();
   const args = {
     id: s.id,
     cwd: s.cwd,
