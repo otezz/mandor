@@ -777,6 +777,7 @@ function sharedSessions() {
       wantRemote: !!s.wantRemote,
       suspended: !!s.suspended, // stay dormant across restart, don't auto-resume
       noSuspend: !!s.noSuspend, // stays exempt from auto-suspend across restarts
+      muted: !!s.muted,
       wantYolo: !!s.wantYolo, // keep skipping permissions when resumed later
       pr: s.pr || null,
     }));
@@ -982,6 +983,7 @@ function reconcileSessionsFromStore(remoteList) {
     s.groupId = rec.groupId ?? null;
     s.wantRemote = !!rec.wantRemote;
     s.noSuspend = !!rec.noSuspend;
+    s.muted = !!rec.muted;
     s.wantYolo = !!rec.wantYolo;
     s.pr = rec.pr || s.pr || null;
     // A session suspended on ANOTHER client has no PTY anywhere — reflect that
@@ -1465,6 +1467,13 @@ function buildRow(s) {
     pin.textContent = "📌";
     pin.title = "Exempt from idle auto-suspend";
     row.append(pin);
+  }
+  if (s.muted) {
+    const m = document.createElement("span");
+    m.className = "s-pinned";
+    m.textContent = "🔕";
+    m.title = "Notifications muted";
+    row.append(m);
   }
   if (s.suspended && !s.live && !s.exited) {
     const z = document.createElement("span");
@@ -2248,6 +2257,11 @@ function openContextMenu(e, kind, id) {
         run: () => switchView(id),
       });
     }
+    items.push({
+      label: "Mute notifications",
+      current: !!s.muted,
+      run: () => toggleMuted(id),
+    });
     if (!s.incognito) {
       items.push({
         label: "Never auto-suspend",
@@ -2450,6 +2464,7 @@ function addSession(rec) {
     live: !!rec.live, // a PTY is running for this session
     suspended: !!rec.suspended, // memory freed; dormant until resumed (shows 💤)
     noSuspend: !!rec.noSuspend, // exempt from idle auto-suspend (shows 📌)
+    muted: !!rec.muted, // no bell, desktop or push notification (shows 🔕)
     wantYolo: !!rec.wantYolo, // --dangerously-skip-permissions on every spawn
     exited: false,
     term: null,
@@ -3103,7 +3118,7 @@ function markWorking(s, len = 0) {
       // notify: only claude's own bell, when it asks, does.
       if (!s.alerted && !inStartupGrace()) {
         s.alerted = true;
-        playBellSound();
+        if (!s.muted) playBellSound();
       }
       refreshBadge(s);
     }
@@ -3259,7 +3274,7 @@ function onBell(s, question = "Claude needs your input") {
   }
   if (s.id !== activeId) s.attention = true;
   if (!inStartupGrace()) {
-    if (!s.alerted) playBellSound(); // once per episode
+    if (!s.alerted && !s.muted) playBellSound(); // once per episode
     s.alerted = true;
     // Every question notifies, even later in an episode a turn end opened.
     if (question) notifyAttention(s, question);
@@ -3282,7 +3297,7 @@ function notifyAttention(s, body) {
   // browser would trigger a second native notification popup on the machine
   // Mandor runs on. The desktop client's own dot/badge/sound are unaffected;
   // this only gates the `notify` side effect.
-  if (IS_REMOTE || appInForeground()) return;
+  if (IS_REMOTE || s.muted || appInForeground()) return;
   if (notificationsEnabled)
     invoke("notify", { title: s.name, body }).catch(() => {});
   // Devices that turned on push (see push.rs) get it too. The desktop is the
@@ -3805,6 +3820,14 @@ function toggleNoSuspend(id) {
   const s = sessions.get(id);
   if (!s) return;
   s.noSuspend = !s.noSuspend;
+  renderSessionList();
+  persist();
+}
+
+function toggleMuted(id) {
+  const s = sessions.get(id);
+  if (!s) return;
+  s.muted = !s.muted;
   renderSessionList();
   persist();
 }
@@ -4415,6 +4438,7 @@ const sessionTools = {
       wantModel: a.model || g?.model || "",
       wantRemote: settings.remoteByDefault,
       wantYolo: !!parent?.wantYolo,
+      muted: a.notify === false,
       live: false,
     });
     s.createdBy = caller;
@@ -4435,7 +4459,8 @@ const sessionTools = {
     const where = g ? `group "${g.name}"` : "no group";
     return (
       `Created session "${s.name}" (id ${s.id}) in ${where}, folder ${cwd}` +
-      `${worktree ? ", in a new git worktree" : ""}. Your prompt is its first ` +
+      `${worktree ? ", in a new git worktree" : ""}` +
+      `${s.muted ? ", with notifications muted" : ""}. Your prompt is its first ` +
       `message, and it knows to report back to you with send_message.`
     );
   },
