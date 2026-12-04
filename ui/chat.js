@@ -246,6 +246,28 @@ export function messageTime(ms, now = new Date()) {
 
 // Notification text for the first question claude asks in `events`, or null
 // when none of them waits on the user.
+// A message another session sent with Mandor's send_message tool (app.js).
+export function peerMessage(text) {
+  const m = String(text ?? "").match(
+    /^\[Mandor: message from session "([\s\S]*?)" \(id [^)]*\); reply with send_message\]\n([\s\S]*)$/,
+  );
+  return m ? { from: m[1], body: m[2] } : null;
+}
+
+function peerBubble({ from, body }) {
+  const card = h("details", "chat-bubble chat-peer");
+  const summary = h("summary");
+  const preview = body.split("\n").find((l) => l.trim()) || "";
+  summary.append(
+    icon("bot"),
+    h("span", "chat-peer-from", from),
+    h("span", "chat-peer-preview", preview),
+    icon("chevron", "chat-chevron"),
+  );
+  card.append(summary, h("div", "chat-bubble-text", body));
+  return card;
+}
+
 export function questionText(events) {
   const ask = events.find(
     (ev) =>
@@ -1378,14 +1400,20 @@ export class ChatView {
   // none to show (images from the transcript aren't kept).
   userMessage(text, images = []) {
     const msg = h("div", "chat-msg user");
-    const bubble = h("div", "chat-bubble");
-    if (images.length) {
-      const row = h("div", "chat-thumbs");
-      row.append(...images.map(imageThumb));
-      bubble.append(row);
+    const peer = images.length ? null : peerMessage(text);
+    if (peer) {
+      msg.classList.add("peer");
+      msg.append(peerBubble(peer));
+    } else {
+      const bubble = h("div", "chat-bubble");
+      if (images.length) {
+        const row = h("div", "chat-thumbs");
+        row.append(...images.map(imageThumb));
+        bubble.append(row);
+      }
+      if (text) bubble.append(h("div", "chat-bubble-text", text));
+      msg.append(bubble);
     }
-    if (text) bubble.append(h("div", "chat-bubble-text", text));
-    msg.append(bubble);
     this.stamp(msg);
     const marks = images.map(() => "[image]").join(" ");
     return this.add(msg, `> ${[marks, text].filter(Boolean).join(" ")}`);

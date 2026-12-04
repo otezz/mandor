@@ -13,6 +13,7 @@ const {
   lineDiff,
   messageTime,
   matchCommands,
+  peerMessage,
   questionText,
   quotePaths,
   toolArg,
@@ -267,6 +268,22 @@ describe("imageTypeForPath", () => {
   });
 });
 
+describe("peerMessage", () => {
+  test("splits the sender from the body, even with quotes in the name", () => {
+    expect(
+      peerMessage(
+        '[Mandor: message from session "say "hi"" (id x); reply with send_message]\na\nb',
+      ),
+    ).toEqual({ from: 'say "hi"', body: "a\nb" });
+  });
+
+  test("anything else is not a peer message", () => {
+    expect(peerMessage("hello")).toBeNull();
+    expect(peerMessage("[Mandor: message from session")).toBeNull();
+    expect(peerMessage(undefined)).toBeNull();
+  });
+});
+
 describe("questionText", () => {
   const ask = (tool_name, input = {}) => ({
     type: "control_request",
@@ -363,6 +380,39 @@ describe("ChatView", () => {
     ]);
     expect(streamed.dataset.time).toBe(messageTime(sent));
     expect(view.text()).not.toContain(messageTime(sent));
+  });
+
+  const PEER =
+    '[Mandor: message from session "api work" (id abc-1); reply with send_message]\n\nBackend is merged.\nSecond line.';
+
+  test("a message from another session shows collapsed, with its sender and first line", () => {
+    view.applyEvents([{ type: "mandor_user", text: PEER, seq: 1 }]);
+    const msg = log().querySelector(".chat-msg.user.peer");
+    const card = msg.querySelector("details.chat-peer");
+    expect(card.open).toBe(false);
+    expect(card.querySelector(".chat-peer-from").textContent).toBe("api work");
+    expect(card.querySelector(".chat-peer-preview").textContent).toBe(
+      "Backend is merged.",
+    );
+    const body = card.querySelector(".chat-bubble-text").textContent;
+    expect(body).toBe("\nBackend is merged.\nSecond line.");
+    expect(body).not.toContain("[Mandor:");
+  });
+
+  test("a message from another session in history shows the same way", () => {
+    view.applyEvents([
+      { type: "user", message: { content: PEER } },
+      { type: "user", message: { content: [{ type: "text", text: PEER }] } },
+    ]);
+    expect(log().querySelectorAll("details.chat-peer").length).toBe(2);
+  });
+
+  test("an ordinary message keeps its plain bubble", () => {
+    view.applyEvents([{ type: "mandor_user", text: "hello", seq: 1 }]);
+    const msg = log().querySelector(".chat-msg.user");
+    expect(msg.classList.contains("peer")).toBe(false);
+    expect(msg.querySelector("details")).toBeNull();
+    expect(msg.querySelector(".chat-bubble-text").textContent).toBe("hello");
   });
 
   test("a message sent mid-turn shows as queued until claude takes it in", () => {

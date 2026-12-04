@@ -3003,6 +3003,44 @@ body.active-chat .keybar {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.chat-peer {
+  background: none;
+  border: 1px solid var(--chat-hairline);
+  border-radius: 12px;
+  padding: 6px 12px;
+  color: var(--fg-dim);
+  font-size: calc(var(--chat-fs) * 0.88);
+}
+.chat-peer > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.chat-peer > summary::-webkit-details-marker {
+  display: none;
+}
+.chat-peer-from {
+  flex: none;
+  color: color-mix(in srgb, var(--fg) 85%, transparent);
+}
+.chat-peer-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-peer[open] .chat-peer-preview {
+  visibility: hidden;
+}
+.chat-peer > .chat-bubble-text {
+  margin-top: 6px;
+  color: var(--fg);
+}
 .chat-thumbs {
   display: flex;
   flex-wrap: wrap;
