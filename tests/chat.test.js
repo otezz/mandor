@@ -1898,11 +1898,15 @@ describe("ChatView", () => {
     { name: "broken", status: "failed", scope: "user", error: "spawn ENOENT" },
   ];
   const mcpRows = () =>
-    [...view.mcpListEl.children].map((li) => [
+    [...view.mcpListEl.querySelectorAll(".chat-mcp-row")].map((li) => [
       li.querySelector(".chat-mcp-name").textContent,
-      li.querySelector(".chat-mcp-detail").textContent,
+      li.querySelector(".chat-mcp-detail")?.textContent ?? "",
       [...li.querySelectorAll("button")].map((b) => b.textContent),
     ]);
+  const mcpSections = () =>
+    [...view.mcpListEl.querySelectorAll(".chat-mcp-section")].map(
+      (el) => el.textContent,
+    );
 
   test("the MCP button stays hidden until a status arrives", () => {
     expect(view.mcpEl.hidden).toBe(true);
@@ -1910,38 +1914,83 @@ describe("ChatView", () => {
     expect(view.mcpEl.hidden).toBe(true);
   });
 
-  test("an mcp_status response fills the button and a sorted panel", () => {
+  test("an mcp_status response fills the button and the sections", () => {
     view.applyEvents([mcpStatus(SERVERS)]);
     expect(view.mcpEl.hidden).toBe(false);
     expect(view.mcpEl.textContent).toBe("MCP 2/6");
     expect(view.mcpEl.classList.contains("failed")).toBe(true);
+    expect(view.mcpSummaryEl.textContent).toBe(
+      "1 failed · 2 connected · 2 need login · 1 disabled",
+    );
+    expect(mcpSections()).toEqual([
+      "Failed1",
+      "Connected2",
+      "Needs login2",
+      "Disabled1",
+    ]);
+    expect(view.mcpListEl.textContent).toContain("with /mcp in the terminal");
     expect(mcpRows()).toEqual([
       ["broken", "spawn ENOENT", ["Reconnect", "Disable"]],
       ["alpha", "3 tools", ["Disable"]],
       ["zeta", "1 tool", ["Disable"]],
-      ["off", "disabled", ["Enable"]],
-      ["claude.ai Mail", "needs login: connect it on claude.ai", ["Disable"]],
-      ["local", "needs login: use /mcp in the terminal view", ["Disable"]],
+      ["claude.ai Mail", "", ["Disable"]],
+      ["local", "", ["Disable"]],
+      ["off", "", ["Enable"]],
     ]);
     expect(log().children.length).toBe(0);
   });
 
-  test("opening the panel asks for a fresh status; closing doesn't", () => {
-    view.applyEvents([mcpStatus(SERVERS)]);
-    view.mcpEl.click();
-    expect(view.mcpListEl.hidden).toBe(false);
-    expect(calls).toEqual([GET_MCP]);
-    view.mcpEl.click();
-    expect(view.mcpListEl.hidden).toBe(true);
-    expect(calls).toEqual([GET_MCP]);
+  test("an unknown status still gets a section", () => {
+    view.applyEvents([mcpStatus([{ name: "x", status: "weird" }])]);
+    expect(mcpSections()).toEqual(["weird1"]);
   });
 
-  test("typing /mcp opens the panel instead of sending", async () => {
+  test("the filter narrows the list by name", () => {
+    view.applyEvents([mcpStatus(SERVERS)]);
+    view.mcpEl.click();
+    view.mcpFilterEl.value = "AL";
+    view.mcpFilterEl.dispatchEvent(new Event("input"));
+    expect(mcpRows().map((r) => r[0])).toEqual(["alpha", "local"]);
+    view.mcpFilterEl.value = "nope";
+    view.mcpFilterEl.dispatchEvent(new Event("input"));
+    expect(view.mcpListEl.textContent).toBe("No servers match.");
+  });
+
+  test("the modal opens with a fresh status and closes on ×, backdrop or Esc", () => {
+    view.applyEvents([mcpStatus(SERVERS)]);
+    const open = () => view.mcpEl.click();
+    open();
+    expect(view.mcpModal.hidden).toBe(false);
+    expect(calls).toEqual([GET_MCP]);
+    view.mcpModal.querySelector(".modal-close").click();
+    expect(view.mcpModal.hidden).toBe(true);
+    open();
+    view.mcpModal.querySelector(".modal-backdrop").click();
+    expect(view.mcpModal.hidden).toBe(true);
+    open();
+    const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true });
+    document.body.dispatchEvent(esc);
+    expect(view.mcpModal.hidden).toBe(true);
+    expect(calls).toEqual([GET_MCP, GET_MCP, GET_MCP]);
+    calls.length = 0;
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    expect(calls).toEqual([]);
+  });
+
+  test("typing /mcp opens the modal instead of sending", async () => {
     view.input.value = "/mcp";
     await view.submit();
     expect(view.input.value).toBe("");
-    expect(view.mcpListEl.hidden).toBe(false);
+    expect(view.mcpModal.hidden).toBe(false);
     expect(calls).toEqual([GET_MCP]);
+    expect(view.mcpListEl.textContent).toBe("Loading…");
+    view.applyEvents([mcpStatus([])]);
+    expect(view.mcpModal.hidden).toBe(false);
+    expect(view.mcpListEl.textContent).toBe(
+      "No MCP servers are configured for this folder.",
+    );
   });
 
   test("a replayed status shows, but replay asks for nothing", () => {
@@ -1966,7 +2015,9 @@ describe("ChatView", () => {
       ["control", { subtype: "mcp_reconnect", serverName: "broken" }],
     ]);
     expect(mcpRows()[0][2]).toEqual([]);
-    expect(view.mcpListEl.children[0].textContent).toContain("Working…");
+    expect(view.mcpListEl.querySelector(".chat-mcp-row").textContent).toContain(
+      "Working…",
+    );
     view.applyEvents([
       {
         type: "control_response",

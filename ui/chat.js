@@ -22,6 +22,19 @@ const PERMISSION_MODES = [
 ];
 const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 const EFFORT_LABELS = { xhigh: "Extra high" };
+// [status, section label, summary word, section hint]
+const MCP_SECTIONS = [
+  ["failed", "Failed", "failed"],
+  ["connected", "Connected", "connected"],
+  ["pending", "Connecting", "connecting"],
+  [
+    "needs-auth",
+    "Needs login",
+    "need login",
+    "Connect claude.ai connectors on claude.ai; log in to others with /mcp in the terminal view.",
+  ],
+  ["disabled", "Disabled", "disabled"],
+];
 
 function h(tag, cls, text) {
   const el = document.createElement(tag);
@@ -781,15 +794,8 @@ export class ChatView {
     this.mcpEl = h("button", "chat-mcp");
     this.mcpEl.type = "button";
     this.mcpEl.hidden = true;
-    this.mcpListEl = h("ul", "chat-mcp-list");
-    this.mcpListEl.hidden = true;
-    this.mcpEl.addEventListener("click", () =>
-      this.toggleMcp(this.mcpListEl.hidden),
-    );
-    this.mcpListEl.addEventListener("click", (e) => {
-      const btn = e.target.closest("button[data-action]");
-      if (btn) this.mcpAction(btn.dataset.action, btn.dataset.server);
-    });
+    this.mcpEl.addEventListener("click", () => this.toggleMcp(true));
+    this.mcpModal = this.buildMcpModal();
     const footer = h("div", "chat-footer");
     footer.append(this.locationEl, this.tasksEl, this.mcpEl, this.usageEl);
     const compose = h("div", "chat-compose");
@@ -799,14 +805,14 @@ export class ChatView {
       box,
       footer,
       this.tasksListEl,
-      this.mcpListEl,
     );
 
     this.root = h("div", "chat-root");
-    this.root.append(scrollWrap, this.statusEl, compose);
+    this.root.append(scrollWrap, this.statusEl, compose, this.mcpModal);
     this.root.addEventListener("click", (e) => {
       const thumb = e.target.closest("img.chat-thumb");
       if (thumb) return this.lightbox(thumb.getAttribute("src"));
+      if (e.target.closest(".modal")) return;
       if (e.target.closest(INTERACTIVE) || !getSelection().isCollapsed) return;
       this.focus();
     });
@@ -855,6 +861,7 @@ export class ChatView {
     this.mcpServers = [];
     this.mcpOps = new Map();
     this.mcpEarly = new Set();
+    this.mcpLoaded = false;
     this.showMcp();
   }
 
@@ -862,10 +869,60 @@ export class ChatView {
     if (!this.replaying) this.hooks.control?.({ subtype: "mcp_status" });
   }
 
+  // Uses the app's shared modal styles; it lives in this view's root, so it
+  // hides along with the session when another one is shown.
+  buildMcpModal() {
+    const modal = h("div", "modal chat-mcp-modal");
+    modal.hidden = true;
+    const backdrop = h("div", "modal-backdrop");
+    backdrop.addEventListener("click", () => this.toggleMcp(false));
+    const close = h("button", "modal-close", "×");
+    close.type = "button";
+    close.setAttribute("aria-label", "Close");
+    close.addEventListener("click", () => this.toggleMcp(false));
+    this.mcpSummaryEl = h("span", "chat-mcp-summary");
+    const title = h("span", "chat-mcp-title", "MCP servers");
+    title.append(this.mcpSummaryEl);
+    const header = h("div", "modal-header");
+    header.append(title, close);
+    this.mcpFilterEl = h("input", "modal-filter");
+    this.mcpFilterEl.placeholder = "Filter servers";
+    this.mcpFilterEl.addEventListener("input", () => this.showMcp());
+    this.mcpListEl = h("div", "chat-mcp-list");
+    this.mcpListEl.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-action]");
+      if (btn) this.mcpAction(btn.dataset.action, btn.dataset.server);
+    });
+    const note = h(
+      "p",
+      "chat-mcp-note",
+      "Disable and Enable are saved for this folder, as with /mcp in the terminal.",
+    );
+    const box = h("div", "modal-box chat-mcp-box");
+    box.append(header, this.mcpFilterEl, this.mcpListEl, note);
+    modal.append(backdrop, box);
+    this.onMcpKey = (e) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      this.toggleMcp(false);
+    };
+    return modal;
+  }
+
   toggleMcp(open) {
-    this.mcpListEl.hidden = !open;
+    if (open === !this.mcpModal.hidden) return;
+    this.mcpModal.hidden = !open;
     this.mcpEl.setAttribute("aria-expanded", open);
-    if (open) this.requestMcpStatus();
+    if (open) {
+      document.addEventListener("keydown", this.onMcpKey, true);
+      this.mcpFilterEl.value = "";
+      this.showMcp();
+      this.requestMcpStatus();
+      if (!touchScreen()) this.mcpFilterEl.focus();
+    } else {
+      document.removeEventListener("keydown", this.onMcpKey, true);
+      this.focus();
+    }
   }
 
   // Toggling persists per folder (disabledMcpServers in ~/.claude.json), as
@@ -896,34 +953,57 @@ export class ChatView {
     this.mcpEl.classList.toggle("failed", failed);
     this.mcpEl.textContent = `MCP ${connected}/${servers.length}`;
     this.mcpEl.title = failed ? "Some MCP servers failed" : "MCP servers";
-    if (!servers.length) this.toggleMcp(false);
-    const order = ["failed", "connected", "pending", "disabled", "needs-auth"];
-    const rank = (s) => (order.indexOf(s.status) + 1 || 9) * 1e3;
-    const sorted = [...servers].sort(
-      (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name),
-    );
-    this.mcpListEl.replaceChildren(...sorted.map((s) => this.mcpRow(s)));
+    const count = (status) => servers.filter((s) => s.status === status).length;
+    this.mcpSummaryEl.textContent = MCP_SECTIONS.map(([status, , summary]) =>
+      count(status) ? `${count(status)} ${summary}` : "",
+    )
+      .filter(Boolean)
+      .join(" · ");
+    const q = this.mcpFilterEl.value.trim().toLowerCase();
+    const shown = servers
+      .filter((s) => s.name.toLowerCase().includes(q))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const known = new Set(MCP_SECTIONS.map(([status]) => status));
+    const sections = [
+      ...MCP_SECTIONS,
+      ...[...new Set(shown.map((s) => s.status))]
+        .filter((status) => !known.has(status))
+        .map((status) => [status, String(status)]),
+    ];
+    const els = [];
+    for (const [status, label, , hint] of sections) {
+      const rows = shown.filter((s) => s.status === status);
+      if (!rows.length) continue;
+      const head = h("div", "chat-mcp-section", label);
+      head.append(h("span", "chat-mcp-section-count", String(rows.length)));
+      els.push(head);
+      if (hint) els.push(h("p", "chat-mcp-hint", hint));
+      els.push(...rows.map((s) => this.mcpRow(s)));
+    }
+    if (!els.length) {
+      const empty = servers.length
+        ? "No servers match."
+        : this.mcpLoaded
+          ? "No MCP servers are configured for this folder."
+          : "Loading…";
+      els.push(h("p", "chat-mcp-hint", empty));
+    }
+    this.mcpListEl.replaceChildren(...els);
   }
 
   mcpRow(s) {
-    const li = h("li", `chat-mcp-row ${s.status}`);
+    const li = h("div", `chat-mcp-row ${s.status}`);
     const detail =
       s.status === "connected"
         ? `${s.toolCount ?? 0} tool${s.toolCount === 1 ? "" : "s"}`
         : s.status === "failed"
-          ? s.error || "failed"
-          : s.status === "needs-auth"
-            ? s.name.startsWith("claude.ai ")
-              ? "needs login: connect it on claude.ai"
-              : "needs login: use /mcp in the terminal view"
-            : s.status === "pending"
-              ? "connecting"
-              : s.status;
-    const info = h("span", "chat-mcp-detail", detail);
-    info.title = detail;
-    li.append(h("span", "chat-mcp-dot"), h("span", "chat-mcp-name", s.name));
-    if (s.scope) li.append(h("span", "chat-mcp-scope", s.scope));
-    li.append(info);
+          ? s.error || "Failed to connect"
+          : "";
+    const main = h("span", "chat-mcp-main");
+    main.append(h("span", "chat-mcp-name", s.name));
+    if (s.scope) main.append(h("span", "chat-mcp-scope", s.scope));
+    li.append(h("span", "chat-mcp-dot"), main);
+    if (detail) li.append(h("span", "chat-mcp-detail", detail));
     const actions = h("span", "chat-mcp-actions");
     const button = (action, label, title) => {
       const b = h("button", "chat-mcp-action", label);
@@ -1000,6 +1080,7 @@ export class ChatView {
     this.modePicker.close();
     this.modelPicker.close();
     this.effortPicker.close();
+    document.removeEventListener("keydown", this.onMcpKey, true);
     this.root.remove();
   }
 
@@ -1732,6 +1813,7 @@ export class ChatView {
     if (op) this.finishMcpOp(op[0]);
     else if (this.mcpOps.size && r.request_id) this.mcpEarly.add(r.request_id);
     if (Array.isArray(r.response?.mcpServers)) {
+      this.mcpLoaded = true;
       this.mcpServers = r.response.mcpServers.filter((s) => s?.name);
       return this.showMcp();
     }
