@@ -778,8 +778,20 @@ export class ChatView {
       this.tasksListEl.hidden = !this.tasksListEl.hidden;
       this.tasksEl.setAttribute("aria-expanded", !this.tasksListEl.hidden);
     });
+    this.mcpEl = h("button", "chat-mcp");
+    this.mcpEl.type = "button";
+    this.mcpEl.hidden = true;
+    this.mcpListEl = h("ul", "chat-mcp-list");
+    this.mcpListEl.hidden = true;
+    this.mcpEl.addEventListener("click", () =>
+      this.toggleMcp(this.mcpListEl.hidden),
+    );
+    this.mcpListEl.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-action]");
+      if (btn) this.mcpAction(btn.dataset.action, btn.dataset.server);
+    });
     const footer = h("div", "chat-footer");
-    footer.append(this.locationEl, this.tasksEl, this.usageEl);
+    footer.append(this.locationEl, this.tasksEl, this.mcpEl, this.usageEl);
     const compose = h("div", "chat-compose");
     compose.append(
       this.suggestEl,
@@ -787,6 +799,7 @@ export class ChatView {
       box,
       footer,
       this.tasksListEl,
+      this.mcpListEl,
     );
 
     this.root = h("div", "chat-root");
@@ -839,6 +852,97 @@ export class ChatView {
     this.input.disabled = false;
     this.setBusy(false);
     this.showTasks([]);
+    this.mcpServers = [];
+    this.mcpOps = new Map();
+    this.mcpEarly = new Set();
+    this.showMcp();
+  }
+
+  requestMcpStatus() {
+    if (!this.replaying) this.hooks.control?.({ subtype: "mcp_status" });
+  }
+
+  toggleMcp(open) {
+    this.mcpListEl.hidden = !open;
+    this.mcpEl.setAttribute("aria-expanded", open);
+    if (open) this.requestMcpStatus();
+  }
+
+  // Toggling persists per folder (disabledMcpServers in ~/.claude.json), as
+  // the CLI's own /mcp does. Each op's response triggers a fresh status.
+  async mcpAction(action, serverName) {
+    const request =
+      action === "reconnect"
+        ? { subtype: "mcp_reconnect", serverName }
+        : { subtype: "mcp_toggle", serverName, enabled: action === "enable" };
+    this.mcpOps.set(serverName, null);
+    this.showMcp();
+    const id = await this.hooks.control?.(request);
+    if (!id || this.mcpEarly.delete(id)) return this.finishMcpOp(serverName);
+    if (this.mcpOps.has(serverName)) this.mcpOps.set(serverName, id);
+  }
+
+  finishMcpOp(serverName) {
+    this.mcpOps.delete(serverName);
+    this.showMcp();
+    this.requestMcpStatus();
+  }
+
+  showMcp() {
+    const servers = this.mcpServers;
+    const connected = servers.filter((s) => s.status === "connected").length;
+    const failed = servers.some((s) => s.status === "failed");
+    this.mcpEl.hidden = !servers.length;
+    this.mcpEl.classList.toggle("failed", failed);
+    this.mcpEl.textContent = `MCP ${connected}/${servers.length}`;
+    this.mcpEl.title = failed ? "Some MCP servers failed" : "MCP servers";
+    if (!servers.length) this.toggleMcp(false);
+    const order = ["failed", "connected", "pending", "disabled", "needs-auth"];
+    const rank = (s) => (order.indexOf(s.status) + 1 || 9) * 1e3;
+    const sorted = [...servers].sort(
+      (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name),
+    );
+    this.mcpListEl.replaceChildren(...sorted.map((s) => this.mcpRow(s)));
+  }
+
+  mcpRow(s) {
+    const li = h("li", `chat-mcp-row ${s.status}`);
+    const detail =
+      s.status === "connected"
+        ? `${s.toolCount ?? 0} tool${s.toolCount === 1 ? "" : "s"}`
+        : s.status === "failed"
+          ? s.error || "failed"
+          : s.status === "needs-auth"
+            ? s.name.startsWith("claude.ai ")
+              ? "needs login: connect it on claude.ai"
+              : "needs login: use /mcp in the terminal view"
+            : s.status === "pending"
+              ? "connecting"
+              : s.status;
+    const info = h("span", "chat-mcp-detail", detail);
+    info.title = detail;
+    li.append(h("span", "chat-mcp-dot"), h("span", "chat-mcp-name", s.name));
+    if (s.scope) li.append(h("span", "chat-mcp-scope", s.scope));
+    li.append(info);
+    const actions = h("span", "chat-mcp-actions");
+    const button = (action, label, title) => {
+      const b = h("button", "chat-mcp-action", label);
+      b.type = "button";
+      b.title = title;
+      b.dataset.action = action;
+      b.dataset.server = s.name;
+      actions.append(b);
+    };
+    if (this.mcpOps.has(s.name)) actions.append(h("span", "", "Working…"));
+    else if (s.status === "disabled")
+      button("enable", "Enable", "Enable in this folder");
+    else {
+      if (s.status === "failed")
+        button("reconnect", "Reconnect", "Try connecting again");
+      button("disable", "Disable", "Disable in this folder");
+    }
+    li.append(actions);
+    return li;
   }
 
   // Ambient tasks (watchers, transcript-less work) are not activity, so the
@@ -966,6 +1070,7 @@ export class ChatView {
     this.showEffortLevels();
     this.requestSettings();
     this.requestContext();
+    this.requestMcpStatus();
   }
 
   setMode(mode) {
@@ -1576,6 +1681,7 @@ export class ChatView {
         if (ev.permissionMode) this.setMode(ev.permissionMode);
         if (!this.commands.length && Array.isArray(ev.slash_commands))
           this.commands = ev.slash_commands.map((name) => ({ name }));
+        if (Array.isArray(ev.mcp_servers)) this.mergeMcpStatus(ev.mcp_servers);
         return;
       case "status":
         if (ev.permissionMode) this.setMode(ev.permissionMode);
@@ -1601,12 +1707,34 @@ export class ChatView {
     }
   }
 
+  // A turn's init reports only name and status, and may leave out disabled
+  // servers, so it updates what mcp_status reported rather than replacing it.
+  mergeMcpStatus(list) {
+    const servers = new Map(this.mcpServers.map((s) => [s.name, s]));
+    for (const s of list)
+      if (s?.name)
+        servers.set(s.name, {
+          ...servers.get(s.name),
+          name: s.name,
+          status: s.status,
+        });
+    this.mcpServers = [...servers.values()];
+    this.showMcp();
+  }
+
   applyControlResponse(ev) {
     const r = ev.response || {};
     if (r.request_id === "mandor_init" && r.response) {
       return this.setInit(r.response);
     }
     if (r.subtype === "error") this.note(`Error: ${r.error}`, "error");
+    const op = [...this.mcpOps].find(([, id]) => id === r.request_id);
+    if (op) this.finishMcpOp(op[0]);
+    else if (this.mcpOps.size && r.request_id) this.mcpEarly.add(r.request_id);
+    if (Array.isArray(r.response?.mcpServers)) {
+      this.mcpServers = r.response.mcpServers.filter((s) => s?.name);
+      return this.showMcp();
+    }
     if (typeof r.response?.cancelled === "boolean" && r.response.message_uuid)
       return this.withdrawn(r.response.message_uuid, r.response.cancelled);
     if (r.response?.send_now && this.sendingNow) {
@@ -1893,6 +2021,11 @@ export class ChatView {
         "/clear isn't supported in chat sessions yet; start a new chat session instead.",
       );
       return;
+    }
+    if (/^\/mcp(\s|$)/.test(text)) {
+      this.input.value = "";
+      this.autosize();
+      return this.toggleMcp(true);
     }
     if (text.startsWith("!")) {
       const command = text.slice(1).trim();

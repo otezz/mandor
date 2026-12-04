@@ -1716,6 +1716,7 @@ describe("ChatView", () => {
   ];
   const GET_SETTINGS = ["control", { subtype: "get_settings" }];
   const GET_CONTEXT = ["control", { subtype: "get_context_usage" }];
+  const GET_MCP = ["control", { subtype: "mcp_status" }];
   const settings = (effort) => ({
     type: "control_response",
     response: {
@@ -1739,6 +1740,7 @@ describe("ChatView", () => {
     expect(calls).toEqual([
       GET_SETTINGS,
       GET_CONTEXT,
+      GET_MCP,
       ["control", { subtype: "set_model", model: "sonnet" }],
       GET_SETTINGS,
     ]);
@@ -1784,7 +1786,7 @@ describe("ChatView", () => {
 
   test("the effort picker stays hidden until settings report the effort", () => {
     view.setInit({ models: MODELS });
-    expect(calls).toEqual([GET_SETTINGS, GET_CONTEXT]);
+    expect(calls).toEqual([GET_SETTINGS, GET_CONTEXT, GET_MCP]);
     expect(view.effortPicker.el.hidden).toBe(true);
     view.applyEvents([settings("high")]);
     expect(view.effortPicker.el.hidden).toBe(false);
@@ -1879,6 +1881,157 @@ describe("ChatView", () => {
     expect(calls).toEqual([]);
   });
 
+  const mcpStatus = (servers, request_id = "mandor_s") => ({
+    type: "control_response",
+    response: {
+      subtype: "success",
+      request_id,
+      response: { mcpServers: servers },
+    },
+  });
+  const SERVERS = [
+    { name: "zeta", status: "connected", scope: "user", toolCount: 1 },
+    { name: "alpha", status: "connected", scope: "project", toolCount: 3 },
+    { name: "claude.ai Mail", status: "needs-auth", scope: "claudeai" },
+    { name: "local", status: "needs-auth", scope: "local" },
+    { name: "off", status: "disabled", scope: "user" },
+    { name: "broken", status: "failed", scope: "user", error: "spawn ENOENT" },
+  ];
+  const mcpRows = () =>
+    [...view.mcpListEl.children].map((li) => [
+      li.querySelector(".chat-mcp-name").textContent,
+      li.querySelector(".chat-mcp-detail").textContent,
+      [...li.querySelectorAll("button")].map((b) => b.textContent),
+    ]);
+
+  test("the MCP button stays hidden until a status arrives", () => {
+    expect(view.mcpEl.hidden).toBe(true);
+    view.applyEvents([mcpStatus([])]);
+    expect(view.mcpEl.hidden).toBe(true);
+  });
+
+  test("an mcp_status response fills the button and a sorted panel", () => {
+    view.applyEvents([mcpStatus(SERVERS)]);
+    expect(view.mcpEl.hidden).toBe(false);
+    expect(view.mcpEl.textContent).toBe("MCP 2/6");
+    expect(view.mcpEl.classList.contains("failed")).toBe(true);
+    expect(mcpRows()).toEqual([
+      ["broken", "spawn ENOENT", ["Reconnect", "Disable"]],
+      ["alpha", "3 tools", ["Disable"]],
+      ["zeta", "1 tool", ["Disable"]],
+      ["off", "disabled", ["Enable"]],
+      ["claude.ai Mail", "needs login: connect it on claude.ai", ["Disable"]],
+      ["local", "needs login: use /mcp in the terminal view", ["Disable"]],
+    ]);
+    expect(log().children.length).toBe(0);
+  });
+
+  test("opening the panel asks for a fresh status; closing doesn't", () => {
+    view.applyEvents([mcpStatus(SERVERS)]);
+    view.mcpEl.click();
+    expect(view.mcpListEl.hidden).toBe(false);
+    expect(calls).toEqual([GET_MCP]);
+    view.mcpEl.click();
+    expect(view.mcpListEl.hidden).toBe(true);
+    expect(calls).toEqual([GET_MCP]);
+  });
+
+  test("typing /mcp opens the panel instead of sending", async () => {
+    view.input.value = "/mcp";
+    await view.submit();
+    expect(view.input.value).toBe("");
+    expect(view.mcpListEl.hidden).toBe(false);
+    expect(calls).toEqual([GET_MCP]);
+  });
+
+  test("a replayed status shows, but replay asks for nothing", () => {
+    view.applySnapshot({ events: [mcpStatus(SERVERS)] });
+    expect(view.mcpEl.textContent).toBe("MCP 2/6");
+    expect(calls).toEqual([]);
+  });
+
+  test("an action sends its request, then refreshes once it's answered", async () => {
+    view.hooks.control = async (r) => {
+      calls.push(["control", r]);
+      return `mandor_${calls.length}`;
+    };
+    view.applyEvents([mcpStatus(SERVERS)]);
+    const click = (name, label) =>
+      [...view.mcpListEl.querySelectorAll("button")]
+        .find((b) => b.dataset.server === name && b.textContent === label)
+        .click();
+    click("broken", "Reconnect");
+    await Promise.resolve();
+    expect(calls).toEqual([
+      ["control", { subtype: "mcp_reconnect", serverName: "broken" }],
+    ]);
+    expect(mcpRows()[0][2]).toEqual([]);
+    expect(view.mcpListEl.children[0].textContent).toContain("Working…");
+    view.applyEvents([
+      {
+        type: "control_response",
+        response: { subtype: "success", request_id: "mandor_1" },
+      },
+    ]);
+    expect(calls.at(-1)).toEqual(GET_MCP);
+    expect(mcpRows()[0][2]).toEqual(["Reconnect", "Disable"]);
+    click("off", "Enable");
+    click("alpha", "Disable");
+    await Promise.resolve();
+    expect(calls.slice(-2)).toEqual([
+      ["control", { subtype: "mcp_toggle", serverName: "off", enabled: true }],
+      [
+        "control",
+        { subtype: "mcp_toggle", serverName: "alpha", enabled: false },
+      ],
+    ]);
+  });
+
+  test("a response that beats its request id still finishes the action", async () => {
+    let answer;
+    view.hooks.control = (r) => {
+      calls.push(["control", r]);
+      return new Promise((res) => (answer = res));
+    };
+    view.applyEvents([mcpStatus(SERVERS)]);
+    view.mcpAction("reconnect", "broken");
+    view.applyEvents([
+      {
+        type: "control_response",
+        response: {
+          subtype: "error",
+          request_id: "mandor_r",
+          error: "Server not found: broken",
+        },
+      },
+    ]);
+    answer("mandor_r");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(view.mcpOps.size).toBe(0);
+    expect(calls.at(-1)).toEqual(GET_MCP);
+    expect(log().textContent).toContain("Server not found: broken");
+  });
+
+  test("a turn's init updates statuses and keeps what it leaves out", () => {
+    view.applyEvents([mcpStatus(SERVERS)]);
+    view.applyEvents([
+      {
+        type: "system",
+        subtype: "init",
+        mcp_servers: [
+          { name: "broken", status: "connected" },
+          { name: "new", status: "pending" },
+        ],
+      },
+    ]);
+    expect(view.mcpEl.textContent).toBe("MCP 3/7");
+    expect(view.mcpEl.classList.contains("failed")).toBe(false);
+    const names = mcpRows().map((r) => r[0]);
+    expect(names).toContain("off");
+    expect(mcpRows().find((r) => r[0] === "alpha")[1]).toBe("3 tools");
+  });
+
   test("clicking an image preview opens it full size; a click closes it", () => {
     const thumb = "data:image/jpeg;base64,AAAA";
     view.fullImages.set(thumb, "data:image/png;base64,FULL");
@@ -1933,7 +2086,7 @@ describe("ChatView", () => {
     ]);
     expect(log().children.length).toBe(0);
     expect(view.modePicker.value).toBe("auto");
-    expect(calls).toEqual([GET_SETTINGS, GET_CONTEXT]);
+    expect(calls).toEqual([GET_SETTINGS, GET_CONTEXT, GET_MCP]);
     view.input.value = "/re";
     view.input.dispatchEvent(new Event("input"));
     const rows = [...view.suggestEl.children].map((r) => r.dataset.name);
