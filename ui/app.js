@@ -226,7 +226,7 @@ let savedSessions = []; // persisted session records, restored on launch
 let savedActiveId = null; // the session that was active last, restored on launch
 let recentDirs = []; // recently-used session directories, most recent first
 let sidebarCollapsed = false;
-let sessionFilter = "all"; // sidebar filter: "all" | "live" | "attention"
+let sessionFilter = "all"; // sidebar filter: "all" | "live" | "recent"
 // Per-client (like activeId/viewMode above): a remote browser tab and the
 // desktop app may each want this on/off independently.
 let copyOnSelect = false;
@@ -871,7 +871,7 @@ async function loadStore() {
     savedViewMode = client.viewMode === "split" ? "split" : "single";
     savedSplitIds = Array.isArray(client.splitIds) ? client.splitIds : [];
     sidebarCollapsed = !!client.sidebarCollapsed;
-    sessionFilter = ["live", "attention"].includes(client.sessionFilter)
+    sessionFilter = ["live", "recent"].includes(client.sessionFilter)
       ? client.sessionFilter
       : "all";
     ungroupedCollapsed = !!client.ungroupedCollapsed;
@@ -937,7 +937,7 @@ function migrateLegacyStore() {
   }
   if (legacy.sidebarCollapsed != null)
     sidebarCollapsed = !!legacy.sidebarCollapsed;
-  if (legacy.sessionFilter) sessionFilter = legacy.sessionFilter;
+  if (legacy.sessionFilter === "live") sessionFilter = "live";
   if (legacy.ungroupedCollapsed != null) {
     ungroupedCollapsed = !!legacy.ungroupedCollapsed;
   }
@@ -1189,8 +1189,9 @@ async function setGroupDir(g) {
 }
 
 // --- sidebar rendering ---
-// Sidebar filter: "all", "live" (a claude is running), or "attention" (finished a
-// turn / waiting), combined (AND) with a free-text search box matching name/cwd.
+// Sidebar filter: "all", "live" (a claude is running), or "recent" (transcript
+// written in the last day, newest first, ungrouped), combined (AND) with a
+// free-text search box matching name/cwd.
 // Ephemeral — not persisted, like any other search field — so it resets on
 // restart rather than lingering as "why is my sidebar empty" the next launch.
 // When filtering, matches are shown regardless of group collapse so the filter
@@ -1200,7 +1201,7 @@ let sessionSearch = "";
 function passesFilter(s) {
   if (!s) return false;
   if (sessionFilter === "live" && !s.live) return false;
-  if (sessionFilter === "attention" && !s.attention && !isAsking(s))
+  if (sessionFilter === "recent" && !(recentAt(s) > Date.now() - RECENT_MS))
     return false;
   const q = sessionSearch.trim().toLowerCase();
   if (
@@ -1218,6 +1219,7 @@ function renderSessionList() {
   // when the edit ends.
   if (listEl.querySelector('[contenteditable="true"]')) return;
   listEl.replaceChildren();
+  if (sessionFilter === "recent") return renderRecentList();
   const filtering = sessionFilter !== "all" || sessionSearch.trim() !== "";
   const grouped = groups.length > 0;
   const claimed = new Set();
@@ -1264,13 +1266,59 @@ function renderSessionList() {
     const hint = document.createElement("div");
     hint.className = "filter-empty";
     const q = sessionSearch.trim();
-    hint.textContent = q
-      ? `No sessions match “${q}”.`
-      : sessionFilter === "live"
-        ? "No running sessions."
-        : "Nothing needs attention.";
+    hint.textContent = q ? `No sessions match “${q}”.` : "No running sessions.";
     listEl.appendChild(hint);
   }
+}
+
+// Recent: when each session's transcript was last written, which covers
+// every session, running or not, whichever client drove it.
+const RECENT_MS = 24 * 60 * 60 * 1000;
+const RECENT_POLL_MS = 15000;
+let transcriptMtimes = new Map(); // session id -> ms
+let recentTimer = null;
+
+function recentAt(s) {
+  return transcriptMtimes.get(s.id) || 0;
+}
+
+function renderRecentList() {
+  const ids = sessionOrder
+    .filter((id) => passesFilter(sessions.get(id)))
+    .sort((a, b) => recentAt(sessions.get(b)) - recentAt(sessions.get(a)));
+  for (const id of ids) listEl.appendChild(buildRow(sessions.get(id)));
+  if (!ids.length) {
+    const hint = document.createElement("div");
+    hint.className = "filter-empty";
+    const q = sessionSearch.trim();
+    hint.textContent = q
+      ? `No recent sessions match “${q}”.`
+      : "Nothing updated in the last day.";
+    listEl.appendChild(hint);
+  }
+}
+
+let recentGen = 0;
+async function refreshRecent() {
+  clearTimeout(recentTimer);
+  const gen = ++recentGen;
+  if (sessionFilter !== "recent") return;
+  try {
+    const mtimes = await invoke("session_mtimes", {
+      ids: [...sessions.keys()],
+      profileId: PROFILE_ID,
+    });
+    if (gen !== recentGen) return;
+    const next = new Map(
+      Object.entries(mtimes).map(([id, secs]) => [id, secs * 1000]),
+    );
+    const key = (m) => [...m].sort().join();
+    const changed = key(next) !== key(transcriptMtimes);
+    transcriptMtimes = next;
+    if (changed && sessionFilter === "recent") renderSessionList();
+  } catch {}
+  if (gen === recentGen && sessionFilter === "recent")
+    recentTimer = setTimeout(refreshRecent, RECENT_POLL_MS);
 }
 
 function buildGroupHeader(g, count) {
@@ -2889,14 +2937,10 @@ function buildAttentionMenu() {
   }
 }
 
-let _attnKey = "";
 function updateAttentionIndicator() {
   if (POPOUT) return;
-  const attn = [...sessions.values()]
-    .filter((x) => x.attention || isAsking(x))
-    .map((x) => x.id);
   const asking = [...sessions.values()].filter(isAsking).length;
-  const any = attn.length > 0;
+  const any = asking > 0 || [...sessions.values()].some((x) => x.attention);
   attentionDropdown.hidden = !any;
   attentionBtn.classList.toggle("asking", asking > 0);
   attentionBtn.dataset.count = asking;
@@ -2905,11 +2949,6 @@ function updateAttentionIndicator() {
     : "Sessions that need your attention";
   if (!any) attentionMenu.hidden = true;
   else if (!attentionMenu.hidden) buildAttentionMenu(); // keep an open list fresh
-  // Keep the "attention" sidebar filter live, but only re-render the list when the
-  // set of attention sessions changes (this runs on every badge refresh).
-  const key = attn.sort().join(",");
-  if (sessionFilter === "attention" && key !== _attnKey) renderSessionList();
-  _attnKey = key;
 }
 
 if (!POPOUT) {
@@ -3998,6 +4037,7 @@ async function restore() {
     }
   }
   renderSessionList();
+  refreshRecent();
   persist();
   // Refresh each session's PR badge from its transcript (persisted value may be
   // stale, and cold-restored sessions have none yet).
@@ -5701,6 +5741,7 @@ function setSessionFilter(f) {
   sessionFilter = f;
   updateFilterButtons();
   renderSessionList();
+  refreshRecent();
   persist();
 }
 for (const b of document.querySelectorAll("#session-filter .filter-btn"))

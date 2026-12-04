@@ -511,6 +511,14 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
         "list_sessions" => {
             to_value(crate::sessions::list_sessions(opt_str(&args, "profileId")).await?)
         }
+        "session_mtimes" => to_value(
+            crate::sessions::session_mtimes(
+                serde_json::from_value(args.get("ids").cloned().unwrap_or_default())
+                    .map_err(|e| format!("ids: {e}"))?,
+                opt_str(&args, "profileId"),
+            )
+            .await?,
+        ),
         "session_pr" => to_value(
             crate::sessions::session_pr(
                 req_str(&args, "id")?,
