@@ -41,7 +41,7 @@ fn save_window_geometry(app: &tauri::AppHandle) {
         }
     }
 }
-use sessions::{list_sessions, session_cwd, session_pr, session_tail};
+use sessions::{list_sessions, session_cwd, session_mtimes, session_pr, session_tail};
 
 /// Cache file for the resolved login-shell PATH (see `ensure_tools_on_path`), under
 /// the platform cache dir — mirrors `incognito_base`.
@@ -1110,6 +1110,7 @@ fn main() {
             worktree::session_worktree,
             worktree::remove_worktree,
             session_tail,
+            session_mtimes,
             open_session_window,
             open_profile_window,
             show_main_window,

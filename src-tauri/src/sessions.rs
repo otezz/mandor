@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -85,14 +86,7 @@ fn scan_sessions(profile_id: Option<&str>) -> Vec<SessionInfo> {
                     if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
                         continue;
                     }
-                    let mtime = entry
-                        .metadata()
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0);
-                    files.push((mtime, path));
+                    files.push((mtime_secs(&entry), path));
                 }
             }
         }
@@ -117,6 +111,54 @@ fn scan_sessions(profile_id: Option<&str>) -> Vec<SessionInfo> {
             mtime,
             pr: h.pr,
         });
+    }
+    out
+}
+
+fn mtime_secs(entry: &std::fs::DirEntry) -> u64 {
+    entry
+        .metadata()
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// When each session's transcript was last written (Unix seconds), for the
+/// sidebar's Recent filter. Sessions without a transcript are left out.
+#[tauri::command]
+pub async fn session_mtimes(
+    ids: Vec<String>,
+    profile_id: Option<String>,
+) -> Result<HashMap<String, u64>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        projects_dir(profile_id.as_deref())
+            .map(|dir| transcript_mtimes(&dir, &ids))
+            .unwrap_or_default()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn transcript_mtimes(projects: &Path, ids: &[String]) -> HashMap<String, u64> {
+    let wanted: HashSet<String> = ids.iter().map(|id| format!("{id}.jsonl")).collect();
+    let mut out = HashMap::new();
+    for dir in std::fs::read_dir(projects).into_iter().flatten().flatten() {
+        for entry in std::fs::read_dir(dir.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = entry.file_name();
+            let Some(name) = name.to_str().filter(|n| wanted.contains(*n)) else {
+                continue;
+            };
+            let id = name.trim_end_matches(".jsonl").to_string();
+            let mtime = mtime_secs(&entry);
+            let newest = out.entry(id).or_insert(mtime);
+            *newest = (*newest).max(mtime);
+        }
     }
     out
 }
@@ -373,7 +415,7 @@ fn user_text(entry: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{conversation_tail, find_transcript, last_cwd};
+    use super::{conversation_tail, find_transcript, last_cwd, transcript_mtimes};
     use std::io::Write;
 
     fn transcript(name: &str, body: &str) -> std::path::PathBuf {
@@ -460,5 +502,26 @@ mod tests {
         // A single message longer than the limit keeps its end.
         assert_eq!(conversation_tail(&jsonl, 6), "second");
         assert_eq!(conversation_tail("", 100), "");
+    }
+
+    #[test]
+    fn transcript_mtimes_finds_wanted_ids_across_project_dirs() {
+        let root = std::env::temp_dir().join(format!("mandor-mtimes-{}", std::process::id()));
+        for dir in ["-repo-a", "-repo-b"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("-repo-a").join("aaa.jsonl"), "{}").unwrap();
+        std::fs::write(root.join("-repo-b").join("bbb.jsonl"), "{}").unwrap();
+        std::fs::write(root.join("-repo-b").join("ccc.jsonl"), "{}").unwrap();
+        std::fs::write(root.join("-repo-b").join("aaa.txt"), "{}").unwrap();
+
+        let ids = ["aaa", "bbb", "missing"].map(String::from);
+        let got = transcript_mtimes(&root, &ids);
+        let mut keys: Vec<_> = got.keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["aaa", "bbb"]);
+        assert!(got.values().all(|&t| t > 1_700_000_000));
+        assert!(transcript_mtimes(&root.join("nope"), &ids).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
