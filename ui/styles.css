@@ -3097,6 +3097,98 @@ img.chat-thumb {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.chat-mcp[hidden],
+.chat-mcp-list[hidden] {
+  display: none;
+}
+.chat-mcp {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.chat-mcp:hover {
+  color: var(--fg);
+}
+.chat-mcp.failed {
+  color: var(--red);
+}
+.chat-mcp-list {
+  max-height: 40vh;
+  margin: 4px 0 0;
+  padding: 0 6px;
+  overflow-y: auto;
+  list-style: none;
+  color: var(--fg-dim);
+  font-size: calc(var(--chat-fs) * 0.75);
+}
+.chat-mcp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+.chat-mcp-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--fg-dim);
+  opacity: 0.5;
+}
+.chat-mcp-row.connected .chat-mcp-dot {
+  background: var(--accent);
+  opacity: 1;
+}
+.chat-mcp-row.failed .chat-mcp-dot {
+  background: var(--red);
+  opacity: 1;
+}
+.chat-mcp-name {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  color: var(--fg);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chat-mcp-scope {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+.chat-mcp-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chat-mcp-row.failed .chat-mcp-detail {
+  color: var(--red);
+}
+.chat-mcp-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+.chat-mcp-action {
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.chat-mcp-action:hover {
+  color: var(--fg);
+  background: var(--bg-alt);
+}
 .chat-location {
   display: flex;
   flex: 1 1 100%;

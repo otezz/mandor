@@ -250,6 +250,24 @@ fn trim_event(mut ev: Value) -> Value {
                 "percentage": keep("percentage"),
             }});
         }
+        // An mcp_status response carries each server's config (URLs, headers)
+        // and tool list; the panel shows only the status of each.
+        if let Some(servers) = usage.get_mut("mcpServers").and_then(Value::as_array_mut) {
+            for server in servers.iter_mut() {
+                let keep = |k: &str| server.get(k).cloned().unwrap_or(Value::Null);
+                let tools = server
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+                *server = json!({
+                    "name": keep("name"),
+                    "status": keep("status"),
+                    "error": keep("error"),
+                    "scope": keep("scope"),
+                    "toolCount": tools,
+                });
+            }
+        }
     }
     let blocks = ev
         .pointer_mut("/message/content")
@@ -1461,6 +1479,29 @@ mod tests {
     fn parent_session_env_includes_the_transcript_switch() {
         assert!(PARENT_SESSION_ENV.contains(&"CLAUDE_CODE_CHILD_SESSION"));
         assert!(!PARENT_SESSION_ENV.contains(&"CLAUDE_CONFIG_DIR"));
+    }
+
+    #[test]
+    fn trim_event_keeps_only_the_status_of_mcp_servers() {
+        let ev = json!({"type": "control_response", "response": {
+            "subtype": "success", "request_id": "x", "response": {"mcpServers": [
+                {"name": "docs", "status": "connected", "scope": "user",
+                 "config": {"type": "http", "url": "https://example.test",
+                            "headers": {"Authorization": "Bearer secret"}},
+                 "serverInfo": {"name": "Docs", "version": "1"},
+                 "tools": [{"name": "a"}, {"name": "b"}]},
+                {"name": "broken", "status": "failed", "error": "spawn ENOENT"}]}}});
+        let out = trim_event(ev);
+        assert_eq!(
+            out.pointer("/response/response/mcpServers").unwrap(),
+            &json!([
+                {"name": "docs", "status": "connected", "error": null,
+                 "scope": "user", "toolCount": 2},
+                {"name": "broken", "status": "failed", "error": "spawn ENOENT",
+                 "scope": null, "toolCount": 0}
+            ])
+        );
+        assert!(!out.to_string().contains("secret"));
     }
 
     #[test]
