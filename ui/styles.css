@@ -3632,6 +3632,7 @@ details[open] > summary > .chat-chevron,
 }
 .chat-thinking-body {
   color: var(--fg-dim);
+  font-size: calc(var(--chat-fs) * 0.88);
   white-space: pre-wrap;
   max-height: 24rem;
   overflow: auto;
@@ -3640,7 +3641,7 @@ details[open] > summary > .chat-chevron,
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: calc(var(--chat-fs) * 0.92);
+  font-size: calc(var(--chat-fs) * 0.88);
 }
 .chat-tool-sub {
   color: var(--fg-dim);
