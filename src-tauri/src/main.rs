@@ -1121,6 +1121,7 @@ fn main() {
             running_ptys,
             chat::open_chat,
             chat::chat_send,
+            chat::chat_queued_images,
             chat::chat_bash,
             chat::chat_control,
             chat::chat_permission,
