@@ -26,7 +26,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
 pub struct StoreState {
@@ -252,6 +252,38 @@ pub fn save_store(
         },
     );
     Ok(saved)
+}
+
+/// Changes a profile's store on the backend's own behalf (the session tools),
+/// saving it as the next revision and telling every client, like a save from
+/// one more client. Nothing is saved when `change` fails.
+pub fn update<T>(
+    app: &AppHandle,
+    profile_id: &str,
+    change: impl FnOnce(&mut StoreView) -> Result<T, String>,
+) -> Result<T, String> {
+    let state = app.state::<StoreState>();
+    let (value, out) = {
+        let mut cache = state.cache.lock().map_err(|e| e.to_string())?;
+        let current = cache
+            .entry(profile_id.to_string())
+            .or_insert_with(|| load_from_disk(profile_id));
+        let mut view = StoreView::from_value(current.clone());
+        let out = change(&mut view)?;
+        let value = serde_json::to_value(view).map_err(|e| e.to_string())?;
+        let value = next_revision(current, value, Some(rev(current)))?;
+        *current = value.clone();
+        save_to_disk(profile_id, &value);
+        (value, out)
+    };
+    let _ = app.emit(
+        "store-update",
+        StoreUpdate {
+            profile_id: profile_id.to_string(),
+            value,
+        },
+    );
+    Ok(out)
 }
 
 /// Whether the remote web server (`webserver.rs`) runs at all, and how. This is

@@ -8,6 +8,7 @@ mod mcp;
 mod pty;
 mod push;
 mod runtime;
+mod session_tools;
 mod sessions;
 mod store;
 mod webeditor;
@@ -371,7 +372,7 @@ fn app_info() -> serde_json::Value {
 /// Send a desktop notification via notify-rust (the same path `notify-send`
 /// uses). tauri-plugin-notification's show() returns Ok on Linux here but never
 /// raises a banner, so we bypass it.
-fn show_notification(title: &str, body: &str) -> Result<(), String> {
+pub(crate) fn show_notification(title: &str, body: &str) -> Result<(), String> {
     // App name is deliberately NOT "Mandor": GNOME resolves that to the running
     // Mandor.desktop and then suppresses its banners (shows them only in the
     // tray). A name with no matching .desktop is treated as a generic
@@ -959,7 +960,7 @@ fn main() {
         )
         .manage(PtyState::default())
         .manage(chat::ChatState::default())
-        .manage(mcp::McpState::default())
+        .manage(session_tools::Approvals::default())
         .manage(webeditor::WebEditor::default())
         .manage(store::StoreState::default())
         .manage(runtime::ShadowState::default())
@@ -1147,7 +1148,8 @@ fn main() {
             push::push_unsubscribe,
             push::push_notify,
             webserver::browse_dir,
-            mcp::mcp_reply
+            session_tools::approval_reply,
+            session_tools::pending_approvals
         ])
         .build(tauri::generate_context!())
         .expect("error while building Mandor")

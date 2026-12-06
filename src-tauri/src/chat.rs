@@ -118,6 +118,13 @@ impl ChatState {
         self.exited.lock().is_ok_and(|e| e.contains(id))
     }
 
+    /// How long since the session last did anything, while it runs.
+    pub fn idle_for(&self, id: &str) -> Option<Duration> {
+        let map = self.sessions.lock().ok()?;
+        let sh = map.get(id)?.shared.lock().ok()?;
+        Some(sh.last_active.map_or(Duration::ZERO, |t| t.elapsed()))
+    }
+
     /// Live sessions owned by `profile` (None = the default window).
     pub fn live_sessions(&self, profile: Option<&str>) -> Vec<LiveSession> {
         let Ok(map) = self.sessions.lock() else {
@@ -462,6 +469,10 @@ impl SessionRuntime for Shared {
     fn ack_attention(&mut self, _now: Instant) {
         self.attention = false;
     }
+
+    fn waiting(&mut self) -> bool {
+        self.waiting
+    }
 }
 
 fn str_at<'a>(v: &'a Value, pointer: &str) -> &'a str {
@@ -624,7 +635,7 @@ fn forget_withdrawn(sh: &mut Shared, ev: &Value) {
 }
 
 /// A random version 4 UUID, the form claude takes as a message's `uuid`.
-fn new_uuid() -> String {
+pub(crate) fn new_uuid() -> String {
     let k = crate::mcp::new_key();
     let variant = ["8", "9", "a", "b"][usize::from_str_radix(&k[16..17], 16).unwrap_or(0) & 3];
     format!(

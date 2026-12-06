@@ -365,6 +365,28 @@ impl PtyState {
         self.exited.lock().is_ok_and(|e| e.contains(id))
     }
 
+    pub fn is_incognito(&self, id: &str) -> bool {
+        self.sessions
+            .lock()
+            .is_ok_and(|m| m.get(id).is_some_and(|s| s.incognito_dir.is_some()))
+    }
+
+    pub fn bracketed_paste(&self, id: &str) -> bool {
+        let Ok(map) = self.sessions.lock() else {
+            return false;
+        };
+        map.get(id)
+            .and_then(|s| s.runtime.lock().ok().map(|rt| rt.bracketed_paste()))
+            .unwrap_or(false)
+    }
+
+    /// How long since the session last printed or was typed into, while it runs.
+    pub fn idle_for(&self, id: &str) -> Option<Duration> {
+        let map = self.sessions.lock().ok()?;
+        let t = map.get(id)?.last_active.lock().ok()?;
+        Some(t.elapsed())
+    }
+
     /// Live sessions owned by `profile` (None = the default window).
     pub fn live_sessions(&self, profile: Option<&str>) -> Vec<LiveSession> {
         let Ok(map) = self.sessions.lock() else {

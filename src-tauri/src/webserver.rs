@@ -422,6 +422,20 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             Ok(Value::Null)
         }
         "running_ptys" => to_value(pty::running_ptys(pty_state)),
+        "approval_reply" => {
+            crate::session_tools::approval_reply(
+                app.state(),
+                args.get("id")
+                    .and_then(Value::as_u64)
+                    .ok_or("missing/invalid field: id")?,
+                flag(&args, "approved"),
+            );
+            Ok(Value::Null)
+        }
+        "pending_approvals" => to_value(crate::session_tools::pending_approvals(
+            app.state(),
+            opt_str(&args, "profileId"),
+        )),
         "open_chat" => {
             chat::open_chat(
                 chat_state,
@@ -653,12 +667,14 @@ async fn ws_handler(State(app): State<AppHandle>, uri: Uri, ws: WebSocketUpgrade
     ws.on_upgrade(move |socket| bridge(socket, app, client_id))
 }
 
-const BRIDGED_EVENTS: [&str; 5] = [
+const BRIDGED_EVENTS: [&str; 7] = [
     "pty-output",
     "pty-exit",
     "store-update",
     "chat-event",
     "chat-exit",
+    "approval-request",
+    "approval-closed",
 ];
 
 async fn bridge(socket: WebSocket, app: AppHandle, client_id: Option<String>) {

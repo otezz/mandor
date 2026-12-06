@@ -44,6 +44,8 @@ pub trait SessionRuntime: Send {
     fn text(&mut self, lines: usize) -> String;
     /// The user has seen the session: clear its needs-attention state.
     fn ack_attention(&mut self, now: Instant);
+    /// Claude is blocked on a prompt (a permission, a question) the user must answer.
+    fn waiting(&mut self) -> bool;
 }
 
 pub type RuntimeHandle = Arc<Mutex<dyn SessionRuntime>>;
@@ -190,6 +192,11 @@ impl PtyRuntime {
         }
     }
 
+    /// Whether claude turned on bracketed paste, so a paste can be marked as one.
+    pub fn bracketed_paste(&self) -> bool {
+        self.parser.screen().bracketed_paste()
+    }
+
     /// Settle a heuristic turn whose quiet period has passed by `now`.
     fn advance(&mut self, now: Instant) {
         let (Some(start), Some(last)) = (self.turn_start, self.last_output) else {
@@ -265,6 +272,11 @@ impl SessionRuntime for PtyRuntime {
         // A turn that already ended must not raise attention after this ack.
         self.advance(now);
         self.attention = false;
+    }
+
+    /// One of claude's prompts is on screen: they all offer "Esc to cancel".
+    fn waiting(&mut self) -> bool {
+        self.text(25).contains("Esc to cancel")
     }
 }
 

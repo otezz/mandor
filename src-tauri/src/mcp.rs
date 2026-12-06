@@ -5,17 +5,14 @@
 //!
 //! The server listens on loopback only, on its own port (the remote server is
 //! optional and may be LAN-bound). Each PTY gets a fresh random key, sent as a
-//! bearer token, which identifies the calling session. `list_sessions` and
-//! `read_session` are answered here from the store and the live sessions'
-//! runtimes, so they work with no window open; the other tools still act on the
-//! owning window's session list, so they are forwarded to it as an
-//! `mcp-request` event and answered through `mcp_reply`.
+//! bearer token, which identifies the calling session. Every tool runs in the
+//! backend, from the store and the live sessions' runtimes, so they work with
+//! no window open: `list_sessions` and `read_session` here, the ones that
+//! change sessions in `session_tools.rs`.
 
-use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::OnceLock;
+use std::time::Instant;
 
 use axum::{
     body::Bytes,
@@ -27,23 +24,17 @@ use axum::{
 };
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::oneshot;
+use tauri::{AppHandle, Manager};
 
 use crate::chat::ChatState;
 use crate::pty::PtyState;
 use crate::runtime::RuntimeHandle;
-use crate::store::{GroupRecord, StoreState, StoreView};
+use crate::store::{GroupRecord, SessionRecord, StoreState, StoreView};
 
 static PORT: OnceLock<u16> = OnceLock::new();
 
 const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
-const REPLY_TIMEOUT: Duration = Duration::from_secs(20);
-// Tools that wait for the user to approve them in Mandor (the window gives up
-// a little sooner, so its dialog never outlives the call).
-const APPROVAL_TOOLS: &[&str] = &["close_session"];
-const APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
-const LOCAL_TOOLS: &[&str] = &["list_sessions", "read_session"];
+const READ_TOOLS: &[&str] = &["list_sessions", "read_session"];
 
 const INSTRUCTIONS: &str = "You are running inside Mandor, a desktop app that hosts several \
 claude sessions side by side, organised into groups (usually one per repository). Use \
@@ -56,12 +47,6 @@ a running session: start a suspended or not-running one first with resume_sessio
 suspend_session stops an idle session to free its memory, keeping it resumable. \
 close_session removes idle or stopped sessions, once the user approves it (unless they \
 turned approval off).";
-
-#[derive(Default)]
-pub struct McpState {
-    pending: Mutex<HashMap<u64, oneshot::Sender<Value>>>,
-    next_id: AtomicU64,
-}
 
 /// A fresh per-PTY key: 32 random bytes, hex.
 pub fn new_key() -> String {
@@ -154,12 +139,7 @@ async fn handle(State(app): State<AppHandle>, headers: HeaderMap, body: Bytes) -
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            let known = tools()
-                .as_array()
-                .is_some_and(|ts| ts.iter().any(|t| t["name"] == name));
-            let outcome = if !known {
-                Err(format!("unknown tool {name}"))
-            } else if LOCAL_TOOLS.contains(&name) {
+            let outcome = if READ_TOOLS.contains(&name) {
                 let (app, caller, name) = (app.clone(), caller.clone(), name.to_string());
                 tauri::async_runtime::spawn_blocking(move || {
                     call_local(&app, &caller, &name, &args)
@@ -167,8 +147,10 @@ async fn handle(State(app): State<AppHandle>, headers: HeaderMap, body: Bytes) -
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|r| r)
+            } else if crate::session_tools::TOOLS.contains(&name) {
+                crate::session_tools::call(&app, &caller, name, args).await
             } else {
-                call_window(&app, &caller, name, args).await
+                Err(format!("unknown tool {name}"))
             };
             rpc_result(id, tool_result(outcome))
         }
@@ -302,20 +284,22 @@ fn tools() -> Value {
     ])
 }
 
-/// A session as the read-only tools see it: its saved record (or, for a live
+/// A session as the session tools see it: its saved record (or, for a live
 /// session the store doesn't list, what it was spawned with) plus its status.
-struct Entry {
-    id: String,
-    name: String,
-    group_id: Option<String>,
-    folder: Option<String>,
-    status: &'static str,
-    created_by: Option<String>,
-    live: Option<RuntimeHandle>,
+pub(crate) struct Entry {
+    pub id: String,
+    pub name: String,
+    pub group_id: Option<String>,
+    pub folder: Option<String>,
+    pub status: &'static str,
+    pub created_by: Option<String>,
+    pub live: Option<RuntimeHandle>,
+    /// None for a live session the store doesn't list yet.
+    pub record: Option<SessionRecord>,
 }
 
 /// Status as the frontend's sessionStatus reports it.
-fn status_of(
+pub(crate) fn status_of(
     live: Option<&RuntimeHandle>,
     suspended: bool,
     exited: bool,
@@ -346,7 +330,7 @@ fn display_name(name: Option<String>, cwd: Option<&str>) -> String {
 }
 
 /// Blocking: may load the store from disk.
-fn gather(app: &AppHandle, profile: Option<&str>) -> (Vec<GroupRecord>, Vec<Entry>) {
+pub(crate) fn gather(app: &AppHandle, profile: Option<&str>) -> (Vec<GroupRecord>, Vec<Entry>) {
     let store = crate::store::read(&app.state::<StoreState>(), profile.unwrap_or(""));
     let view = StoreView::from_value(store);
     let (pty, chat) = (app.state::<PtyState>(), app.state::<ChatState>());
@@ -359,13 +343,14 @@ fn gather(app: &AppHandle, profile: Option<&str>) -> (Vec<GroupRecord>, Vec<Entr
             let exited = pty.has_exited(&r.id) || chat.has_exited(&r.id);
             let status = status_of(live.as_ref(), r.suspended == Some(true), exited, now);
             Entry {
-                name: display_name(r.name, r.cwd.as_deref()),
-                group_id: r.group_id,
-                folder: r.cwd,
+                id: r.id.clone(),
+                name: display_name(r.name.clone(), r.cwd.as_deref()),
+                group_id: r.group_id.clone(),
+                folder: r.cwd.clone(),
                 status,
-                created_by: r.created_by,
+                created_by: r.created_by.clone(),
                 live,
-                id: r.id,
+                record: Some(r),
             }
         })
         .collect();
@@ -384,6 +369,7 @@ fn gather(app: &AppHandle, profile: Option<&str>) -> (Vec<GroupRecord>, Vec<Entr
             status: status_of(live.as_ref(), false, false, now),
             created_by: None,
             live,
+            record: None,
             id: l.id,
         });
     }
@@ -479,7 +465,7 @@ fn list_json(you: &str, groups: &[GroupRecord], entries: &[Entry]) -> Result<Str
 }
 
 /// `String(a.session || "")`, as the window reads a session argument.
-fn ref_arg(v: &Value) -> String {
+pub(crate) fn ref_arg(v: &Value) -> String {
     match v {
         Value::Null | Value::Bool(false) => String::new(),
         Value::String(s) => s.clone(),
@@ -488,7 +474,7 @@ fn ref_arg(v: &Value) -> String {
 }
 
 /// By id first, then by exact name, with the window's error messages.
-fn find_ref<'a>(entries: &'a [Entry], r: &str) -> Result<&'a Entry, String> {
+pub(crate) fn find_ref<'a>(entries: &'a [Entry], r: &str) -> Result<&'a Entry, String> {
     if let Some(e) = entries.iter().find(|e| e.id == r) {
         return Ok(e);
     }
@@ -521,76 +507,6 @@ fn read_text(target: &Entry, lines: usize, screen: Option<String>, tail: Option<
     match tail.filter(|t| !t.is_empty()) {
         Some(tail) => format!("\"{name}\" is {status}. The end of its conversation:\n\n{tail}"),
         None => format!("\"{name}\" is {status} and has no saved conversation to read."),
-    }
-}
-
-/// Forward a tool call to the window that owns the calling session and wait for
-/// its answer.
-async fn call_window(
-    app: &AppHandle,
-    caller: &(String, Option<String>),
-    tool: &str,
-    args: Value,
-) -> Result<String, String> {
-    let state = app.state::<McpState>();
-    let request_id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-    let (tx, rx) = oneshot::channel();
-    state
-        .pending
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(request_id, tx);
-    let sent = app.emit(
-        "mcp-request",
-        json!({
-            "requestId": request_id,
-            "profileId": caller.1,
-            "caller": caller.0,
-            "tool": tool,
-            "args": args,
-        }),
-    );
-    let answer = match sent {
-        Ok(()) => {
-            let limit = if APPROVAL_TOOLS.contains(&tool) {
-                APPROVAL_TIMEOUT
-            } else {
-                REPLY_TIMEOUT
-            };
-            tokio::time::timeout(limit, rx).await
-        }
-        Err(e) => {
-            take_pending(&state, request_id);
-            return Err(e.to_string());
-        }
-    };
-    match answer {
-        Ok(Ok(v)) => window_answer(v),
-        _ => {
-            take_pending(&state, request_id);
-            Err("Mandor's window did not answer; is it open?".into())
-        }
-    }
-}
-
-fn take_pending(state: &McpState, request_id: u64) -> Option<oneshot::Sender<Value>> {
-    state.pending.lock().ok()?.remove(&request_id)
-}
-
-fn window_answer(v: Value) -> Result<String, String> {
-    match (v.get("ok"), v.get("error")) {
-        (_, Some(e)) => Err(e.as_str().map_or_else(|| e.to_string(), str::to_string)),
-        (Some(Value::String(s)), _) => Ok(s.clone()),
-        (Some(other), _) => Ok(other.to_string()),
-        _ => Err("empty answer from Mandor's window".into()),
-    }
-}
-
-/// The window's answer to an `mcp-request`: `{ ok: string }` or `{ error: string }`.
-#[tauri::command]
-pub fn mcp_reply(state: tauri::State<McpState>, request_id: u64, result: Value) {
-    if let Some(tx) = take_pending(&state, request_id) {
-        let _ = tx.send(result);
     }
 }
 
@@ -644,13 +560,7 @@ mod tests {
     }
 
     #[test]
-    fn window_answers_map_to_tool_results() {
-        assert_eq!(window_answer(json!({ "ok": "done" })), Ok("done".into()));
-        assert_eq!(
-            window_answer(json!({ "error": "no group" })),
-            Err("no group".into())
-        );
-        assert!(window_answer(json!({})).is_err());
+    fn errors_become_error_tool_results() {
         let r = tool_result(Err("boom".into()));
         assert_eq!(r["isError"], true);
         assert_eq!(r["content"][0]["text"], "boom");
@@ -665,6 +575,7 @@ mod tests {
             status,
             created_by: None,
             live: None,
+            record: None,
         }
     }
 
@@ -787,27 +698,35 @@ mod tests {
         assert_eq!(status_of(None, true, true, now), "suspended");
         assert_eq!(status_of(None, false, true, now), "exited");
         assert_eq!(status_of(None, false, false, now), "not-running");
-        let rt: RuntimeHandle =
-            std::sync::Arc::new(Mutex::new(crate::runtime::PtyRuntime::new(80, 24, None)));
+        let rt: RuntimeHandle = std::sync::Arc::new(std::sync::Mutex::new(
+            crate::runtime::PtyRuntime::new(80, 24, None),
+        ));
         assert_eq!(status_of(Some(&rt), true, false, now), "idle");
+    }
+
+    #[test]
+    fn every_tool_has_a_handler() {
+        let tools = tools();
+        let mut names: Vec<&str> = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        let mut handled: Vec<&str> = READ_TOOLS
+            .iter()
+            .chain(crate::session_tools::TOOLS)
+            .copied()
+            .collect();
+        names.sort();
+        handled.sort();
+        assert_eq!(names, handled);
     }
 
     #[test]
     fn every_tool_requires_an_object_schema() {
         for t in tools().as_array().unwrap() {
             assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);
-        }
-    }
-
-    #[test]
-    fn every_tool_has_a_window_handler() {
-        let app_js = include_str!("../../ui/app.js");
-        for t in tools().as_array().unwrap() {
-            let name = t["name"].as_str().unwrap();
-            assert!(
-                app_js.contains(&format!("async {name}(caller")),
-                "no sessionTools.{name} in ui/app.js"
-            );
         }
     }
 }
