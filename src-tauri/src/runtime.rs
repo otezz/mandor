@@ -147,8 +147,10 @@ impl PtyRuntime {
         self.warm_until.is_some_and(|w| at < w)
     }
 
-    pub fn feed(&mut self, bytes: &[u8], now: Instant) {
+    /// Returns whether claude rang its bell to ask for input, outside the warmup.
+    pub fn feed(&mut self, bytes: &[u8], now: Instant) -> bool {
         self.advance(now);
+        let mut asked = false;
         let resumed = self
             .last_output
             .is_none_or(|t| now.duration_since(t) >= WORKING_QUIET);
@@ -186,10 +188,12 @@ impl PtyRuntime {
                     self.last_output = None;
                     if !self.warming(now) {
                         self.attention = true;
+                        asked = true;
                     }
                 }
             }
         }
+        asked
     }
 
     /// Whether claude turned on bracketed paste, so a paste can be marked as one.
@@ -553,6 +557,15 @@ mod tests {
         assert_eq!(rt.status(t0 + ms(21_000)), Status::NeedsAttention);
         rt.feed("\x1b]0;◑ Task\x07".as_bytes(), t0 + ms(22_000));
         assert_eq!(rt.status(t0 + ms(22_000)), Status::Working);
+    }
+
+    #[test]
+    fn only_a_bell_after_the_warmup_asks() {
+        let t0 = Instant::now();
+        let mut rt = PtyRuntime::new(80, 24, Some(t0 + BELL_WARMUP));
+        assert!(!rt.feed(b"replayed\x07", t0));
+        assert!(!rt.feed(&[b'x'; 2000], t0 + BELL_WARMUP));
+        assert!(rt.feed(b"asks\x07", t0 + BELL_WARMUP));
     }
 
     #[test]

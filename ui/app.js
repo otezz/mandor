@@ -243,7 +243,6 @@ try {
   /* storage unavailable: keep xterm */
 }
 let appFocused = true;
-let notificationsEnabled = true;
 let settings = {
   theme: "frappe",
   defaultCwd: "",
@@ -3267,8 +3266,9 @@ function playBellSound() {
 }
 
 // Terminal bell: claude rings it when it needs input. Chat sessions call this
-// for a turn end too, with no `question`, which rings but doesn't notify.
-function onBell(s, question = "Claude needs your input") {
+// for a question or a turn end. The backend sends the notification itself
+// (notifier.rs).
+function onBell(s) {
   clearTimeout(s.workTimer);
   clearTimeout(s.turnTimer); // claude's bell is the precise end — cancel the debounce
   s.working = false;
@@ -3282,8 +3282,6 @@ function onBell(s, question = "Claude needs your input") {
   if (!inStartupGrace()) {
     if (!s.alerted && !s.muted) playBellSound(); // once per episode
     s.alerted = true;
-    // Every question notifies, even later in an episode a turn end opened.
-    if (question) notifyAttention(s, question);
   }
   refreshBadge(s);
   refreshSessionPr(s);
@@ -3296,23 +3294,21 @@ function appInForeground() {
   return document.hasFocus() && document.visibilityState !== "hidden";
 }
 
-function notifyAttention(s, body) {
-  // Every attached client (desktop + any remote browser) independently detects
-  // the same session going idle from the same PTY output, so without this only
-  // the local desktop fires the actual OS notification — otherwise a remote
-  // browser would trigger a second native notification popup on the machine
-  // Mandor runs on. The desktop client's own dot/badge/sound are unaffected;
-  // this only gates the `notify` side effect.
-  if (IS_REMOTE || s.muted || appInForeground()) return;
-  if (notificationsEnabled)
-    invoke("notify", { title: s.name, body }).catch(() => {});
-  // Devices that turned on push (see push.rs) get it too. The desktop is the
-  // only sender, so a question never pushes twice; a pop-out defers to the
-  // main window for the same reason.
-  if (!POPOUT)
-    invoke("push_notify", { title: s.name, body, sessionId: s.id }).catch(
-      () => {},
-    );
+// The backend holds back notifications while the user looks at this window.
+// Polled too, because a blur event may never fire (see above).
+if (!IS_REMOTE && !POPOUT) {
+  let reported = null;
+  const reportForeground = () => {
+    const now = appInForeground();
+    if (now === reported) return;
+    reported = now;
+    invoke("set_foreground", { foreground: now }).catch(() => {});
+  };
+  reportForeground();
+  setInterval(reportForeground, 1000);
+  window.addEventListener("focus", reportForeground);
+  window.addEventListener("blur", reportForeground);
+  document.addEventListener("visibilitychange", reportForeground);
 }
 
 // Spawn the PTY for a materialized session. `new` forces a fresh session id
@@ -4273,11 +4269,12 @@ listen("chat-event", ({ payload }) => {
   s.term.applyEvents(payload.events);
   if (POPOUT) return;
   s.lastActivityMs = Date.now();
-  // A finished turn or a question is what the terminal bell marks; only a
-  // question notifies.
-  const question = questionText(payload.events);
-  if (question || payload.events.some((ev) => ev.type === "result"))
-    onBell(s, question);
+  // A finished turn or a question is what the terminal bell marks.
+  if (
+    questionText(payload.events) ||
+    payload.events.some((ev) => ev.type === "result")
+  )
+    onBell(s);
   else if (s.term.busy && !s.working) {
     s.working = true;
     s.attention = false;
@@ -4366,19 +4363,11 @@ function showApproval() {
   denyBtn.focus(); // a stray Enter keeps the sessions
 }
 
-function addApproval(a, { notify = true } = {}) {
+function addApproval(a) {
   if ((a.profileId ?? null) !== (PROFILE_ID ?? null)) return;
   if (approvals.some((x) => x.id === a.id)) return;
   approvals.push(a);
   if (approvals.length === 1) showApproval();
-  // The desktop alone notifies, as for a session's question (notifyAttention).
-  if (!notify || IS_REMOTE || appInForeground()) return;
-  const title = "Mandor needs your approval";
-  if (notificationsEnabled)
-    invoke("notify", { title, body: a.title }).catch(() => {});
-  invoke("push_notify", { title, body: a.title, sessionId: null }).catch(
-    () => {},
-  );
 }
 
 function dropApproval(id) {
@@ -4392,7 +4381,7 @@ if (!POPOUT) {
   listen("approval-request", ({ payload }) => addApproval(payload));
   listen("approval-closed", ({ payload }) => dropApproval(payload.id));
   invoke("pending_approvals", { profileId: PROFILE_ID })
-    .then((list) => list.forEach((a) => addApproval(a, { notify: false })))
+    .then((list) => list.forEach(addApproval))
     .catch(() => {});
 }
 
@@ -5959,7 +5948,6 @@ function saveCustomTheme() {
 }
 
 function applySettings() {
-  notificationsEnabled = settings.notifications !== false;
   applyTheme();
   applyTerminalFontSize();
   applyTerminalFont();
@@ -6518,7 +6506,6 @@ document.getElementById("set-claude-path").addEventListener("change", (e) => {
 });
 document.getElementById("set-notifications").addEventListener("change", (e) => {
   settings.notifications = e.target.checked;
-  notificationsEnabled = e.target.checked;
   persist();
 });
 document.getElementById("set-bell-sound").addEventListener("change", (e) => {

@@ -1,8 +1,7 @@
 //! Web Push to remote browsers that opted in (typically Mandor added to a
-//! phone's home screen). The desktop client already decides when a session has
-//! finished or needs input (see `notifyAttention` in `ui/app.js`) and calls
-//! `push_notify`; this module owns the VAPID key pair and the subscriptions,
-//! and delivers to every subscribed device.
+//! phone's home screen). `notifier.rs` decides when a session needs the user
+//! and calls `push_notify`; this module owns the VAPID key pair and the
+//! subscriptions, and delivers to every subscribed device.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -220,7 +219,6 @@ fn deliver(subscriptions: &mut Vec<Subscription>, kp: &ES256KeyPair, payload: &[
     });
 }
 
-#[tauri::command]
 pub async fn push_notify(
     title: String,
     body: String,

@@ -434,6 +434,30 @@ fn needs_you(ev: &Value) -> bool {
     }
 }
 
+/// What a notification says when `ev` asks the user something: a question,
+/// a plan to review or a permission. None for anything else.
+fn question_text(ev: &Value) -> Option<String> {
+    if ev.get("type").and_then(Value::as_str) != Some("control_request")
+        || ev.pointer("/request/subtype").and_then(Value::as_str) != Some("can_use_tool")
+    {
+        return None;
+    }
+    let tool = ev
+        .pointer("/request/tool_name")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    Some(match tool {
+        "AskUserQuestion" => ev
+            .pointer("/request/input/questions/0/question")
+            .and_then(Value::as_str)
+            .filter(|q| !q.is_empty())
+            .unwrap_or("Claude has a question")
+            .to_string(),
+        "ExitPlanMode" => "Plan ready for review".into(),
+        _ => format!("Needs permission to use {tool}"),
+    })
+}
+
 /// Status after a batch of events, as the frontend's chat-event listener
 /// derives it: a turn end or permission prompt needs attention, anything else
 /// mid-turn means it is working again.
@@ -782,6 +806,7 @@ pub fn open_chat(
     let batch_sessions = state.sessions.clone();
     let batch_shared = shared.clone();
     let batch_exited = state.exited.clone();
+    let batch_profile = profile_id.clone();
     std::thread::spawn(move || {
         loop {
             let first = match rx.recv() {
@@ -801,6 +826,7 @@ pub fn open_chat(
                     Err(mpsc::RecvTimeoutError::Disconnected) => break true,
                 }
             };
+            let question = pending.iter().find_map(question_text);
             let mut events = Vec::with_capacity(pending.len());
             if let Ok(mut sh) = batch_shared.lock() {
                 sh.last_active = Some(Instant::now());
@@ -827,6 +853,14 @@ pub fn open_chat(
                     events,
                 },
             );
+            if let Some(question) = question {
+                crate::notifier::session_asked(
+                    &batch_app,
+                    &batch_id,
+                    batch_profile.clone(),
+                    question,
+                );
+            }
             if disconnected {
                 break;
             }
@@ -1807,6 +1841,34 @@ mod tests {
             }
         }
         settle_batch(sh, needs);
+    }
+
+    #[test]
+    fn questions_name_what_claude_asks() {
+        let ask = |tool: &str, input: Value| {
+            json!({"type": "control_request", "request_id": "r",
+                "request": {"subtype": "can_use_tool", "tool_name": tool, "input": input}})
+        };
+        let q = json!({"questions": [{"question": "Which branch?"}]});
+        assert_eq!(
+            question_text(&ask("AskUserQuestion", q)).as_deref(),
+            Some("Which branch?")
+        );
+        assert_eq!(
+            question_text(&ask("AskUserQuestion", json!({}))).as_deref(),
+            Some("Claude has a question")
+        );
+        assert_eq!(
+            question_text(&ask("ExitPlanMode", json!({}))).as_deref(),
+            Some("Plan ready for review")
+        );
+        assert_eq!(
+            question_text(&ask("Bash", json!({"command": "ls"}))).as_deref(),
+            Some("Needs permission to use Bash")
+        );
+        assert_eq!(question_text(&json!({"type": "result"})), None);
+        let other = json!({"type": "control_request", "request": {"subtype": "interrupt"}});
+        assert_eq!(question_text(&other), None);
     }
 
     #[test]

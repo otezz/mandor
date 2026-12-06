@@ -687,6 +687,7 @@ pub fn open_pty(
     let batch_last_active = last_active.clone();
     let batch_runtime = runtime.clone();
     let batch_exited = state.exited.clone();
+    let batch_profile = profile_id.clone().filter(|p| !p.is_empty());
     std::thread::spawn(move || {
         let engine = base64::engine::general_purpose::STANDARD;
         loop {
@@ -708,9 +709,9 @@ pub fn open_pty(
             if let Ok(mut t) = batch_last_active.lock() {
                 *t = now;
             }
-            if let Ok(mut rt) = batch_runtime.lock() {
-                rt.feed(&pending, now);
-            }
+            let asked = batch_runtime
+                .lock()
+                .is_ok_and(|mut rt| rt.feed(&pending, now));
             let _ = batch_app.emit(
                 "pty-output",
                 PtyOutput {
@@ -718,6 +719,14 @@ pub fn open_pty(
                     b64: engine.encode(&pending),
                 },
             );
+            if asked {
+                crate::notifier::session_asked(
+                    &batch_app,
+                    &batch_id,
+                    batch_profile.clone(),
+                    "Claude needs your input".into(),
+                );
+            }
             if disconnected {
                 break;
             }

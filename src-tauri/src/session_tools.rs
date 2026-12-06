@@ -96,15 +96,15 @@ fn snapshot_now(app: &AppHandle, profile: Option<&str>) -> Snapshot {
 
 /// The settings these tools follow, with the window's defaults.
 #[derive(Debug, PartialEq)]
-struct Settings {
+pub(crate) struct Settings {
     chat_by_default: bool,
     remote_by_default: bool,
     close_without_approval: bool,
-    notifications: bool,
+    pub notifications: bool,
 }
 
 impl Settings {
-    fn from_store(store: &Value) -> Self {
+    pub(crate) fn from_store(store: &Value) -> Self {
         let s = &store["settings"];
         let get = |k: &str, default: bool| s.get(k).map_or(default, truthy);
         Settings {
@@ -135,7 +135,7 @@ fn extra_str<'a>(extra: &'a Map<String, Value>, key: &str) -> &'a str {
     extra.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-fn record_flag(e: &Entry, key: &str) -> bool {
+pub(crate) fn record_flag(e: &Entry, key: &str) -> bool {
     e.record.as_ref().is_some_and(|r| extra_flag(&r.extra, key))
 }
 
@@ -822,14 +822,6 @@ struct ApprovalRequest {
     deny_label: String,
 }
 
-/// The desktop window that owns a profile's sessions.
-fn window_label(profile: Option<&str>) -> String {
-    match profile {
-        Some(p) => format!("profile-{p}"),
-        None => "main".into(),
-    }
-}
-
 async fn ask_approval(
     app: &AppHandle,
     profile: Option<String>,
@@ -859,20 +851,14 @@ async fn ask_approval(
         );
     }
     let _ = app.emit("approval-request", payload);
-    // An open window notifies itself, knowing whether the user is looking at it.
-    if app
-        .get_webview_window(&window_label(profile.as_deref()))
-        .is_none()
-    {
-        let title = req.title.clone();
-        if notifications {
-            let t = title.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                let _ = crate::show_notification("Mandor needs your approval", &t);
-            });
-        }
-        let _ = crate::push::push_notify("Mandor needs your approval".into(), title, None).await;
-    }
+    crate::notifier::send(
+        app,
+        profile.as_deref(),
+        notifications,
+        "Mandor needs your approval".into(),
+        req.title,
+        None,
+    );
     let approved = matches!(
         tokio::time::timeout(APPROVAL_TIMEOUT, rx).await,
         Ok(Ok(true))
@@ -1076,8 +1062,6 @@ mod tests {
         assert_eq!(refs_arg(&json!(["a", 5])), vec!["a", "5"]);
         assert!(refs_arg(&json!("a")).is_empty());
         assert_eq!(quoted(&["a".into(), "b".into()]), "\"a\", \"b\"");
-        assert_eq!(window_label(None), "main");
-        assert_eq!(window_label(Some("p1")), "profile-p1");
     }
 
     #[test]

@@ -567,10 +567,6 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
         "app_info" => Ok(super::app_info()),
         "is_dev" => Ok(json!(super::is_dev())),
         "list_fonts" => to_value(super::list_fonts().await?),
-        "notify" => {
-            super::notify(req_str(&args, "title")?, req_str(&args, "body")?)?;
-            Ok(Value::Null)
-        }
         "push_public_key" => Ok(json!(crate::push::push_public_key()?)),
         "push_subscribe" => {
             let sub = serde_json::from_value(args.get("subscription").cloned().unwrap_or_default())

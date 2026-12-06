@@ -5,6 +5,7 @@
 mod appicon;
 mod chat;
 mod mcp;
+mod notifier;
 mod pty;
 mod push;
 mod runtime;
@@ -392,13 +393,6 @@ pub(crate) fn show_notification(title: &str, body: &str) -> Result<(), String> {
     #[cfg(not(all(unix, not(target_os = "macos"))))]
     let _ = handle;
     Ok(())
-}
-
-/// Show a desktop notification (used when a session wants attention while the
-/// window is unfocused).
-#[tauri::command]
-fn notify(title: String, body: String) -> Result<(), String> {
-    show_notification(&title, &body)
 }
 
 /// Read a small audio file as base64 so the webview can play it via a data: URI
@@ -961,6 +955,7 @@ fn main() {
         .manage(PtyState::default())
         .manage(chat::ChatState::default())
         .manage(session_tools::Approvals::default())
+        .manage(notifier::Foreground::default())
         .manage(webeditor::WebEditor::default())
         .manage(store::StoreState::default())
         .manage(runtime::ShadowState::default())
@@ -1098,7 +1093,7 @@ fn main() {
             restart_app,
             list_fonts,
             app_info,
-            notify,
+            notifier::set_foreground,
             open_url,
             open_in_editor,
             detect_editors,
@@ -1146,7 +1141,6 @@ fn main() {
             push::push_public_key,
             push::push_subscribe,
             push::push_unsubscribe,
-            push::push_notify,
             webserver::browse_dir,
             session_tools::approval_reply,
             session_tools::pending_approvals
