@@ -2743,6 +2743,7 @@ function attachChat(s) {
       },
       interrupt: () => chatControl(s, { subtype: "interrupt" }).catch(report),
       control: (request) => chatControl(s, request).catch(report),
+      queuedImages: (uuid) => invoke("chat_queued_images", { id: s.id, uuid }),
       copy: (text) => copyWithFeedback(text),
       location: () => invoke("chat_location", { id: s.id, cwd: s.cwd }),
       answer: (requestId, response) =>
