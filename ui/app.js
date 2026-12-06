@@ -3434,6 +3434,7 @@ function renderView() {
     "active-chat",
     sessions.get(activeId)?.kind === "chat",
   );
+  document.body.classList.toggle("no-active", !activeId);
   if (!activeId) document.body.classList.add("mobile-list");
   const visible = visibleIds();
   const split = viewMode === "split" && visible.length > 1;
@@ -5989,6 +5990,9 @@ document.getElementById("sidebar-toggle").addEventListener("click", () => {
   persist();
 });
 narrowQuery.addEventListener("change", applySidebarCollapsed);
+document
+  .getElementById("mobile-list-back")
+  .addEventListener("click", () => showMobileList(false));
 
 // --- window resize grips (native decorations are off) ---
 for (const grip of document.querySelectorAll(".resizer")) {
