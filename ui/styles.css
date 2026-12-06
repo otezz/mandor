@@ -2659,6 +2659,10 @@ body.active-chat .keybar {
   background: var(--accent-bg);
 }
 
+#mobile-list-back {
+  display: none;
+}
+
 /* Narrow screens: the session list and the open session are separate
    full-screen views (body.mobile-list shows the list) */
 @media (max-width: 700px) {
@@ -2729,6 +2733,14 @@ body.active-chat .keybar {
 
   body.mobile-list .titlebar-app {
     display: block;
+  }
+
+  body.mobile-list:not(.no-active) #mobile-list-back {
+    display: grid;
+    width: 44px;
+    font-size: 28px;
+    line-height: 1;
+    color: var(--fg);
   }
 
   .titlebar-side {

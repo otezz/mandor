@@ -637,7 +637,7 @@ class ChatPicker {
 
 export class ChatView {
   // hooks: { send(text, images), interrupt(), answer(requestId, response),
-  //          control(request), openUrl(url) }
+  //          control(request), queuedImages(uuid), openUrl(url) }
   constructor(el, { cwd = "", model = "", hooks }) {
     this.cwd = cwd;
     this.hooks = hooks;
@@ -1430,21 +1430,28 @@ export class ChatView {
       b.addEventListener("click", onClick);
       return b;
     };
-    // Only the images' previews are kept, so a message with images can't be
-    // put back as it was.
-    if (!ev.images?.length) {
-      msg.classList.add("editable");
-      msg.queuedText = ev.text;
-      row.append(button("Edit", () => this.editQueued(msg)));
-    }
+    msg.classList.add("editable");
+    msg.queuedText = ev.text;
+    msg.queuedImages = !!ev.images?.length;
+    row.append(button("Edit", () => this.editQueued(msg)));
     row.append(button("Send now", () => this.sendNow(ev.uuid)));
     msg.append(row);
   }
 
-  editQueued(msg) {
+  // The full images are fetched first: the backend forgets them once claude
+  // confirms the withdrawal.
+  async editQueued(msg) {
     const uuid = msg.dataset.uuid;
     if (this.editing?.uuid === uuid) return;
-    this.editing = { uuid, text: msg.queuedText };
+    this.editing = { uuid, text: msg.queuedText, images: [] };
+    if (msg.queuedImages) {
+      try {
+        this.editing.images = await this.hooks.queuedImages(uuid);
+      } catch (e) {
+        this.editing = null;
+        return this.note(`Couldn't edit: ${e?.message || e}`, "error");
+      }
+    }
     this.hooks.control({ subtype: "cancel_async_message", message_uuid: uuid });
   }
 
@@ -1470,6 +1477,7 @@ export class ChatView {
     msg.remove();
     if (!mine) return;
     this.input.value = [mine.text, this.input.value].filter(Boolean).join("\n");
+    for (const img of mine.images) this.attachImage(img);
     this.autosize();
     this.focus();
   }
@@ -2106,6 +2114,18 @@ export class ChatView {
     this.attachEl.hidden = !this.attachments.length;
     if (rest.length < files.length) this.focus();
     return rest;
+  }
+
+  // An image that is already prepared, such as one taken back from the queue.
+  attachImage(img) {
+    const att = this.attach(h("div", "chat-attachment"), Promise.resolve(img));
+    if (img.thumb)
+      this.fullImages.set(
+        img.thumb,
+        `data:${img.media_type};base64,${img.data}`,
+      );
+    att.chip.prepend(imageThumb(img.thumb));
+    this.attachEl.hidden = false;
   }
 
   // Other files as chips; their paths go into the message when it is sent.

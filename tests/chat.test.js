@@ -328,6 +328,7 @@ describe("ChatView", () => {
   let host;
   let view;
   let calls;
+  let queuedImages = [];
 
   beforeAll(() => {
     host = document.createElement("div");
@@ -346,6 +347,10 @@ describe("ChatView", () => {
         interrupt: () => calls.push(["interrupt"]),
         answer: (id, r) => calls.push(["answer", id, r]),
         control: (r) => calls.push(["control", r]),
+        queuedImages: async (uuid) => {
+          calls.push(["queuedImages", uuid]);
+          return queuedImages;
+        },
         openUrl: (u) => calls.push(["open", u]),
         copy: (t) => calls.push(["copy", t]),
       },
@@ -517,11 +522,40 @@ describe("ChatView", () => {
       expect(notes()).not.toContain("Nothing waiting to send.");
     });
 
-    test("a message with images can be sent now but not edited", () => {
+    test("Edit puts a message's images back as attachments", async () => {
+      const thumb = "data:image/jpeg;base64,dGh1bWI=";
+      queuedImages = [{ media_type: "image/png", data: "ZnVsbA==", thumb }];
+      queue({ images: [thumb] });
+      expect(buttons()).toEqual(["Edit", "Send now"]);
+      press("Edit");
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(calls).toEqual([
+        ["queuedImages", "u1"],
+        ["control", { subtype: "cancel_async_message", message_uuid: "u1" }],
+      ]);
+      answer({ cancelled: true, message_uuid: "u1" });
+      expect(view.input.value).toBe("second");
+      expect(view.attachments.length).toBe(1);
+      expect(view.attachEl.querySelector("img.chat-thumb").src).toBe(thumb);
+      calls = [];
+      view.input.value = "edited";
+      await view.submit();
+      expect(calls).toEqual([["send", "edited", queuedImages]]);
+      queuedImages = [];
+    });
+
+    test("Edit gives up when the images can't be fetched", async () => {
+      view.hooks.queuedImages = async () => {
+        throw new Error("chat session is not running");
+      };
       queue({ images: [null] });
-      expect(buttons()).toEqual(["Send now"]);
-      key("ArrowUp");
+      press("Edit");
+      await Promise.resolve();
+      await Promise.resolve();
       expect(calls).toEqual([]);
+      expect(notes()).toContain("Couldn't edit: chat session is not running");
+      expect(queuedMsg()).not.toBeNull();
     });
 
     test("Up in an empty composer edits the last queued message", () => {

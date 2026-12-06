@@ -2745,6 +2745,7 @@ function attachChat(s) {
       },
       interrupt: () => chatControl(s, { subtype: "interrupt" }).catch(report),
       control: (request) => chatControl(s, request).catch(report),
+      queuedImages: (uuid) => invoke("chat_queued_images", { id: s.id, uuid }),
       copy: (text) => copyWithFeedback(text),
       location: () => invoke("chat_location", { id: s.id, cwd: s.cwd }),
       answer: (requestId, response) =>
@@ -3436,6 +3437,7 @@ function renderView() {
     "active-chat",
     sessions.get(activeId)?.kind === "chat",
   );
+  document.body.classList.toggle("no-active", !activeId);
   if (!activeId) document.body.classList.add("mobile-list");
   const visible = visibleIds();
   const split = viewMode === "split" && visible.length > 1;
@@ -5725,6 +5727,9 @@ document.getElementById("sidebar-toggle").addEventListener("click", () => {
   persist();
 });
 narrowQuery.addEventListener("change", applySidebarCollapsed);
+document
+  .getElementById("mobile-list-back")
+  .addEventListener("click", () => showMobileList(false));
 
 // --- window resize grips (native decorations are off) ---
 for (const grip of document.querySelectorAll(".resizer")) {

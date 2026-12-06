@@ -478,6 +478,11 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             .await?;
             Ok(Value::Null)
         }
+        "chat_queued_images" => to_value(chat::chat_queued_images(
+            chat_state,
+            req_str(&args, "id")?,
+            req_str(&args, "uuid")?,
+        )?),
         "chat_control" => to_value(chat::chat_control(
             chat_state,
             req_str(&args, "id")?,

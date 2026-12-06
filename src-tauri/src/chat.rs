@@ -92,6 +92,8 @@ struct Shared {
     // Messages sent mid-turn that claude has not picked up yet: (id, text, uuid).
     queued: VecDeque<(u64, String, String)>,
     next_queued_id: u64,
+    // The full images of queued messages, by uuid, so Edit can put them back.
+    queued_images: HashMap<String, Vec<ChatImage>>,
 }
 
 type Sessions = Arc<Mutex<HashMap<String, ChatSession>>>;
@@ -640,6 +642,7 @@ fn take_delivered(sh: &mut Shared, ev: &Value) -> Option<Value> {
         return None;
     };
     let ids: Vec<u64> = sh.queued.drain(..n).map(|(id, _, _)| id).collect();
+    prune_queued_images(sh);
     (!ids.is_empty()).then(|| json!({"type": "mandor_delivered", "ids": ids}))
 }
 
@@ -655,7 +658,17 @@ fn forget_withdrawn(sh: &mut Shared, ev: &Value) {
         .and_then(Value::as_str)
     {
         sh.queued.retain(|(_, _, u)| u != uuid);
+        prune_queued_images(sh);
     }
+}
+
+fn prune_queued_images(sh: &mut Shared) {
+    let Shared {
+        queued,
+        queued_images,
+        ..
+    } = sh;
+    queued_images.retain(|uuid, _| queued.iter().any(|(_, _, u)| u == uuid));
 }
 
 /// A random version 4 UUID, the form claude takes as a message's `uuid`.
@@ -935,7 +948,7 @@ fn with_session<T>(
     f(session)
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct ChatImage {
     pub media_type: String,
     pub data: String,
@@ -1002,6 +1015,9 @@ pub fn chat_send(
             let qid = sh.next_queued_id;
             ev["queued"] = json!(qid);
             ev["uuid"] = json!(uuid);
+            if !images.is_empty() {
+                sh.queued_images.insert(uuid.clone(), images);
+            }
             sh.queued.push_back((qid, text.clone(), uuid));
         }
         sh.busy = true;
@@ -1018,6 +1034,20 @@ pub fn chat_send(
         },
     );
     Ok(())
+}
+
+/// The full images of a message still in claude's queue, for Edit to put
+/// back in the composer before it withdraws the message.
+#[tauri::command]
+pub fn chat_queued_images(
+    state: State<ChatState>,
+    id: String,
+    uuid: String,
+) -> Result<Vec<ChatImage>, String> {
+    with_session(&state, &id, |s| {
+        let sh = s.shared.lock().map_err(|e| e.to_string())?;
+        Ok(sh.queued_images.get(&uuid).cloned().unwrap_or_default())
+    })
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -2011,6 +2041,31 @@ mod tests {
             sh.queued.iter().map(|(id, _, _)| *id).collect::<Vec<_>>(),
             [2]
         );
+    }
+
+    #[test]
+    fn queued_images_last_only_while_queued() {
+        let img = || ChatImage {
+            media_type: "image/png".into(),
+            data: "ZnVsbA==".into(),
+            thumb: None,
+        };
+        let mut sh = Shared::default();
+        sh.queued.push_back((1, "a".into(), "u1".into()));
+        sh.queued.push_back((2, "b".into(), "u2".into()));
+        sh.queued_images.insert("u1".into(), vec![img()]);
+        sh.queued_images.insert("u2".into(), vec![img()]);
+
+        let withdrawn = json!({"type": "control_response", "response": {"subtype": "success",
+            "request_id": "r", "response": {"cancelled": true, "message_uuid": "u2"}}});
+        forget_withdrawn(&mut sh, &withdrawn);
+        assert!(!sh.queued_images.contains_key("u2"));
+        assert!(sh.queued_images.contains_key("u1"));
+
+        let echo = json!({"type": "user", "isReplay": true,
+            "message": {"role": "user", "content": "a"}});
+        assert!(take_delivered(&mut sh, &echo).is_some());
+        assert!(sh.queued_images.is_empty());
     }
 
     #[test]
