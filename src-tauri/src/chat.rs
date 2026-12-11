@@ -1219,6 +1219,90 @@ pub async fn chat_history(
     .map_err(|e| e.to_string())
 }
 
+/// What the session list shows of a session, for a client that isn't
+/// showing its conversation: a fraction of the history plus snapshot.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatStatus {
+    busy: bool,
+    seq: u64,
+    waiting: Vec<String>,
+    last_reply: Option<String>,
+}
+
+/// The text of the newest top-level assistant message that has any.
+fn last_reply<'a>(events: impl DoubleEndedIterator<Item = &'a Value>) -> Option<String> {
+    events.rev().find_map(|ev| {
+        if ev.get("type").and_then(Value::as_str) != Some("assistant")
+            || ev.get("parent_tool_use_id").is_some_and(|p| !p.is_null())
+        {
+            return None;
+        }
+        let content = ev.pointer("/message/content")?;
+        let text = match content {
+            Value::String(s) => Some(s.as_str()),
+            Value::Array(blocks) => blocks
+                .iter()
+                .rev()
+                .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|b| b.get("text").and_then(Value::as_str))
+                .find(|t| !t.trim().is_empty()),
+            _ => None,
+        }?;
+        (!text.trim().is_empty()).then(|| text.to_string())
+    })
+}
+
+/// Permission requests in `log` that are still unanswered, oldest first.
+fn waiting_permissions(log: &VecDeque<Value>) -> Vec<String> {
+    let mut waiting: Vec<String> = Vec::new();
+    for ev in log {
+        let Some(id) = ev.get("request_id").and_then(Value::as_str) else {
+            continue;
+        };
+        match ev.get("type").and_then(Value::as_str) {
+            Some("control_request")
+                if ev.pointer("/request/subtype").and_then(Value::as_str)
+                    == Some("can_use_tool") =>
+            {
+                if !waiting.iter().any(|w| w == id) {
+                    waiting.push(id.to_string());
+                }
+            }
+            Some("control_cancel_request") | Some("mandor_resolved") => waiting.retain(|w| w != id),
+            _ => {}
+        }
+    }
+    waiting
+}
+
+#[tauri::command]
+pub async fn chat_status(
+    state: State<'_, ChatState>,
+    id: String,
+    profile_id: Option<String>,
+) -> Result<ChatStatus, String> {
+    let (mut status, until) = with_session(&state, &id, |s| {
+        let sh = s.shared.lock().map_err(|e| e.to_string())?;
+        let status = ChatStatus {
+            busy: sh.busy,
+            seq: sh.seq,
+            waiting: waiting_permissions(&sh.log),
+            last_reply: last_reply(sh.log.iter()),
+        };
+        Ok((status, s.history_offset))
+    })?;
+    if status.last_reply.is_none() {
+        status.last_reply = tauri::async_runtime::spawn_blocking(move || {
+            crate::sessions::find_transcript(&id, profile_id.as_deref())
+                .and_then(|path| last_reply(read_history(&path, Some(until)).iter()))
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(status)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1678,6 +1762,49 @@ mod tests {
             sh.queued.iter().map(|(id, _, _)| *id).collect::<Vec<_>>(),
             [2]
         );
+    }
+
+    #[test]
+    fn last_reply_is_the_newest_top_level_text() {
+        let reply = |content: Value| json!({"type": "assistant", "message": {"content": content}});
+        let events = [
+            reply(json!([{"type": "text", "text": "first"}])),
+            reply(json!([
+                {"type": "text", "text": "second"},
+                {"type": "text", "text": "third"},
+                {"type": "text", "text": "  "},
+            ])),
+            json!({"type": "assistant", "parent_tool_use_id": "t1",
+                   "message": {"content": [{"type": "text", "text": "sub-agent"}]}}),
+            reply(json!([{"type": "tool_use", "name": "Bash"}])),
+            json!({"type": "user", "message": {"content": "question"}}),
+        ];
+        assert_eq!(last_reply(events.iter()).as_deref(), Some("third"));
+        let plain = [reply(json!("plain")), reply(json!(" "))];
+        assert_eq!(last_reply(plain.iter()).as_deref(), Some("plain"));
+        let top = [json!({"type": "assistant", "parent_tool_use_id": null,
+                          "message": {"content": "top"}})];
+        assert_eq!(last_reply(top.iter()).as_deref(), Some("top"));
+        assert_eq!(last_reply([].iter()), None);
+    }
+
+    #[test]
+    fn waiting_permissions_drop_answered_and_cancelled() {
+        let ask = |id: &str, subtype: &str| {
+            json!({"type": "control_request", "request_id": id,
+                   "request": {"subtype": subtype}})
+        };
+        let log: VecDeque<Value> = [
+            ask("a", "can_use_tool"),
+            ask("b", "can_use_tool"),
+            ask("c", "can_use_tool"),
+            ask("d", "mcp_status"),
+            ask("a", "can_use_tool"),
+            json!({"type": "mandor_resolved", "request_id": "a", "behavior": "allow"}),
+            json!({"type": "control_cancel_request", "request_id": "c"}),
+        ]
+        .into();
+        assert_eq!(waiting_permissions(&log), ["b"]);
     }
 
     #[test]

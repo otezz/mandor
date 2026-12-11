@@ -875,6 +875,7 @@ export class ChatView {
     this.lastReply = null;
     this.tools = new Map();
     this.perms = new Map();
+    this.waiting = new Set();
     this.stream = null;
     this.lastSeq = 0;
     this.showPromptSuggestion("");
@@ -1291,6 +1292,14 @@ export class ChatView {
     this.scrollToEnd();
   }
 
+  // Where a dormant view starts: the backend's chat_status, not a replay.
+  setStatus({ busy, seq, waiting, lastReply }) {
+    this.lastSeq = seq;
+    this.waiting = new Set(waiting);
+    this.lastReply = lastReply ? { text: lastReply, plain: null } : null;
+    this.setBusy(busy);
+  }
+
   applySnapshot(snap) {
     this.setInit(snap.init);
     this.replaying = true;
@@ -1335,7 +1344,7 @@ export class ChatView {
       }
       this.apply(ev, false);
     }
-    this.grown();
+    if (!this.dormant) this.grown();
   }
 
   grown() {
@@ -1594,6 +1603,7 @@ export class ChatView {
   }
 
   apply(ev, history) {
+    if (this.dormant) return this.track(ev);
     this.event = ev;
     switch (ev.type) {
       case "mandor_user": {
@@ -1661,6 +1671,46 @@ export class ChatView {
         return this.note("Conversation cleared");
       case "mandor_stderr":
         return this.note(ev.text, "dim");
+    }
+  }
+
+  // A dormant view (its session isn't shown) builds no DOM; it keeps only
+  // what the session list reads, as apply() would set it, until app.js
+  // rebuilds it on show.
+  track(ev) {
+    switch (ev.type) {
+      case "mandor_user":
+        this.busySince = null;
+        return this.setBusy(true);
+      case "assistant": {
+        if (ev.parent_tool_use_id) return;
+        this.setBusy(true);
+        const content = ev.message?.content;
+        const blocks = Array.isArray(content)
+          ? content
+          : [{ type: "text", text: String(content ?? "") }];
+        for (const b of blocks)
+          if (b.type === "text" && b.text?.trim())
+            this.lastReply = { text: b.text, plain: null };
+        return;
+      }
+      case "stream_event":
+        if (!ev.parent_tool_use_id && ev.event?.type === "message_start")
+          this.setBusy(true);
+        return;
+      case "result":
+        this.busySince = null;
+        return this.setBusy(false);
+      case "system":
+        if (ev.subtype === "init") this.setBusy(true);
+        return;
+      case "control_request":
+        if (ev.request?.subtype === "can_use_tool")
+          this.waiting.add(ev.request_id);
+        return;
+      case "control_cancel_request":
+      case "mandor_resolved":
+        this.waiting.delete(ev.request_id);
     }
   }
 
@@ -2058,6 +2108,7 @@ export class ChatView {
   }
 
   pendingPermissions() {
+    if (this.dormant) return this.waiting.size;
     return [...this.perms.values()].filter(
       (c) => !c.classList.contains("resolved"),
     ).length;
