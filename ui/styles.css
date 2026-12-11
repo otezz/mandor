@@ -4202,9 +4202,9 @@ details[open] > summary > .chat-chevron,
   padding-left: 12px;
 }
 
-/* Touch devices: larger type and roomier spacing, scaled from the font size
-   setting. Phones already get their own sidebar sizing (max-width: 700px). */
-@media (pointer: coarse) {
+/* Touch tablets: larger type and roomier spacing, scaled from the font size
+   setting. Phones (max-width: 700px) keep their own sizing. */
+@media (pointer: coarse) and (min-width: 701px) {
   .chat-root {
     --chat-fs: calc(var(--chat-font-size, 14.5px) * 1.2);
     line-height: 1.7;
@@ -4226,9 +4226,6 @@ details[open] > summary > .chat-chevron,
   .chat-input {
     padding: 18px 22px 8px;
   }
-}
-
-@media (pointer: coarse) and (min-width: 701px) {
   #sidebar {
     width: 300px;
   }
