@@ -4201,3 +4201,50 @@ details[open] > summary > .chat-chevron,
   margin-left: auto;
   padding-left: 12px;
 }
+
+/* Touch devices: larger type and roomier spacing, scaled from the font size
+   setting. Phones already get their own sidebar sizing (max-width: 700px). */
+@media (pointer: coarse) {
+  .chat-root {
+    --chat-fs: calc(var(--chat-font-size, 14.5px) * 1.2);
+    line-height: 1.7;
+  }
+  .chat-log {
+    gap: 12px;
+  }
+  .chat-msg[data-time]::after {
+    font-size: 12.5px;
+  }
+  .chat-bubble {
+    padding: 12px 18px;
+    border-radius: 22px;
+  }
+  .chat-box {
+    border-color: transparent;
+    border-radius: 28px;
+  }
+  .chat-input {
+    padding: 18px 22px 8px;
+  }
+}
+
+@media (pointer: coarse) and (min-width: 701px) {
+  #sidebar {
+    width: 300px;
+  }
+  .group-header {
+    padding: 10px 10px;
+  }
+  .group-name {
+    font-size: 14px;
+  }
+  .session-row {
+    gap: 10px;
+    padding: 11px 14px 11px 20px;
+    border-radius: 22px;
+    font-size: 16px;
+  }
+  .s-text .s-name {
+    color: var(--fg);
+  }
+}
