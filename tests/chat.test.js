@@ -951,6 +951,76 @@ describe("ChatView", () => {
     expect(view.lastReplyText()).toBe("");
   });
 
+  describe("a dormant view", () => {
+    const ask = (id) => ({
+      type: "control_request",
+      request_id: id,
+      request: { subtype: "can_use_tool", tool_name: "Bash", input: {} },
+    });
+    const history = [
+      { type: "user", message: { content: "old question" } },
+      assistant("h1", [{ type: "text", text: "old answer" }]),
+    ];
+    const steps = [
+      [{ type: "mandor_user", text: "go", seq: 1 }],
+      [partial({ type: "message_start", message: { id: "m1" } })],
+      [assistant("m1", [{ type: "text", text: "on it" }], { seq: 2 })],
+      [
+        assistant("s1", [{ type: "text", text: "sub-agent text" }], {
+          parent_tool_use_id: "t1",
+          seq: 3,
+        }),
+      ],
+      [ask("p1"), ask("p2")],
+      [{ type: "mandor_resolved", request_id: "p1", behavior: "allow" }],
+      [{ type: "control_cancel_request", request_id: "p2" }],
+      [assistant("m2", "## All **done**", { seq: 4 })],
+      [{ type: "result", seq: 5 }],
+      [{ type: "system", subtype: "init", seq: 6 }],
+    ];
+    const status = (v) => [v.busy, v.pendingPermissions(), v.lastReplyText()];
+
+    test("tracks what the session list reads exactly as a rendered one", () => {
+      const dormant = new ChatView(document.createElement("div"), {
+        cwd: "/w",
+        hooks: {},
+      });
+      dormant.dormant = true;
+      view.loadHistory(history);
+      dormant.setStatus({
+        busy: false,
+        seq: 0,
+        waiting: [],
+        lastReply: "old answer",
+      });
+      expect(status(dormant)).toEqual(status(view));
+      for (const events of steps) {
+        view.applyEvents(events);
+        dormant.applyEvents(events);
+        expect(status(dormant)).toEqual(status(view));
+      }
+      expect(dormant.lastSeq).toBe(view.lastSeq);
+      dormant.dispose();
+    });
+
+    test("starts from its status, builds no messages and skips events it has", () => {
+      view.dormant = true;
+      view.setStatus({ busy: true, seq: 7, waiting: ["p1"], lastReply: null });
+      expect(view.lastReplyText()).toBe("");
+      view.applyEvents([
+        { type: "result", seq: 7 },
+        { ...ask("p2"), seq: 8 },
+        assistant("m1", [{ type: "text", text: "**new**" }], { seq: 9 }),
+      ]);
+      expect(log().children.length).toBe(0);
+      expect(view.busy).toBe(true);
+      expect(view.pendingPermissions()).toBe(2);
+      expect(view.lastReplyText()).toBe("new");
+      expect(view.lastSeq).toBe(9);
+      expect(calls).toEqual([]);
+    });
+  });
+
   test("prompt suggestion is ghost text that Tab takes, until the next send", () => {
     const placeholder = view.input.placeholder;
     view.applyEvents([

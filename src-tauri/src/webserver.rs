@@ -77,7 +77,9 @@ async fn run(app: AppHandle, config: RemoteConfig) -> Result<(), String> {
         // Above the 2 MB default: a chat message can carry pasted images.
         .route(
             "/api/invoke/{command}",
-            post(invoke_handler).layer(DefaultBodyLimit::max(MAX_INVOKE_BYTES)),
+            post(invoke_handler)
+                .layer::<_, std::convert::Infallible>(DefaultBodyLimit::max(MAX_INVOKE_BYTES))
+                .layer(tower_http::compression::CompressionLayer::new()),
         )
         .route("/api/upload", upload_route())
         .fallback(get(asset_handler).layer(tower_http::compression::CompressionLayer::new()))
@@ -513,6 +515,14 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
         ),
         "chat_history" => to_value(
             chat::chat_history(
+                chat_state,
+                req_str(&args, "id")?,
+                opt_str(&args, "profileId"),
+            )
+            .await?,
+        ),
+        "chat_status" => to_value(
+            chat::chat_status(
                 chat_state,
                 req_str(&args, "id")?,
                 opt_str(&args, "profileId"),

@@ -2769,20 +2769,38 @@ function attachChat(s) {
 // Rebuild a chat view from the transcript (before this process) plus the
 // backend's log of this process's events. Events arriving meanwhile are held
 // and de-duplicated by seq; partial stream events can't be, so they're dropped.
+// A session that isn't shown gets a dormant view from just its status, rebuilt
+// by renderView on show: fetching and rendering every live session's whole
+// conversation is what makes a slow device lag.
 async function syncChat(s) {
   const view = s.term;
   if (s.kind !== "chat" || !view) return;
+  const ended = view.ended;
+  const dormant = !ended && !visibleIds().includes(s.id);
   s.chatBuffer = [];
   try {
-    const history = await invoke("chat_history", {
-      id: s.id,
-      profileId: PROFILE_ID,
-    });
-    const snap = await invoke("chat_snapshot", { id: s.id });
-    if (s.term !== view) return;
-    view.reset();
-    view.loadHistory(history);
-    view.applySnapshot(snap);
+    if (dormant) {
+      const status = await invoke("chat_status", {
+        id: s.id,
+        profileId: PROFILE_ID,
+      });
+      if (s.term !== view) return;
+      view.reset();
+      view.dormant = true;
+      view.setStatus(status);
+    } else {
+      const history = await invoke("chat_history", {
+        id: s.id,
+        profileId: PROFILE_ID,
+      });
+      const snap = ended ? null : await invoke("chat_snapshot", { id: s.id });
+      if (s.term !== view) return;
+      view.reset();
+      view.dormant = false;
+      view.loadHistory(history);
+      if (ended) view.markEnded();
+      else view.applySnapshot(snap);
+    }
     view.applyEvents(s.chatBuffer.filter((ev) => ev.type !== "stream_event"));
   } catch (e) {
     view.note(`Couldn't load the conversation: ${e}`, "error");
@@ -2791,6 +2809,10 @@ async function syncChat(s) {
   }
   s.working = view.busy;
   refreshBadge(s);
+  // Shown while its status loaded (on reload, the active session is picked
+  // after the syncs start).
+  if (view.dormant && s.term === view && visibleIds().includes(s.id))
+    syncChat(s);
 }
 
 function attachTerminal(s) {
@@ -3451,6 +3473,7 @@ function renderView() {
     if (show) {
       const lbl = x.el.querySelector(".pane-label");
       if (lbl) lbl.textContent = x.name;
+      if (x.term?.dormant && !x.chatBuffer && !x.spawning) syncChat(x);
     }
   }
   // Reading each host's size after the display/grid change forces layout, so a
