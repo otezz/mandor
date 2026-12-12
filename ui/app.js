@@ -2784,11 +2784,10 @@ async function syncChat(s) {
       view.dormant = true;
       view.setStatus(status);
     } else {
-      const history = await invoke("chat_history", {
-        id: s.id,
-        profileId: PROFILE_ID,
-      });
-      const snap = ended ? null : await invoke("chat_snapshot", { id: s.id });
+      const [history, snap] = await Promise.all([
+        invoke("chat_history", { id: s.id, profileId: PROFILE_ID }),
+        ended ? null : invoke("chat_snapshot", { id: s.id }),
+      ]);
       if (s.term !== view) return;
       view.reset();
       view.dormant = false;
@@ -3066,7 +3065,7 @@ const inStartupGrace = () => Date.now() - APP_START_MS < STARTUP_GRACE_MS;
 // a PR git op). Refreshed when a turn ends, so a just-opened PR shows up soon.
 function refreshSessionPr(s) {
   if (!s || s.incognito) return; // no local transcript for these
-  invoke("session_pr", { id: s.id, cwd: s.cwd, profileId: PROFILE_ID })
+  return invoke("session_pr", { id: s.id, cwd: s.cwd, profileId: PROFILE_ID })
     .then((pr) => {
       if (JSON.stringify(pr ?? null) === JSON.stringify(s.pr ?? null)) return;
       s.pr = pr || null;
@@ -3978,8 +3977,14 @@ async function restore() {
   refreshRecent();
   persist();
   // Refresh each session's PR badge from its transcript (persisted value may be
-  // stale, and cold-restored sessions have none yet).
-  for (const s of sessions.values()) refreshSessionPr(s);
+  // stale, and cold-restored sessions have none yet). A couple at a time: all at
+  // once queue the shown conversation's load behind them on a slow link.
+  const prQueue = [...sessions.values()];
+  const refreshPrs = async () => {
+    while (prQueue.length) await refreshSessionPr(prQueue.shift());
+  };
+  refreshPrs();
+  refreshPrs();
   // Reopen the session that was active last (whether live after a reload or cold
   // after a restart); otherwise prefer a live one, then the first non-suspended in
   // the list. Never auto-open a suspended session — that would re-spawn the claude
