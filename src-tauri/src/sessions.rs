@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -94,6 +95,7 @@ fn scan_sessions(profile_id: Option<&str>) -> Vec<SessionInfo> {
 
     files.sort_by(|a, b| b.0.cmp(&a.0));
     files.truncate(SCAN_LIMIT);
+    forget_heads_except(&projects, &files.iter().map(|(_, p)| p.as_path()).collect());
 
     let mut out = Vec::new();
     for (mtime, path) in files {
@@ -353,32 +355,101 @@ fn entry_text(line: &str) -> Option<String> {
     (!text.is_empty() && !text.starts_with('<')).then(|| format!("{who}: {text}"))
 }
 
-/// Read a transcript for its cwd, first real user message, and the session's
-/// display name (`customTitle`, set via `-n` and stored on `custom-title`
-/// entries). cwd + preview are near the top; the name can appear much later, so
-/// we scan on (bounded by `SCAN_LINES`) and keep the last name seen (the current
-/// one). Skips command/system-reminder/bash envelope messages, like `cs`'s jq
-/// filter. Parsing is gated: once cwd+preview are known we only parse the cheap
-/// `custom-title` lines, so unnamed sessions cost little beyond the head.
-fn transcript_head(path: &std::path::Path) -> Option<Head> {
-    let file = File::open(path).ok()?;
-    let reader = BufReader::new(file);
+/// How far a transcript has been read for its cwd, first real user message, and
+/// the session's display name (`customTitle`, set via `-n` and stored on
+/// `custom-title` entries). cwd + preview are near the top; the name can appear
+/// much later, so we scan on (bounded by `SCAN_LINES`) and keep the last name
+/// seen (the current one). Skips command/system-reminder/bash envelope messages,
+/// like `cs`'s jq filter. Parsing is gated: once cwd+preview are known we only
+/// parse the cheap `custom-title` lines, so unnamed sessions cost little beyond
+/// the head.
+#[derive(Default)]
+struct HeadScan {
+    len: u64,
+    modified: Option<SystemTime>,
+    offset: u64,
+    lines: usize,
+    cwd: Option<String>,
+    preview: Option<String>,
+    name: String,
+    pr: Option<PrInfo>,
+}
 
-    let mut cwd: Option<String> = None;
-    let mut preview: Option<String> = None;
-    let mut name = String::new();
-    let mut pr: Option<PrInfo> = None;
+/// Every scanned transcript, so a repeat scan only reads what was appended
+/// since: transcripts are append-only, and re-reading them all took most of a
+/// second on every picker open.
+static HEADS: LazyLock<Mutex<HashMap<PathBuf, HeadScan>>> = LazyLock::new(Default::default);
 
-    for line in reader.lines().take(SCAN_LINES).map_while(Result::ok) {
-        let need_meta = cwd.is_none() || preview.is_none();
+fn transcript_head(path: &Path) -> Option<Head> {
+    let meta = std::fs::metadata(path).ok()?;
+    let (len, modified) = (meta.len(), meta.modified().ok());
+    let mut heads = HEADS.lock().unwrap_or_else(PoisonError::into_inner);
+    let scan = heads.entry(path.to_path_buf()).or_default();
+    if len < scan.len || (len == scan.len && modified != scan.modified) {
+        *scan = HeadScan::default();
+    }
+    if len != scan.len || modified != scan.modified {
+        scan.len = len;
+        scan.modified = modified;
+        scan.read_on(path);
+    }
+    scan.head()
+}
+
+/// Drop cached scans of `projects` transcripts no longer among `keep`.
+fn forget_heads_except(projects: &Path, keep: &HashSet<&Path>) {
+    HEADS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|p, _| !p.starts_with(projects) || keep.contains(p.as_path()));
+}
+
+impl HeadScan {
+    fn head(&self) -> Option<Head> {
+        Some(Head {
+            cwd: self.cwd.clone()?,
+            preview: self.preview.clone()?,
+            name: self.name.clone(),
+            pr: self.pr.clone(),
+        })
+    }
+
+    /// Reads complete lines from `offset`; a half-written last line waits for
+    /// the next scan.
+    fn read_on(&mut self, path: &Path) {
+        let Ok(mut file) = File::open(path) else {
+            return;
+        };
+        if file.seek(SeekFrom::Start(self.offset)).is_err() {
+            return;
+        }
+        let mut reader = BufReader::new(file);
+        let mut buf = Vec::new();
+        while self.lines < SCAN_LINES {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(n) if n > 0 && buf.ends_with(b"\n") => {
+                    self.offset += n as u64;
+                    self.lines += 1;
+                }
+                _ => break,
+            }
+            if let Ok(line) = std::str::from_utf8(&buf) {
+                self.take(line);
+            }
+        }
+    }
+
+    fn take(&mut self, line: &str) {
+        let need_meta = self.cwd.is_none() || self.preview.is_none();
         let is_title = line.contains("\"type\":\"custom-title\"");
         // A git tool result records a PR under toolUseResult.gitOperation.pr.
         let is_git = line.contains("\"gitOperation\"");
         if !need_meta && !is_title && !is_git {
-            continue;
+            return;
         }
-        let Ok(entry) = serde_json::from_str::<Value>(&line) else {
-            continue;
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            return;
         };
         if is_git {
             if let Some(p) = entry.pointer("/toolUseResult/gitOperation/pr") {
@@ -386,43 +457,36 @@ fn transcript_head(path: &std::path::Path) -> Option<Head> {
                     p.get("number").and_then(Value::as_u64),
                     p.get("url").and_then(Value::as_str),
                 ) {
-                    pr = Some(PrInfo {
+                    self.pr = Some(PrInfo {
                         pr_number: number,
                         pr_url: url.to_string(),
                     }); // last one wins (most recent PR action)
                 }
             }
-            continue;
+            return;
         }
         if is_title {
             if let Some(t) = entry.get("customTitle").and_then(Value::as_str) {
                 let t = t.trim();
                 if !t.is_empty() {
-                    name = t.to_string();
+                    self.name = t.to_string();
                 }
             }
-            continue;
+            return;
         }
-        if cwd.is_none() {
+        if self.cwd.is_none() {
             if let Some(c) = entry.get("cwd").and_then(Value::as_str) {
                 if !c.is_empty() {
-                    cwd = Some(c.to_string());
+                    self.cwd = Some(c.to_string());
                 }
             }
         }
-        if preview.is_none() && entry.get("type").and_then(Value::as_str) == Some("user") {
+        if self.preview.is_none() && entry.get("type").and_then(Value::as_str) == Some("user") {
             if let Some(text) = user_text(&entry) {
-                preview = Some(text);
+                self.preview = Some(text);
             }
         }
     }
-
-    Some(Head {
-        cwd: cwd?,
-        preview: preview?,
-        name,
-        pr,
-    })
 }
 
 /// Extract displayable text from a user message, or None for envelope-only
@@ -454,7 +518,10 @@ fn user_text(entry: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{conversation_tail, find_transcript, last_cwd, start_args, transcript_mtimes};
+    use super::{
+        conversation_tail, find_transcript, forget_heads_except, last_cwd, start_args,
+        transcript_head, transcript_mtimes, HEADS,
+    };
     use std::io::Write;
 
     fn transcript(name: &str, body: &str) -> std::path::PathBuf {
@@ -601,5 +668,107 @@ mod tests {
         );
 
         std::fs::remove_dir_all(projects).unwrap();
+    }
+
+    fn append(path: &std::path::Path, text: &str) {
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+
+    const HEAD: &str = concat!(
+        r#"{"type":"user","cwd":"/work/a","message":{"content":"first ask"}}"#,
+        "\n"
+    );
+
+    #[test]
+    fn a_grown_transcript_is_read_on_from_where_it_stopped() {
+        let path = transcript("head-grow", HEAD);
+        let h = transcript_head(&path).unwrap();
+        assert_eq!(
+            (h.cwd.as_str(), h.preview.as_str(), h.name.as_str()),
+            ("/work/a", "first ask", "")
+        );
+
+        append(
+            &path,
+            "{\"type\":\"custom-title\",\"customTitle\":\"named\"}\n",
+        );
+        assert_eq!(transcript_head(&path).unwrap().name, "named");
+        let offset = HEADS.lock().unwrap()[&path].offset;
+        assert_eq!(offset, std::fs::metadata(&path).unwrap().len());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_half_written_line_waits_for_the_rest() {
+        let path = transcript("head-partial", HEAD);
+        append(&path, "{\"type\":\"custom-title\",\"customT");
+        assert_eq!(transcript_head(&path).unwrap().name, "");
+
+        append(&path, "itle\":\"later\"}\n");
+        assert_eq!(transcript_head(&path).unwrap().name, "later");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_shrunk_transcript_is_read_again_from_the_top() {
+        let path = transcript("head-shrink", HEAD);
+        append(
+            &path,
+            "{\"type\":\"custom-title\",\"customTitle\":\"old\"}\n",
+        );
+        assert_eq!(transcript_head(&path).unwrap().name, "old");
+
+        std::fs::write(
+            &path,
+            r#"{"type":"user","cwd":"/work/b","message":{"content":"new"}}
+"#,
+        )
+        .unwrap();
+        let h = transcript_head(&path).unwrap();
+        assert_eq!(
+            (h.cwd.as_str(), h.preview.as_str(), h.name.as_str()),
+            ("/work/b", "new", "")
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn cached_scans_of_dropped_transcripts_are_forgotten() {
+        let projects = std::env::temp_dir().join(format!("mandor-heads-{}", std::process::id()));
+        std::fs::create_dir_all(&projects).unwrap();
+        let (kept, dropped) = (projects.join("kept.jsonl"), projects.join("dropped.jsonl"));
+        std::fs::write(&kept, HEAD).unwrap();
+        std::fs::write(&dropped, HEAD).unwrap();
+        transcript_head(&kept).unwrap();
+        transcript_head(&dropped).unwrap();
+        let elsewhere = transcript("head-elsewhere", HEAD);
+        transcript_head(&elsewhere).unwrap();
+
+        forget_heads_except(&projects, &[kept.as_path()].into_iter().collect());
+        let heads = HEADS.lock().unwrap();
+        assert!(heads.contains_key(&kept));
+        assert!(!heads.contains_key(&dropped));
+        assert!(
+            heads.contains_key(&elsewhere),
+            "other stores are left alone"
+        );
+        drop(heads);
+        std::fs::remove_dir_all(projects).unwrap();
+        std::fs::remove_file(elsewhere).unwrap();
+    }
+
+    #[test]
+    #[ignore = "times a scan of the real ~/.claude/projects store"]
+    fn bench_scan_sessions() {
+        for i in 1..=3 {
+            let t = std::time::Instant::now();
+            let n = super::scan_sessions(None).len();
+            eprintln!("scan #{i}: {n} sessions in {:?}", t.elapsed());
+        }
     }
 }
