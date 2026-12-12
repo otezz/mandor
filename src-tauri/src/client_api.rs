@@ -1,0 +1,406 @@
+//! Session management for any client (the window, a browser, a native app):
+//! list, create, resume, suspend and close sessions in one call each, plus the
+//! idle auto-suspend sweep. Each change starts or stops claude and saves the
+//! session list, whose `store-update` brings every other client up to date.
+//!
+//! Unlike the session tools (`session_tools.rs`), these act for the user: no
+//! approval, and a working session can be suspended or closed.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager, State};
+
+use crate::chat::ChatState;
+use crate::pty::PtyState;
+use crate::session_tools::{
+    add_recent_dir, auto_group_for, blocking, close_now, extra_flag, extra_str, idle_for,
+    new_record, record_flag, refusal_of, running, snapshot, snapshot_now, spawn, start_saved,
+    suspend_now, with_prefix, Fresh,
+};
+use crate::store::SessionRecord;
+
+const SWEEP_EVERY: Duration = Duration::from_secs(60);
+// Clients report what they show at least once a minute; a client that stops
+// (a phone asleep, a closed window) stops protecting its sessions after this.
+const VIEWING_TTL: Duration = Duration::from_secs(180);
+
+#[tauri::command]
+pub async fn session_list(app: AppHandle, profile_id: Option<String>) -> Result<Value, String> {
+    blocking(move || Ok(list(&app, profile_id.as_deref()))).await
+}
+
+/// Groups and sessions in sidebar order. A session is its saved record plus
+/// its display name and live state.
+fn list(app: &AppHandle, profile: Option<&str>) -> Value {
+    let snap = snapshot_now(app, profile);
+    let store = crate::store::read(&app.state(), profile.unwrap_or(""));
+    let sessions: Vec<Value> = snap
+        .entries
+        .iter()
+        .map(|e| {
+            let mut v = match &e.record {
+                Some(r) => serde_json::to_value(r).unwrap_or_else(|_| json!({})),
+                None => json!({ "cwd": e.folder }),
+            };
+            let waiting = e
+                .live
+                .as_ref()
+                .is_some_and(|rt| rt.lock().is_ok_and(|mut rt| rt.waiting()));
+            let kind = if app.state::<ChatState>().is_running(&e.id) {
+                Some("chat")
+            } else if app.state::<PtyState>().is_running(&e.id) {
+                Some("terminal")
+            } else {
+                None
+            };
+            let obj = v.as_object_mut().expect("a record serializes to an object");
+            obj.insert("id".into(), json!(e.id));
+            obj.insert("name".into(), json!(e.name));
+            if let Some(kind) = kind {
+                obj.insert("kind".into(), json!(kind));
+            }
+            obj.insert("status".into(), json!(e.status));
+            obj.insert("live".into(), json!(e.live.is_some()));
+            obj.insert("waiting".into(), json!(waiting));
+            obj.insert(
+                "idleMs".into(),
+                json!(idle_for(app, &e.id).map(|d| d.as_millis() as u64)),
+            );
+            v
+        })
+        .collect();
+    json!({
+        "rev": store.get("rev").cloned().unwrap_or(json!(0)),
+        "groups": snap.groups,
+        "sessions": sessions,
+    })
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NewSession {
+    pub cwd: String,
+    pub name: Option<String>,
+    pub group_id: Option<String>,
+    /// "chat" or "terminal"; the chat-by-default setting when absent.
+    pub kind: Option<String>,
+    pub model: Option<String>,
+    pub worktree: Option<bool>,
+    pub yolo: bool,
+    pub remote_control: Option<bool>,
+    /// The first message.
+    pub prompt: Option<String>,
+}
+
+/// Starts a fresh session and saves it; returns its saved record. Group,
+/// worktree, model and remote control default as the window's New dialog does.
+#[tauri::command]
+pub async fn session_create(
+    app: AppHandle,
+    profile_id: Option<String>,
+    options: NewSession,
+) -> Result<SessionRecord, String> {
+    blocking(move || create(&app, profile_id.as_deref(), options)).await
+}
+
+fn non_empty(s: Option<String>) -> Option<String> {
+    s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn create(app: &AppHandle, profile: Option<&str>, o: NewSession) -> Result<SessionRecord, String> {
+    let cwd = o.cwd.trim().to_string();
+    if cwd.is_empty() {
+        return Err("cwd is required".into());
+    }
+    if !Path::new(&cwd).is_dir() {
+        return Err(format!("no folder {cwd}"));
+    }
+    let snap = snapshot_now(app, profile);
+    let group = match non_empty(o.group_id) {
+        Some(id) => Some(
+            snap.groups
+                .iter()
+                .find(|g| g.id == id)
+                .ok_or_else(|| format!("no group {id}"))?,
+        ),
+        None => auto_group_for(&snap.groups, &cwd)
+            .and_then(|id| snap.groups.iter().find(|g| g.id == id)),
+    };
+    let group_extra = group.map(|g| &g.extra);
+    let chat = match o.kind.as_deref() {
+        None => snap.settings.chat_by_default,
+        Some("chat") => true,
+        Some("terminal") => false,
+        Some(k) => return Err(format!("unknown kind {k}; use chat or terminal")),
+    };
+    let name = non_empty(o.name)
+        .map(|n| with_prefix(group_extra.map_or("", |x| extra_str(x, "namePrefix")), &n));
+    let worktree = o
+        .worktree
+        .unwrap_or_else(|| group_extra.is_some_and(|x| extra_flag(x, "worktree")));
+    let model = non_empty(o.model).or_else(|| {
+        group_extra
+            .map(|x| extra_str(x, "model").to_string())
+            .filter(|m| !m.is_empty())
+    });
+    let remote = o.remote_control.unwrap_or(snap.settings.remote_by_default);
+    let group_id = group.map(|g| g.id.clone());
+    let id = crate::chat::new_uuid();
+
+    // Started before it is saved, so every client shows it live from the first.
+    spawn(
+        app,
+        chat,
+        &id,
+        &cwd,
+        profile,
+        o.yolo,
+        remote,
+        Some(Fresh {
+            name: name.clone(),
+            worktree,
+            model,
+            prompt: non_empty(o.prompt),
+        }),
+    )
+    .map_err(|e| format!("claude failed to start in {cwd}: {e}"))?;
+    let record = new_record(
+        &id,
+        name.as_deref(),
+        &cwd,
+        chat,
+        group_id,
+        None,
+        remote,
+        false,
+        o.yolo,
+    );
+    let saved = record.clone();
+    crate::store::update(app, profile.unwrap_or(""), |view| {
+        view.sessions.push(saved);
+        add_recent_dir(&mut view.extra, &cwd);
+        Ok(())
+    })?;
+    Ok(record)
+}
+
+/// Starts a suspended, stopped or exited session again with its history. Does
+/// nothing when it is already running.
+#[tauri::command]
+pub async fn session_resume(
+    app: AppHandle,
+    profile_id: Option<String>,
+    id: String,
+) -> Result<(), String> {
+    let snap = snapshot(&app, profile_id.clone()).await?;
+    let e = snap
+        .entries
+        .iter()
+        .find(|e| e.id == id)
+        .ok_or_else(|| format!("no session {id}"))?;
+    if e.live.is_some() {
+        return Ok(());
+    }
+    let record = e
+        .record
+        .clone()
+        .ok_or_else(|| format!("session {id} isn't saved"))?;
+    drop(snap);
+    start_saved(&app, profile_id, record).await
+}
+
+/// Stops a running session, keeping it in the list to resume later. Does
+/// nothing when it isn't running.
+#[tauri::command]
+pub async fn session_suspend(
+    app: AppHandle,
+    profile_id: Option<String>,
+    id: String,
+) -> Result<(), String> {
+    if app.state::<PtyState>().is_incognito(&id) {
+        return Err("an incognito session can't be suspended; close it instead".into());
+    }
+    if !running(&app, &id) {
+        return Ok(());
+    }
+    let snap = snapshot(&app, profile_id.clone()).await?;
+    if !snap
+        .entries
+        .iter()
+        .any(|e| e.id == id && e.record.is_some())
+    {
+        return Err(format!("session {id} isn't saved yet; try again shortly"));
+    }
+    drop(snap);
+    suspend_now(&app, profile_id, id).await
+}
+
+/// Stops the session if it runs and removes it from the list. Its transcript
+/// stays on disk, so Resume can still open it.
+#[tauri::command]
+pub async fn session_close(
+    app: AppHandle,
+    profile_id: Option<String>,
+    id: String,
+) -> Result<(), String> {
+    close_now(&app, profile_id, vec![id]).await
+}
+
+// --- what clients show, which the idle sweep leaves running ---
+
+#[derive(Default)]
+pub struct Viewing(Mutex<HashMap<String, (Vec<String>, Instant)>>);
+
+impl Viewing {
+    fn set(&self, client_id: String, ids: Vec<String>, now: Instant) {
+        if let Ok(mut m) = self.0.lock() {
+            if ids.is_empty() {
+                m.remove(&client_id);
+            } else {
+                m.insert(client_id, (ids, now));
+            }
+        }
+    }
+
+    /// Drops a disconnected client's reports: its own and its pages'
+    /// (`<clientId>:<page>`), as the window keys them.
+    pub fn forget(&self, client_id: &str) {
+        if let Ok(mut m) = self.0.lock() {
+            m.retain(|k, _| {
+                k != client_id
+                    && !k
+                        .strip_prefix(client_id)
+                        .is_some_and(|rest| rest.starts_with(':'))
+            });
+        }
+    }
+
+    fn shown(&self, now: Instant) -> HashSet<String> {
+        let Ok(mut m) = self.0.lock() else {
+            return HashSet::new();
+        };
+        m.retain(|_, (_, at)| now.duration_since(*at) < VIEWING_TTL);
+        m.values()
+            .flat_map(|(ids, _)| ids.iter().cloned())
+            .collect()
+    }
+}
+
+/// The sessions a client shows now (all of them, replacing its last report).
+/// Report again at least once a minute while they stay shown.
+#[tauri::command]
+pub fn set_viewing(state: State<Viewing>, client_id: String, ids: Vec<String>) {
+    state.set(client_id, ids, Instant::now());
+}
+
+/// Suspends sessions idle longer than their profile's auto-suspend setting,
+/// skipping any a client shows, one the user exempted, and one that is
+/// working or waiting on a prompt.
+pub fn spawn_idle_sweep(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut tick = tokio::time::interval(SWEEP_EVERY);
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            sweep(&app).await;
+        }
+    });
+}
+
+async fn sweep(app: &AppHandle) {
+    let mut profiles = app.state::<PtyState>().live_profiles();
+    profiles.extend(app.state::<ChatState>().live_profiles());
+    profiles.sort();
+    profiles.dedup();
+    for profile in profiles {
+        let (app2, p) = (app.clone(), profile.clone());
+        let Ok(due) = blocking(move || Ok(idle_due(&app2, p.as_deref()))).await else {
+            continue;
+        };
+        for id in due {
+            if let Err(e) = suspend_now(app, profile.clone(), id.clone()).await {
+                eprintln!("[mandor] auto-suspend {id}: {e}");
+            }
+        }
+    }
+}
+
+fn idle_due(app: &AppHandle, profile: Option<&str>) -> Vec<String> {
+    let snap = snapshot_now(app, profile);
+    let Some(limit) = snap.settings.suspend_idle else {
+        return Vec::new();
+    };
+    let shown = app.state::<Viewing>().shown(Instant::now());
+    snap.entries
+        .iter()
+        .filter(|e| e.live.is_some() && e.record.is_some())
+        .filter(|e| !shown.contains(&e.id) && !record_flag(e, "noSuspend"))
+        .filter(|e| idle_for(app, &e.id).is_some_and(|idle| idle >= limit))
+        .filter(|e| refusal_of(app, e).is_none())
+        .map(|e| e.id.clone())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn viewing_replaces_expires_and_forgets() {
+        let v = Viewing::default();
+        let t0 = Instant::now();
+        v.set("a".into(), vec!["s1".into(), "s2".into()], t0);
+        v.set("b".into(), vec!["s3".into()], t0);
+        v.set("a".into(), vec!["s2".into()], t0);
+        let ids = |now| {
+            let mut ids: Vec<String> = v.shown(now).into_iter().collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(ids(t0), ["s2", "s3"]);
+        v.set("b".into(), vec![], t0);
+        assert_eq!(ids(t0), ["s2"]);
+        v.set("b".into(), vec!["s3".into()], t0 + VIEWING_TTL);
+        assert_eq!(ids(t0 + VIEWING_TTL), ["s3"]);
+        v.forget("b");
+        assert!(ids(t0 + VIEWING_TTL).is_empty());
+    }
+
+    #[test]
+    fn forget_drops_the_clients_pages_only() {
+        let v = Viewing::default();
+        let t0 = Instant::now();
+        v.set("c".into(), vec!["s1".into()], t0);
+        v.set("c:p1".into(), vec!["s2".into()], t0);
+        v.set("cx:p1".into(), vec!["s3".into()], t0);
+        v.forget("c");
+        assert_eq!(v.shown(t0).into_iter().collect::<Vec<_>>(), ["s3"]);
+    }
+
+    #[test]
+    fn new_session_options_default_when_absent() {
+        let o: NewSession = serde_json::from_value(json!({ "cwd": "/x" })).unwrap();
+        assert_eq!(o.cwd, "/x");
+        assert!(o.kind.is_none() && o.worktree.is_none() && o.remote_control.is_none());
+        assert!(!o.yolo);
+        let o: NewSession = serde_json::from_value(json!({
+            "cwd": "/x", "groupId": "g", "kind": "terminal", "remoteControl": true, "yolo": true
+        }))
+        .unwrap();
+        assert_eq!(o.group_id.as_deref(), Some("g"));
+        assert_eq!(o.remote_control, Some(true));
+        assert!(o.yolo);
+    }
+
+    #[test]
+    fn non_empty_trims_and_drops_blanks() {
+        assert_eq!(non_empty(Some("  a ".into())), Some("a".into()));
+        assert_eq!(non_empty(Some("   ".into())), None);
+        assert_eq!(non_empty(None), None);
+    }
+}

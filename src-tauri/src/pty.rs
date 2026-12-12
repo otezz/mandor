@@ -387,6 +387,14 @@ impl PtyState {
         Some(t.elapsed())
     }
 
+    /// The profiles that own a live session (None = the default window).
+    pub fn live_profiles(&self) -> Vec<Option<String>> {
+        let Ok(map) = self.sessions.lock() else {
+            return Vec::new();
+        };
+        map.values().map(|s| s.profile_id.clone()).collect()
+    }
+
     /// Live sessions owned by `profile` (None = the default window).
     pub fn live_sessions(&self, profile: Option<&str>) -> Vec<LiveSession> {
         let Ok(map) = self.sessions.lock() else {

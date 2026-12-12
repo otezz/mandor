@@ -1,0 +1,144 @@
+# Mandor client API
+
+The remote server that serves the browser UI is also the API for any other client (a native app, a script). It calls the same backend commands the desktop window calls, so a client sees and changes exactly what the window does.
+
+Turn it on under Settings, Remote access. It listens on `127.0.0.1:7420` by default; reach it through a tunnel you trust (SSH port-forward, `tailscale serve`, a Cloudflare tunnel), or opt in to binding the LAN.
+
+## Auth
+
+Every request carries the remote token as a query parameter: `?token=<token>`. A wrong or missing token gets `401`. The token is in Settings, Remote access.
+
+## Calling commands
+
+```
+POST /api/invoke/<command>?token=<token>
+Content-Type: application/json
+
+{ ...args }
+```
+
+- Args are a JSON object with camelCase keys. An empty body is `{}`.
+- Success: `200` with the command's JSON result (`null` for commands that return nothing).
+- Failure: `400` with `{ "error": "<message>" }`. The message is written for a person; show it.
+- Responses may be compressed (`Content-Encoding: gzip/br`); standard HTTP clients handle it.
+
+`profileId` selects the profile (a separate claude login and session list). Omit it, or send `null`, for the default profile.
+
+## Events
+
+```
+GET /ws?token=<token>&clientId=<clientId>
+```
+
+One WebSocket per client. Every server message is text:
+
+```json
+{ "event": "<name>", "payload": { ... } }
+```
+
+`clientId` is a stable id the client makes up once and keeps (a UUID in app storage). It ties the socket to the client's terminal size claims and its viewing reports, both released when the socket closes.
+
+| Event | Payload | Meaning |
+| --- | --- | --- |
+| `store-update` | `{ profileId, value }` | A profile's saved state changed. `value` is the whole store (see Store). `profileId` is `""` for the default profile. |
+| `session-started` | `{ id }` | A session's claude process came up (either kind). |
+| `chat-event` | `{ id, events: [...] }` | New events from a chat session. |
+| `chat-exit` | `{ id }` | A chat session's claude exited. |
+| `pty-output` | `{ id, b64 }` | Terminal output, base64 bytes. Feed to a terminal emulator as bytes. |
+| `pty-exit` | `{ id }` | A terminal session's claude exited. |
+| `approval-request` | `{ id, profileId, title, text, items, okLabel, denyLabel }` | A session asks the user to approve something (another session wants to create or close sessions). Answer with `approval_reply`. |
+| `approval-closed` | `{ id }` | That approval was answered (by any client) or timed out. Dismiss it. |
+
+The socket only pushes. The one message a client sends is terminal input, `{"input": {"id": "<sessionId>", "data": "<text>"}}`, the same as `write_pty` but ordered and cheaper per keystroke. Any other message is ignored, so a ping keeps the socket alive.
+
+Events are not replayed. On (re)connect, reload state with `session_list`, and for each chat session you show, `chat_snapshot`.
+
+## Sessions
+
+A session is one claude conversation, shown as **chat** (claude `-p` over stream-json, rendered as messages) or **terminal** (the interactive CLI in a pseudo-terminal). Its id is claude's own session id, so its transcript is `~/.claude/projects/<folder>/<id>.jsonl`.
+
+### `session_list`
+
+`{ profileId? }` returns:
+
+```json
+{
+  "rev": 42,
+  "groups": [{ "id": "...", "name": "...", "dir": "...", "namePrefix": "...", "worktree": false, "model": "..." }],
+  "sessions": [{
+    "id": "...", "name": "...", "cwd": "...", "kind": "chat", "groupId": "...",
+    "suspended": false, "status": "idle", "live": true, "waiting": false, "idleMs": 61000,
+    "noSuspend": false, "muted": false, "wantRemote": false, "wantYolo": false
+  }]
+}
+```
+
+- Order is the sidebar's: groups, then sessions within each.
+- `status`: `working`, `idle`, `needs-attention`, `suspended`, `exited`, `not-running`.
+- `live`: claude is running. `waiting`: it is blocked on a prompt only the user can answer.
+- `idleMs`: time since the session last did anything, while live; else `null`.
+- `kind` is what runs now when live, else what the record says.
+- Records may carry fields not listed here; ignore what you don't know.
+
+### `session_create`
+
+`{ profileId?, options: { cwd, name?, groupId?, kind?, model?, worktree?, yolo?, remoteControl?, prompt? } }` starts a session and saves it. Returns its record.
+
+- `cwd` must be an existing folder on the Mandor machine (`browse_dir` lists folders).
+- `groupId` defaults to the group whose folder holds `cwd`. A group's name prefix, worktree and model settings apply as in the window.
+- `kind`: `chat` or `terminal`; defaults to the "chat by default" setting.
+- `prompt`: the first message.
+- `yolo`: skip all permission prompts.
+
+### `session_resume`, `session_suspend`, `session_close`
+
+`{ profileId?, id }`.
+
+- `session_resume`: starts a suspended, stopped or exited session with its history. Does nothing when already running.
+- `session_suspend`: stops it and keeps it in the list to resume later. Does nothing when not running. Incognito sessions can't be suspended.
+- `session_close`: stops it and removes it from the list. The transcript stays on disk; `list_sessions` (the Resume picker) still finds it.
+
+Each change reaches every client through `store-update` and the exit or start events.
+
+### `set_viewing`
+
+`{ clientId, ids }`: the sessions this client shows now (replaces its last report; `[]` clears it). Mandor's idle auto-suspend (Settings) never suspends a session a client shows. Send it whenever what you show changes, and again at least once a minute while it stays: a report older than 3 minutes stops counting, so a phone that sleeps doesn't keep sessions alive forever.
+
+Use `clientId` as given to `/ws`, or `<clientId>:<anything>` for several views in one client; closing the socket clears them all.
+
+## Chat sessions
+
+- `chat_snapshot { id }`: `{ init, events, busy }`. `init` is claude's `system/init` event (model, tools, slash commands). `events` is the recent log (capped), each with `seq` (rising per session) and `at` (ms since epoch). Render from this, then apply `chat-event`s with a higher `seq`.
+- `chat_history { id, profileId? }`: older events from the transcript, before what the snapshot holds.
+- `chat_status { id, profileId? }`: `{ busy, seq, waiting, lastReply }`, a cheap poll.
+- `chat_send { id, text, images? }`: sends a user message. While claude is busy it queues.
+- `chat_bash { id, command }`: runs a shell command in the session, as `!` does in the CLI.
+- `chat_control { id, request }`: sends a stream-json control request (for example `{ "subtype": "interrupt" }` to stop the turn). Returns its request id.
+- `chat_permission { id, requestId, response }`: answers a permission prompt, a `control_request` event with `request.subtype == "can_use_tool"`. `response` is `{ "behavior": "allow", "updatedInput": <the tool input> }` or `{ "behavior": "deny", "message": "..." }`. Every client then gets a `mandor_resolved` event for that `request_id`.
+
+Events are claude's stream-json messages (`system`, `assistant`, `user`, `result`, `control_request`, `stream_event`, ...) plus Mandor's own (`mandor_*`). The protocol belongs to the claude CLI and can change between versions: skip types you don't know.
+
+## Terminal sessions
+
+- `running_ptys`: live terminal sessions with `idleMs`, `status`, `title`.
+- `write_pty { id, data }`: input (or send it over the socket).
+- `resize_pty { id, cols, rows, clientId }`: the client's size. The session takes the size of the client that last claimed it (`claim_control { id, clientId }`).
+- `pty-output` carries everything claude prints, including the screen redraw after a resize.
+
+## Approvals
+
+- `pending_approvals { profileId? }`: approvals still open (for a client that connected after the `approval-request`).
+- `approval_reply { id, approved }`: the first answer wins.
+
+## Store
+
+`get_store { profileId? }` returns the profile's saved state: `sessions`, `groups`, `settings`, `rev` and more. Prefer the `session_*` commands to change sessions. To change anything else, `save_store { profileId?, value, baseRev }` with the whole value, keeping fields you don't know, and `baseRev` the `rev` you read. If another client saved in between, it fails with `stale store`: reload and reapply.
+
+## Other
+
+- `list_sessions { profileId? }`: resumable transcripts on disk (the Resume picker).
+- `browse_dir { path? }`: subfolders of `path` (default home), for picking a `cwd`.
+- `POST /api/upload?token=&name=<file>` with the raw bytes: saves a file on the Mandor machine and returns `{ path }`, to reference in a message.
+- `app_info`, `get_profiles`.
+
+The full command list is the `dispatch` match in `src-tauri/src/webserver.rs`.

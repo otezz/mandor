@@ -3103,7 +3103,7 @@ function refreshSessionPr(s) {
 
 function markWorking(s, len = 0) {
   const now = Date.now();
-  s.lastActivityMs = now; // output counts as activity (drives idle auto-suspend)
+  s.lastActivityMs = now; // output counts as activity
   if (!s.working) {
     s.working = true;
     s.attention = false; // it's active again — clear any prior dot
@@ -3488,6 +3488,21 @@ function renderView() {
       }
     }
   }
+  reportViewing();
+}
+
+// Tells the backend which sessions this page shows, so its idle auto-suspend
+// leaves them running. Keyed per page: windows and tabs share CLIENT_ID.
+const VIEWING_KEY = `${CLIENT_ID}:${newId()}`;
+let viewingSent = null;
+function reportViewing(again = false) {
+  const ids = visibleIds();
+  const key = ids.join(",");
+  if (!again && key === viewingSent) return;
+  viewingSent = key;
+  invoke("set_viewing", { clientId: VIEWING_KEY, ids }).catch(() => {
+    viewingSent = null;
+  });
 }
 
 // Add a session as a split pane (entering split mode), materializing/resuming it.
@@ -3970,42 +3985,9 @@ async function suspendSession(id) {
   persist();
 }
 
-// Opt-in auto-suspend: periodically suspend sessions that have been idle longer
-// than the configured threshold, to keep memory in check. Never touches the
-// active/working session, a tiled pane, one the user exempted (noSuspend), and
-// only sessions canSuspend() allows.
-const SUSPEND_SWEEP_MS = 60_000;
-setInterval(async () => {
-  if (POPOUT || !settings.suspendIdle) return;
-  const hours = Number(settings.suspendIdleHours) || 0;
-  if (hours <= 0) return;
-  // Refresh from the backend's ground truth (sees every client's input/output)
-  // before deciding — this client's own lastActivityMs may be stale (activity
-  // happened on another client) or, for a session it just reconnected to,
-  // never seeded at all.
-  try {
-    const running = await runningSessions();
-    for (const r of running) {
-      const s = sessions.get(r.id);
-      if (s) s.lastActivityMs = Date.now() - r.idleMs;
-    }
-  } catch (e) {
-    console.error(e);
-  }
-  const cutoff = Date.now() - hours * 3600_000;
-  for (const s of sessions.values()) {
-    if (
-      s.id === activeId ||
-      splitIds.includes(s.id) ||
-      s.working ||
-      s.noSuspend || // user-exempted ("Never auto-suspend")
-      !canSuspend(s)
-    )
-      continue;
-    if ((s.lastActivityMs || 0) > cutoff) continue;
-    suspendSession(s.id);
-  }
-}, SUSPEND_SWEEP_MS);
+// The backend suspends idle sessions (client_api.rs); a report older than a
+// few minutes no longer protects what this page shows.
+setInterval(() => reportViewing(true), 60_000);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

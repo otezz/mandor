@@ -4,6 +4,7 @@
 #[cfg(target_os = "linux")]
 mod appicon;
 mod chat;
+mod client_api;
 mod mcp;
 mod notifier;
 mod pty;
@@ -955,6 +956,7 @@ fn main() {
         .manage(PtyState::default())
         .manage(chat::ChatState::default())
         .manage(session_tools::Approvals::default())
+        .manage(client_api::Viewing::default())
         .manage(notifier::Foreground::default())
         .manage(webeditor::WebEditor::default())
         .manage(store::StoreState::default())
@@ -974,6 +976,7 @@ fn main() {
             // effect on the next restart.
             webserver::spawn(app.handle().clone(), store::get_remote_config());
             mcp::spawn(app.handle().clone());
+            client_api::spawn_idle_sweep(app.handle().clone());
             runtime::spawn_shadow_ticker(app.handle().clone());
             // show_notification uses notify_rust directly, so register the sender
             // app as tauri-plugin-notification does; otherwise the first
@@ -1145,7 +1148,13 @@ fn main() {
             push::push_unsubscribe,
             webserver::browse_dir,
             session_tools::approval_reply,
-            session_tools::pending_approvals
+            session_tools::pending_approvals,
+            client_api::session_list,
+            client_api::session_create,
+            client_api::session_resume,
+            client_api::session_suspend,
+            client_api::session_close,
+            client_api::set_viewing
         ])
         .build(tauri::generate_context!())
         .expect("error while building Mandor")

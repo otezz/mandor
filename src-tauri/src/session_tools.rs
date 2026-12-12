@@ -64,7 +64,7 @@ pub async fn call(
     }
 }
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f)
@@ -73,18 +73,18 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// Groups, sessions and settings as one profile's store has them now.
-struct Snapshot {
-    groups: Vec<GroupRecord>,
-    entries: Vec<Entry>,
-    settings: Settings,
+pub(crate) struct Snapshot {
+    pub groups: Vec<GroupRecord>,
+    pub entries: Vec<Entry>,
+    pub settings: Settings,
 }
 
-async fn snapshot(app: &AppHandle, profile: Option<String>) -> Result<Snapshot, String> {
+pub(crate) async fn snapshot(app: &AppHandle, profile: Option<String>) -> Result<Snapshot, String> {
     let app = app.clone();
     blocking(move || Ok(snapshot_now(&app, profile.as_deref()))).await
 }
 
-fn snapshot_now(app: &AppHandle, profile: Option<&str>) -> Snapshot {
+pub(crate) fn snapshot_now(app: &AppHandle, profile: Option<&str>) -> Snapshot {
     let (groups, entries) = gather(app, profile);
     let store = crate::store::read(&app.state(), profile.unwrap_or(""));
     Snapshot {
@@ -97,10 +97,12 @@ fn snapshot_now(app: &AppHandle, profile: Option<&str>) -> Snapshot {
 /// The settings these tools follow, with the window's defaults.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Settings {
-    chat_by_default: bool,
-    remote_by_default: bool,
+    pub chat_by_default: bool,
+    pub remote_by_default: bool,
     close_without_approval: bool,
     pub notifications: bool,
+    /// Auto-suspend a session idle this long; None when the setting is off.
+    pub suspend_idle: Option<Duration>,
 }
 
 impl Settings {
@@ -112,8 +114,24 @@ impl Settings {
             remote_by_default: get("remoteByDefault", false),
             close_without_approval: get("closeWithoutApproval", false),
             notifications: s.get("notifications") != Some(&Value::Bool(false)),
+            suspend_idle: suspend_idle(s),
         }
     }
+}
+
+/// `settings.suspendIdle` and `Number(settings.suspendIdleHours) || 0`, as the
+/// window read them: off unless both are set.
+fn suspend_idle(s: &Value) -> Option<Duration> {
+    if !s.get("suspendIdle").is_some_and(truthy) {
+        return None;
+    }
+    let hours = match s.get("suspendIdleHours") {
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::String(t)) => t.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+    .filter(|h| h.is_finite() && *h > 0.0)?;
+    Some(Duration::from_secs_f64(hours * 3600.0))
 }
 
 /// JavaScript truthiness, as the window reads its records and arguments.
@@ -127,11 +145,11 @@ fn truthy(v: &Value) -> bool {
     }
 }
 
-fn extra_flag(extra: &Map<String, Value>, key: &str) -> bool {
+pub(crate) fn extra_flag(extra: &Map<String, Value>, key: &str) -> bool {
     extra.get(key).is_some_and(truthy)
 }
 
-fn extra_str<'a>(extra: &'a Map<String, Value>, key: &str) -> &'a str {
+pub(crate) fn extra_str<'a>(extra: &'a Map<String, Value>, key: &str) -> &'a str {
     extra.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
@@ -148,7 +166,7 @@ fn find_group<'a>(groups: &'a [GroupRecord], r: &str) -> Option<&'a GroupRecord>
 }
 
 /// The group whose folder holds `cwd`, as the window's autoGroupFor.
-fn auto_group_for(groups: &[GroupRecord], cwd: &str) -> Option<String> {
+pub(crate) fn auto_group_for(groups: &[GroupRecord], cwd: &str) -> Option<String> {
     groups
         .iter()
         .find(|g| {
@@ -159,7 +177,7 @@ fn auto_group_for(groups: &[GroupRecord], cwd: &str) -> Option<String> {
         .map(|g| g.id.clone())
 }
 
-fn with_prefix(prefix: &str, name: &str) -> String {
+pub(crate) fn with_prefix(prefix: &str, name: &str) -> String {
     if name.starts_with(prefix) {
         name.to_string()
     } else {
@@ -183,7 +201,7 @@ fn first_message(prompt: &str, from: &str, caller: &str) -> String {
     }
 }
 
-fn add_recent_dir(extra: &mut Map<String, Value>, dir: &str) {
+pub(crate) fn add_recent_dir(extra: &mut Map<String, Value>, dir: &str) {
     let mut dirs: Vec<Value> = match extra.remove("recentDirs") {
         Some(Value::Array(a)) => a,
         _ => Vec::new(),
@@ -219,7 +237,7 @@ fn stop_refusal(name: &str, incognito: bool, status: &str, waiting: bool) -> Opt
     }
 }
 
-fn refusal_of(app: &AppHandle, e: &Entry) -> Option<String> {
+pub(crate) fn refusal_of(app: &AppHandle, e: &Entry) -> Option<String> {
     let waiting = e
         .live
         .as_ref()
@@ -230,17 +248,17 @@ fn refusal_of(app: &AppHandle, e: &Entry) -> Option<String> {
 
 /// What a fresh session starts with; a resumed one takes all of it from its
 /// transcript.
-struct Fresh {
-    name: String,
-    worktree: bool,
-    model: Option<String>,
-    prompt: String,
+pub(crate) struct Fresh {
+    pub name: Option<String>,
+    pub worktree: bool,
+    pub model: Option<String>,
+    pub prompt: Option<String>,
 }
 
 /// Starts claude for a session in the chosen view: fresh, or resuming its
 /// transcript when `fresh` is None.
 #[allow(clippy::too_many_arguments)]
-fn spawn(
+pub(crate) fn spawn(
     app: &AppHandle,
     chat: bool,
     id: &str,
@@ -253,7 +271,7 @@ fn spawn(
     let resume = fresh.is_none().then(|| id.to_string());
     let session_id = fresh.is_some().then(|| id.to_string());
     let (name, worktree, model, prompt) = match fresh {
-        Some(f) => (Some(f.name), f.worktree, f.model, Some(f.prompt)),
+        Some(f) => (f.name, f.worktree, f.model, f.prompt),
         None => (None, false, None, None),
     };
     let profile = profile.map(str::to_string);
@@ -399,15 +417,23 @@ fn create(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String>
         yolo,
         remote,
         Some(Fresh {
-            name: full_name.clone(),
+            name: Some(full_name.clone()),
             worktree,
             model,
-            prompt: message,
+            prompt: Some(message),
         }),
     )
     .map_err(|e| format!("claude failed to start in {cwd}: {e}"))?;
     let record = new_record(
-        &id, &full_name, &cwd, chat, group_id, &caller.0, remote, muted, yolo,
+        &id,
+        Some(&full_name),
+        &cwd,
+        chat,
+        group_id,
+        Some(&caller.0),
+        remote,
+        muted,
+        yolo,
     );
     crate::store::update(app, profile.unwrap_or(""), |view| {
         view.sessions.push(record);
@@ -436,13 +462,13 @@ fn create(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String>
 
 /// A session record as the window's sharedSessions writes one.
 #[allow(clippy::too_many_arguments)]
-fn new_record(
+pub(crate) fn new_record(
     id: &str,
-    name: &str,
+    name: Option<&str>,
     cwd: &str,
     chat: bool,
     group_id: Option<String>,
-    created_by: &str,
+    created_by: Option<&str>,
     remote: bool,
     muted: bool,
     yolo: bool,
@@ -456,12 +482,12 @@ fn new_record(
     });
     SessionRecord {
         id: id.into(),
-        name: Some(name.into()),
+        name: name.map(str::to_string),
         cwd: Some(cwd.into()),
         kind: Some(if chat { "chat" } else { "terminal" }.into()),
         group_id,
         suspended: Some(false),
-        created_by: Some(created_by.into()),
+        created_by: created_by.map(str::to_string),
         extra: match extra {
             Value::Object(m) => m,
             _ => Map::new(),
@@ -527,7 +553,7 @@ async fn send_message(app: &AppHandle, caller: &Caller, a: &Value) -> Result<Str
     })
 }
 
-fn idle_for(app: &AppHandle, id: &str) -> Option<Duration> {
+pub(crate) fn idle_for(app: &AppHandle, id: &str) -> Option<Duration> {
     app.state::<PtyState>()
         .idle_for(id)
         .or_else(|| app.state::<ChatState>().idle_for(id))
@@ -564,33 +590,10 @@ async fn resume(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, S
     let Some(record) = target.record.clone() else {
         return Err(format!("session \"{name}\" has no history to resume"));
     };
-    let cwd = record.cwd.clone().unwrap_or_default();
-    let chat = record.kind.as_deref() == Some("chat");
-    let yolo = extra_flag(&record.extra, "wantYolo");
-    let remote = extra_flag(&record.extra, "wantRemote");
-    let profile = caller.1.clone();
     let id = record.id.clone();
-    {
-        let (app, profile, id) = (app.clone(), profile.clone(), id.clone());
-        blocking(move || {
-            spawn(
-                &app,
-                chat,
-                &id,
-                &cwd,
-                profile.as_deref(),
-                yolo,
-                remote,
-                None,
-            )?;
-            crate::store::update(&app, profile.as_deref().unwrap_or(""), |view| {
-                set_suspended(view, &id, false);
-                Ok(())
-            })
-        })
+    start_saved(app, caller.1.clone(), record)
         .await
         .map_err(|e| format!("claude failed to resume \"{name}\": {e}"))?;
-    }
     let deadline = Instant::now() + RESUME_SETTLE_MAX;
     loop {
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -605,6 +608,37 @@ async fn resume(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, S
     ))
 }
 
+/// Starts a saved session again from its transcript, with the flags its record
+/// keeps, and marks it not suspended.
+pub(crate) async fn start_saved(
+    app: &AppHandle,
+    profile: Option<String>,
+    record: SessionRecord,
+) -> Result<(), String> {
+    let cwd = record.cwd.clone().unwrap_or_default();
+    let chat = record.kind.as_deref() == Some("chat");
+    let yolo = extra_flag(&record.extra, "wantYolo");
+    let remote = extra_flag(&record.extra, "wantRemote");
+    let (app, id) = (app.clone(), record.id);
+    blocking(move || {
+        spawn(
+            &app,
+            chat,
+            &id,
+            &cwd,
+            profile.as_deref(),
+            yolo,
+            remote,
+            None,
+        )?;
+        crate::store::update(&app, profile.as_deref().unwrap_or(""), |view| {
+            set_suspended(view, &id, false);
+            Ok(())
+        })
+    })
+    .await
+}
+
 fn stop(app: &AppHandle, id: &str) {
     if app.state::<ChatState>().is_running(id) {
         let _ = crate::chat::close_chat(app.state(), id.to_string());
@@ -613,7 +647,7 @@ fn stop(app: &AppHandle, id: &str) {
     }
 }
 
-fn running(app: &AppHandle, id: &str) -> bool {
+pub(crate) fn running(app: &AppHandle, id: &str) -> bool {
     app.state::<PtyState>().is_running(id) || app.state::<ChatState>().is_running(id)
 }
 
@@ -640,24 +674,32 @@ async fn suspend(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, 
             "session \"{name}\" isn't saved yet; try again shortly"
         ));
     }
-    let id = target.id.clone();
+    suspend_now(app, caller.1.clone(), target.id.clone()).await?;
+    Ok(format!(
+        "Suspended \"{name}\"; resume_session starts it again with its history."
+    ))
+}
+
+/// Stops a running session and marks it suspended, resumable later.
+pub(crate) async fn suspend_now(
+    app: &AppHandle,
+    profile: Option<String>,
+    id: String,
+) -> Result<(), String> {
     stop(app, &id);
     let deadline = Instant::now() + STOP_WAIT_MAX;
     while running(app, &id) && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     tokio::time::sleep(EXIT_SETTLE).await;
-    let (app2, profile) = (app.clone(), caller.1.clone().unwrap_or_default());
+    let app = app.clone();
     blocking(move || {
-        crate::store::update(&app2, &profile, |view| {
+        crate::store::update(&app, profile.as_deref().unwrap_or(""), |view| {
             set_suspended(view, &id, true);
             Ok(())
         })
     })
-    .await?;
-    Ok(format!(
-        "Suspended \"{name}\"; resume_session starts it again with its history."
-    ))
+    .await
 }
 
 /// `a.sessions.map(String)`, as the window read the list.
@@ -767,18 +809,8 @@ async fn close(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, St
         }
     }
     drop(now);
-    for (id, _) in &closed {
-        stop(app, id);
-    }
     let gone: Vec<String> = closed.iter().map(|(id, _)| id.clone()).collect();
-    let (app2, profile) = (app.clone(), caller.1.clone().unwrap_or_default());
-    blocking(move || {
-        crate::store::update(&app2, &profile, |view| {
-            view.sessions.retain(|r| !gone.contains(&r.id));
-            Ok(())
-        })
-    })
-    .await?;
+    close_now(app, caller.1.clone(), gone).await?;
     let names: Vec<String> = closed.into_iter().map(|(_, n)| n).collect();
     let mut out = format!(
         "Closed {}.",
@@ -795,6 +827,25 @@ async fn close(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, St
         ));
     }
     Ok(out)
+}
+
+/// Stops the running ones and removes them all from the session list.
+pub(crate) async fn close_now(
+    app: &AppHandle,
+    profile: Option<String>,
+    ids: Vec<String>,
+) -> Result<(), String> {
+    for id in &ids {
+        stop(app, id);
+    }
+    let app = app.clone();
+    blocking(move || {
+        crate::store::update(&app, profile.as_deref().unwrap_or(""), |view| {
+            view.sessions.retain(|r| !ids.contains(&r.id));
+            Ok(())
+        })
+    })
+    .await
 }
 
 // --- approval ---
@@ -976,6 +1027,7 @@ mod tests {
                 remote_by_default: false,
                 close_without_approval: false,
                 notifications: true,
+                suspend_idle: None,
             }
         );
         let s = Settings::from_store(&json!({"settings": {
@@ -987,14 +1039,42 @@ mod tests {
     }
 
     #[test]
+    fn suspend_idle_needs_the_toggle_and_positive_hours() {
+        let idle =
+            |settings: Value| Settings::from_store(&json!({ "settings": settings })).suspend_idle;
+        assert_eq!(idle(json!({"suspendIdleHours": 3})), None);
+        assert_eq!(idle(json!({"suspendIdle": true})), None);
+        assert_eq!(
+            idle(json!({"suspendIdle": true, "suspendIdleHours": 0})),
+            None
+        );
+        assert_eq!(
+            idle(json!({"suspendIdle": true, "suspendIdleHours": -1})),
+            None
+        );
+        assert_eq!(
+            idle(json!({"suspendIdle": true, "suspendIdleHours": "x"})),
+            None
+        );
+        assert_eq!(
+            idle(json!({"suspendIdle": true, "suspendIdleHours": 3})),
+            Some(Duration::from_secs(3 * 3600))
+        );
+        assert_eq!(
+            idle(json!({"suspendIdle": true, "suspendIdleHours": " 0.5 "})),
+            Some(Duration::from_secs(1800))
+        );
+    }
+
+    #[test]
     fn a_new_record_round_trips_like_the_windows() {
         let r = new_record(
             "id1",
-            "be-x",
+            Some("be-x"),
             "/tmp/repo",
             true,
             Some("g1".into()),
-            "p",
+            Some("p"),
             false,
             true,
             true,

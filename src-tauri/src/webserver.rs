@@ -438,6 +438,54 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             app.state(),
             opt_str(&args, "profileId"),
         )),
+        "session_list" => {
+            crate::client_api::session_list(app.clone(), opt_str(&args, "profileId")).await
+        }
+        "session_create" => to_value(
+            crate::client_api::session_create(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                serde_json::from_value(args.get("options").cloned().unwrap_or(Value::Null))
+                    .map_err(|e| format!("invalid options: {e}"))?,
+            )
+            .await?,
+        ),
+        "session_resume" => {
+            crate::client_api::session_resume(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_str(&args, "id")?,
+            )
+            .await?;
+            Ok(Value::Null)
+        }
+        "session_suspend" => {
+            crate::client_api::session_suspend(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_str(&args, "id")?,
+            )
+            .await?;
+            Ok(Value::Null)
+        }
+        "session_close" => {
+            crate::client_api::session_close(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_str(&args, "id")?,
+            )
+            .await?;
+            Ok(Value::Null)
+        }
+        "set_viewing" => {
+            crate::client_api::set_viewing(
+                app.state(),
+                req_str(&args, "clientId")?,
+                serde_json::from_value(args.get("ids").cloned().unwrap_or(Value::Null))
+                    .map_err(|e| format!("missing/invalid field: ids ({e})"))?,
+            );
+            Ok(Value::Null)
+        }
         "open_chat" => {
             chat::open_chat(
                 chat_state,
@@ -678,7 +726,8 @@ async fn ws_handler(State(app): State<AppHandle>, uri: Uri, ws: WebSocketUpgrade
     ws.on_upgrade(move |socket| bridge(socket, app, client_id))
 }
 
-const BRIDGED_EVENTS: [&str; 7] = [
+const BRIDGED_EVENTS: [&str; 8] = [
+    "session-started",
     "pty-output",
     "pty-exit",
     "store-update",
@@ -735,6 +784,7 @@ async fn bridge(socket: WebSocket, app: AppHandle, client_id: Option<String>) {
     }
     if let Some(client_id) = client_id {
         pty::client_disconnected(app.state::<PtyState>(), &client_id);
+        app.state::<crate::client_api::Viewing>().forget(&client_id);
     }
 }
 
