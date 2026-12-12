@@ -223,9 +223,22 @@ fn next_revision(
 }
 
 #[tauri::command]
-pub fn save_store(
+pub async fn save_store(
     app: AppHandle,
-    state: State<StoreState>,
+    profile_id: Option<String>,
+    value: Value,
+    base_rev: Option<u64>,
+) -> Result<u64, String> {
+    crate::session_tools::blocking(move || {
+        save_store_now(&app, &app.state(), profile_id, value, base_rev)
+    })
+    .await
+}
+
+/// Blocking body of `save_store`: writes the store file.
+fn save_store_now(
+    app: &AppHandle,
+    state: &StoreState,
     profile_id: Option<String>,
     value: Value,
     base_rev: Option<u64>,

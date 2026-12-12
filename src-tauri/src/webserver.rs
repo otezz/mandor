@@ -381,8 +381,6 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
     match command {
         "open_pty" => {
             pty::open_pty(
-                pty_state,
-                chat_state,
                 app.clone(),
                 req_str(&args, "id")?,
                 req_str(&args, "cwd")?,
@@ -398,7 +396,8 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
                 opt_str(&args, "profileId"),
                 flag(&args, "yolo"),
                 opt_str(&args, "prompt"),
-            )?;
+            )
+            .await?;
             Ok(Value::Null)
         }
         "write_pty" => {
@@ -562,8 +561,6 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
         }
         "open_chat" => {
             chat::open_chat(
-                chat_state,
-                pty_state,
                 app.clone(),
                 req_str(&args, "id")?,
                 req_str(&args, "cwd")?,
@@ -575,12 +572,12 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
                 opt_str(&args, "profileId"),
                 flag(&args, "yolo"),
                 opt_str(&args, "prompt"),
-            )?;
+            )
+            .await?;
             Ok(Value::Null)
         }
         "chat_send" => {
             chat::chat_send(
-                chat_state,
                 app.clone(),
                 req_str(&args, "id")?,
                 req_str(&args, "text")?,
@@ -589,7 +586,8 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
                     .map(|v| serde_json::from_value(v.clone()))
                     .transpose()
                     .map_err(|e| format!("images: {e}"))?,
-            )?;
+            )
+            .await?;
             Ok(Value::Null)
         }
         "chat_bash" => {
@@ -607,23 +605,26 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             req_str(&args, "id")?,
             req_str(&args, "uuid")?,
         )?),
-        "chat_control" => to_value(chat::chat_control(
-            chat_state,
-            req_str(&args, "id")?,
-            args.get("request")
-                .cloned()
-                .ok_or("missing field: request")?,
-        )?),
+        "chat_control" => to_value(
+            chat::chat_control(
+                app.clone(),
+                req_str(&args, "id")?,
+                args.get("request")
+                    .cloned()
+                    .ok_or("missing field: request")?,
+            )
+            .await?,
+        ),
         "chat_permission" => {
             chat::chat_permission(
-                chat_state,
                 app.clone(),
                 req_str(&args, "id")?,
                 req_str(&args, "requestId")?,
                 args.get("response")
                     .cloned()
                     .ok_or("missing field: response")?,
-            )?;
+            )
+            .await?;
             Ok(Value::Null)
         }
         "close_chat" => {
@@ -631,7 +632,7 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             Ok(Value::Null)
         }
         "running_chats" => to_value(chat::running_chats(chat_state)),
-        "chat_snapshot" => to_value(chat::chat_snapshot(chat_state, req_str(&args, "id")?)?),
+        "chat_snapshot" => to_value(chat::chat_snapshot(app.clone(), req_str(&args, "id")?).await?),
         "chat_location" => to_value(
             chat::chat_location(chat_state, req_str(&args, "id")?, req_str(&args, "cwd")?).await?,
         ),
@@ -652,7 +653,7 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             .await?,
         ),
         "create_profile" => {
-            pty::create_profile(req_str(&args, "id")?, flag(&args, "copyLogin"))?;
+            pty::create_profile(req_str(&args, "id")?, flag(&args, "copyLogin")).await?;
             Ok(Value::Null)
         }
         "delete_profile" => {
@@ -690,11 +691,11 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
         "get_store" => Ok(store::get_store(store_state, opt_str(&args, "profileId"))),
         "save_store" => store::save_store(
             app.clone(),
-            store_state,
             opt_str(&args, "profileId"),
             args.get("value").cloned().unwrap_or(Value::Null),
             args.get("baseRev").and_then(Value::as_u64),
         )
+        .await
         .map(Value::from),
         "get_profiles" => Ok(store::get_profiles()),
         "save_profiles" => {

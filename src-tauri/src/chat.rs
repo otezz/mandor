@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::pty::{LiveSession, PtyState};
 use crate::runtime::{RuntimeHandle, SessionRuntime, Status};
@@ -58,7 +58,9 @@ const PARENT_SESSION_ENV: [&str; 11] = [
 struct ChatSession {
     cwd: String,
     child: Child,
-    stdin: ChildStdin,
+    // Written outside the session map's lock: a full pipe blocks the write
+    // until claude reads, and the map must not wait on that.
+    stdin: Arc<Mutex<ChildStdin>>,
     profile_id: Option<String>,
     mcp_key: String,
     started_at_ms: u64,
@@ -417,6 +419,11 @@ fn write_line(stdin: &mut ChildStdin, msg: &Value) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+fn write_to(stdin: &Mutex<ChildStdin>, msg: &Value) -> Result<(), String> {
+    let mut stdin = stdin.lock().map_err(|e| e.to_string())?;
+    write_line(&mut stdin, msg)
+}
+
 /// Record an event Mandor itself produced (a sent message, an answered prompt)
 /// in the log and broadcast it, so every client renders it the same way.
 fn publish_local(app: &AppHandle, id: &str, shared: &Arc<Mutex<Shared>>, mut ev: Value) {
@@ -731,7 +738,42 @@ fn observe(sh: &mut Shared, ev: &Value) -> bool {
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub fn open_chat(
+pub async fn open_chat(
+    app: AppHandle,
+    id: String,
+    cwd: String,
+    resume: Option<String>,
+    session_id: Option<String>,
+    name: Option<String>,
+    worktree: bool,
+    model: Option<String>,
+    profile_id: Option<String>,
+    yolo: bool,
+    prompt: Option<String>,
+) -> Result<(), String> {
+    crate::session_tools::blocking(move || {
+        open_chat_now(
+            app.state(),
+            app.state(),
+            app.clone(),
+            id,
+            cwd,
+            resume,
+            session_id,
+            name,
+            worktree,
+            model,
+            profile_id,
+            yolo,
+            prompt,
+        )
+    })
+    .await
+}
+
+/// Blocking body of `open_chat`: scans transcripts and starts claude.
+#[allow(clippy::too_many_arguments)]
+pub fn open_chat_now(
     state: State<ChatState>,
     pty_state: State<PtyState>,
     app: AppHandle,
@@ -926,7 +968,7 @@ pub fn open_chat(
         ChatSession {
             cwd,
             child,
-            stdin,
+            stdin: Arc::new(Mutex::new(stdin)),
             profile_id,
             mcp_key,
             started_at_ms: now_ms(),
@@ -956,19 +998,38 @@ pub fn open_chat(
     }
 
     if let Some(p) = prompt.filter(|p| resume.is_none() && !p.trim().is_empty()) {
-        chat_send(state, app, id, p, None)?;
+        chat_send_now(&state, &app, id, p, Vec::new())?;
     }
     Ok(())
 }
 
 fn with_session<T>(
-    state: &State<ChatState>,
+    state: &ChatState,
     id: &str,
     f: impl FnOnce(&mut ChatSession) -> Result<T, String>,
 ) -> Result<T, String> {
     let mut map = state.sessions.lock().map_err(|e| e.to_string())?;
     let session = map.get_mut(id).ok_or("chat session is not running")?;
     f(session)
+}
+
+/// After a message that carried the `!` runs `taken` out of `pending_bash`:
+/// once sent they leave the disk too (unless newer runs wait there), and if the
+/// write failed they go back in front of any newer ones.
+fn settle_pending(state: &ChatState, id: &str, mut taken: Vec<BashRun>, sent: bool) {
+    if taken.is_empty() {
+        return;
+    }
+    let _ = with_session(state, id, |s| {
+        if !sent {
+            taken.append(&mut s.pending_bash);
+            s.pending_bash = taken;
+        }
+        if !sent || s.pending_bash.is_empty() {
+            save_pending(pending_path(id).as_deref(), &s.pending_bash);
+        }
+        Ok(())
+    });
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -1007,33 +1068,45 @@ fn user_content(context: &[String], text: &str, images: &[ChatImage]) -> Result<
 }
 
 #[tauri::command]
-pub fn chat_send(
-    state: State<ChatState>,
+pub async fn chat_send(
     app: AppHandle,
     id: String,
     text: String,
     images: Option<Vec<ChatImage>>,
 ) -> Result<(), String> {
-    let images = images.unwrap_or_default();
+    crate::session_tools::blocking(move || {
+        chat_send_now(&app.state(), &app, id, text, images.unwrap_or_default())
+    })
+    .await
+}
+
+/// Blocking body of `chat_send`: the write waits while claude's input pipe is full.
+pub fn chat_send_now(
+    state: &ChatState,
+    app: &AppHandle,
+    id: String,
+    text: String,
+    images: Vec<ChatImage>,
+) -> Result<(), String> {
     let thumbs: Vec<_> = images.iter().map(|i| i.thumb.clone()).collect();
     let mut ev = json!({"type": "mandor_user", "text": text, "images": thumbs});
-    with_session(&state, &id, |s| {
+    let (stdin, shared, content, bash) = with_session(state, &id, |s| {
         let context: Vec<String> = s.pending_bash.iter().flat_map(bash_context).collect();
         let content = user_content(&context, &text, &images)?;
-        // Held across the write, so claude's echo is logged after this message.
-        let mut sh = s.shared.lock().map_err(|e| e.to_string())?;
-        let mut line = json!({"type": "user", "message": {"role": "user", "content": content}});
+        let bash = std::mem::take(&mut s.pending_bash);
+        Ok((s.stdin.clone(), s.shared.clone(), content, bash))
+    })?;
+    // Held from logging to writing, so concurrent sends reach claude in the
+    // order they are logged.
+    let mut stdin = stdin.lock().map_err(|e| e.to_string())?;
+    let mut line = json!({"type": "user", "message": {"role": "user", "content": content}});
+    {
+        // Logged before the write, so claude's echo is logged after this message.
+        let mut sh = shared.lock().map_err(|e| e.to_string())?;
         // A queued message carries a uuid, so it can be withdrawn or sent now.
-        let uuid = sh.busy.then(new_uuid);
-        if let Some(uuid) = &uuid {
+        if sh.busy {
+            let uuid = new_uuid();
             line["uuid"] = json!(uuid);
-        }
-        write_line(&mut s.stdin, &line)?;
-        if !s.pending_bash.is_empty() {
-            s.pending_bash.clear();
-            save_pending(pending_path(&id).as_deref(), &[]);
-        }
-        if let Some(uuid) = uuid {
             sh.next_queued_id += 1;
             let qid = sh.next_queued_id;
             ev["queued"] = json!(qid);
@@ -1047,8 +1120,11 @@ pub fn chat_send(
         sh.last_active = Some(Instant::now());
         push_log(&mut sh, &mut ev);
         settle_batch(&mut sh, false);
-        Ok(())
-    })?;
+    }
+    let written = write_line(&mut stdin, &line);
+    drop(stdin);
+    settle_pending(state, &id, bash, written.is_ok());
+    written?;
     let _ = app.emit(
         "chat-event",
         ChatEvents {
@@ -1293,23 +1369,29 @@ pub async fn chat_bash(
     let [_, finished] = bash_events(&run);
     publish_local(&app, &id, &shared, finished);
     // The session may have ended while the command ran; nothing to send then.
-    let _ = with_session(&state, &id, |s| {
+    let taken = with_session(&state, &id, |s| {
         s.pending_bash.push(run);
-        let path = pending_path(&id);
-        save_pending(path.as_deref(), &s.pending_bash);
+        save_pending(pending_path(&id).as_deref(), &s.pending_bash);
         let context: Vec<String> = s.pending_bash.iter().flat_map(bash_context).collect();
-        let mut sh = s.shared.lock().map_err(|e| e.to_string())?;
-        write_line(
-            &mut s.stdin,
-            &json!({"type": "user", "message": {"role": "user",
-                    "content": user_content(&context, "", &[])?}}),
-        )?;
-        s.pending_bash.clear();
-        save_pending(path.as_deref(), &[]);
-        sh.busy = true;
-        sh.last_active = Some(Instant::now());
-        Ok(())
+        let content = user_content(&context, "", &[])?;
+        let bash = std::mem::take(&mut s.pending_bash);
+        Ok((s.stdin.clone(), s.shared.clone(), content, bash))
     });
+    let Ok((stdin, shared, content, bash)) = taken else {
+        return Ok(());
+    };
+    let written = (|| {
+        let mut stdin = stdin.lock().map_err(|e| e.to_string())?;
+        if let Ok(mut sh) = shared.lock() {
+            sh.busy = true;
+            sh.last_active = Some(Instant::now());
+        }
+        write_line(
+            &mut stdin,
+            &json!({"type": "user", "message": {"role": "user", "content": content}}),
+        )
+    })();
+    settle_pending(&state, &id, bash, written.is_ok());
     Ok(())
 }
 
@@ -1317,38 +1399,53 @@ pub async fn chat_bash(
 /// remote_control, ...). Its `control_response` arrives as a chat event
 /// carrying the returned request id.
 #[tauri::command]
-pub fn chat_control(state: State<ChatState>, id: String, request: Value) -> Result<String, String> {
+pub async fn chat_control(app: AppHandle, id: String, request: Value) -> Result<String, String> {
+    crate::session_tools::blocking(move || chat_control_now(&app.state(), &id, request)).await
+}
+
+/// Blocking body of `chat_control`.
+pub fn chat_control_now(state: &ChatState, id: &str, request: Value) -> Result<String, String> {
     let request_id = format!("mandor_{}", &crate::mcp::new_key()[..12]);
-    with_session(&state, &id, |s| {
-        write_line(
-            &mut s.stdin,
-            &json!({"type": "control_request", "request_id": request_id, "request": request}),
-        )
-    })?;
+    let stdin = with_session(state, id, |s| Ok(s.stdin.clone()))?;
+    write_to(
+        &stdin,
+        &json!({"type": "control_request", "request_id": request_id, "request": request}),
+    )?;
     Ok(request_id)
 }
 
 /// Answer a `can_use_tool` request with `{behavior: "allow", updatedInput, ...}`
 /// or `{behavior: "deny", message}`.
 #[tauri::command]
-pub fn chat_permission(
-    state: State<ChatState>,
+pub async fn chat_permission(
     app: AppHandle,
     id: String,
     request_id: String,
     response: Value,
 ) -> Result<(), String> {
-    let shared = with_session(&state, &id, |s| {
-        write_line(
-            &mut s.stdin,
-            &json!({"type": "control_response", "response": {
-                "subtype": "success", "request_id": request_id, "response": response}}),
-        )?;
-        Ok(s.shared.clone())
-    })?;
+    crate::session_tools::blocking(move || {
+        chat_permission_now(&app.state(), &app, id, request_id, response)
+    })
+    .await
+}
+
+/// Blocking body of `chat_permission`.
+pub fn chat_permission_now(
+    state: &ChatState,
+    app: &AppHandle,
+    id: String,
+    request_id: String,
+    response: Value,
+) -> Result<(), String> {
+    let (stdin, shared) = with_session(state, &id, |s| Ok((s.stdin.clone(), s.shared.clone())))?;
+    write_to(
+        &stdin,
+        &json!({"type": "control_response", "response": {
+            "subtype": "success", "request_id": request_id, "response": response}}),
+    )?;
     let behavior = response.get("behavior").cloned().unwrap_or(Value::Null);
     publish_local(
-        &app,
+        app,
         &id,
         &shared,
         json!({"type": "mandor_resolved", "request_id": request_id, "behavior": behavior}),
@@ -1398,14 +1495,18 @@ pub fn running_chats(state: State<ChatState>) -> Vec<RunningChat> {
 
 /// Everything a client needs to rebuild a running chat's live part.
 #[tauri::command]
-pub fn chat_snapshot(state: State<ChatState>, id: String) -> Result<ChatSnapshot, String> {
-    with_session(&state, &id, |s| {
-        let sh = s.shared.lock().map_err(|e| e.to_string())?;
-        Ok(ChatSnapshot {
-            init: sh.init.clone(),
-            events: sh.log.iter().cloned().collect(),
-            busy: sh.busy,
-        })
+pub async fn chat_snapshot(app: AppHandle, id: String) -> Result<ChatSnapshot, String> {
+    crate::session_tools::blocking(move || chat_snapshot_now(&app.state(), &id)).await
+}
+
+/// Blocking body of `chat_snapshot`: copies the whole event log.
+pub fn chat_snapshot_now(state: &ChatState, id: &str) -> Result<ChatSnapshot, String> {
+    let shared = with_session(state, id, |s| Ok(s.shared.clone()))?;
+    let sh = shared.lock().map_err(|e| e.to_string())?;
+    Ok(ChatSnapshot {
+        init: sh.init.clone(),
+        events: sh.log.iter().cloned().collect(),
+        busy: sh.busy,
     })
 }
 

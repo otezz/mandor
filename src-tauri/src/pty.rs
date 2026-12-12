@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use base64::Engine as _;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::runtime::{PtyRuntime, RuntimeHandle, SessionRuntime};
 
@@ -163,8 +163,12 @@ fn default_config_dir() -> Option<PathBuf> {
 /// when `copy_login`; otherwise the profile starts logged-out and the user runs
 /// `/login` with a different account. Idempotent (won't overwrite existing files).
 #[tauri::command]
-pub fn create_profile(id: String, copy_login: bool) -> Result<(), String> {
-    let dir = profile_dir(&id).ok_or("invalid profile id")?;
+pub async fn create_profile(id: String, copy_login: bool) -> Result<(), String> {
+    crate::session_tools::blocking(move || create_profile_now(&id, copy_login)).await
+}
+
+fn create_profile_now(id: &str, copy_login: bool) -> Result<(), String> {
+    let dir = profile_dir(id).ok_or("invalid profile id")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let Some(real) = default_config_dir() else {
         return Ok(()); // nothing to seed from; leave the empty dir
@@ -547,7 +551,51 @@ pub(crate) fn emit_started(app: &AppHandle, id: &str) {
 ///   used when another session creates this one through the session tools.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub fn open_pty(
+pub async fn open_pty(
+    app: AppHandle,
+    id: String,
+    cwd: String,
+    cols: u16,
+    rows: u16,
+    resume: Option<String>,
+    name: Option<String>,
+    worktree: bool,
+    session_id: Option<String>,
+    model: Option<String>,
+    remote_control: bool,
+    incognito: bool,
+    profile_id: Option<String>,
+    yolo: bool,
+    prompt: Option<String>,
+) -> Result<(), String> {
+    crate::session_tools::blocking(move || {
+        open_pty_now(
+            app.state(),
+            app.state(),
+            app.clone(),
+            id,
+            cwd,
+            cols,
+            rows,
+            resume,
+            name,
+            worktree,
+            session_id,
+            model,
+            remote_control,
+            incognito,
+            profile_id,
+            yolo,
+            prompt,
+        )
+    })
+    .await
+}
+
+/// Blocking body of `open_pty`: scans transcripts, may copy a config dir, and
+/// starts claude.
+#[allow(clippy::too_many_arguments)]
+pub fn open_pty_now(
     state: State<PtyState>,
     chat_state: State<crate::chat::ChatState>,
     app: AppHandle,

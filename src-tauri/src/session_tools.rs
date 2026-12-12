@@ -276,7 +276,7 @@ pub(crate) fn spawn(
     };
     let profile = profile.map(str::to_string);
     if chat {
-        crate::chat::open_chat(
+        crate::chat::open_chat_now(
             app.state(),
             app.state(),
             app.clone(),
@@ -293,9 +293,9 @@ pub(crate) fn spawn(
         )?;
         // Unlike a terminal session, a chat can turn it on when resumed too.
         if remote {
-            let _ = crate::chat::chat_control(
-                app.state(),
-                id.to_string(),
+            let _ = crate::chat::chat_control_now(
+                &app.state(),
+                id,
                 json!({ "subtype": "remote_control", "enabled": true }),
             );
         }
@@ -303,7 +303,7 @@ pub(crate) fn spawn(
     } else {
         // --remote-control with --resume fails to reattach, so fresh only.
         let remote = remote && resume.is_none();
-        crate::pty::open_pty(
+        crate::pty::open_pty_now(
             app.state(),
             app.state(),
             app.clone(),
@@ -534,7 +534,7 @@ async fn send_message(app: &AppHandle, caller: &Caller, a: &Value) -> Result<Str
     let text = peer_text(from, &caller.0, &message);
     let id = target.id.clone();
     if app.state::<ChatState>().is_running(&id) {
-        crate::chat::chat_send(app.state(), app.clone(), id, text, None)?;
+        crate::chat::chat_send(app.clone(), id, text, None).await?;
     } else {
         let pty = app.state::<PtyState>();
         let data = paste(&text, pty.bracketed_paste(&id));
