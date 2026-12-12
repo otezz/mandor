@@ -28,6 +28,8 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use axum::{
@@ -810,18 +812,56 @@ const BRIDGED_EVENTS: [&str; 9] = [
     "approval-closed",
 ];
 
+/// How far behind a client may fall before it is dropped. It reconnects and
+/// reloads (events are not replayed), rather than its backlog growing without
+/// bound behind a stalled phone or tunnel.
+const WS_BACKLOG_MAX: usize = 8 << 20;
+
+/// Bytes queued for one client and not yet sent.
+#[derive(Default)]
+struct Backlog {
+    bytes: AtomicUsize,
+    overflow: tokio::sync::Notify,
+}
+
+impl Backlog {
+    /// Counts a message in; false once the client is too far behind.
+    fn admit(&self, len: usize) -> bool {
+        let over = self.bytes.fetch_add(len, Ordering::Relaxed) + len > WS_BACKLOG_MAX;
+        if over {
+            self.overflow.notify_one();
+        }
+        !over
+    }
+
+    fn sent(&self, len: usize) {
+        self.bytes.fetch_sub(len, Ordering::Relaxed);
+    }
+
+    async fn overflowed(&self) {
+        self.overflow.notified().await
+    }
+}
+
+/// The `{"event", "payload"}` message for an event whose payload is already JSON.
+fn bridged(name: &str, payload: &str) -> String {
+    let payload = if payload.is_empty() { "null" } else { payload };
+    format!(r#"{{"event":"{name}","payload":{payload}}}"#)
+}
+
 async fn bridge(socket: WebSocket, app: AppHandle, client_id: Option<String>) {
     let (mut sender, mut receiver) = socket.split();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let backlog = Arc::new(Backlog::default());
 
     let mut listener_ids = Vec::new();
     for name in BRIDGED_EVENTS {
-        let tx = tx.clone();
-        let name = name.to_string();
-        let id = app.listen(name.clone(), move |event| {
-            let payload: Value = serde_json::from_str(event.payload()).unwrap_or(Value::Null);
-            let msg = json!({ "event": name, "payload": payload }).to_string();
-            let _ = tx.send(msg);
+        let (tx, backlog) = (tx.clone(), backlog.clone());
+        let id = app.listen(name, move |event| {
+            let msg = bridged(name, event.payload());
+            if backlog.admit(msg.len()) {
+                let _ = tx.send(msg);
+            }
         });
         listener_ids.push(id);
     }
@@ -829,13 +869,20 @@ async fn bridge(socket: WebSocket, app: AppHandle, client_id: Option<String>) {
     loop {
         tokio::select! {
             outgoing = rx.recv() => {
-                match outgoing {
-                    Some(msg) => {
-                        if sender.send(Message::Text(msg.into())).await.is_err() {
+                let Some(msg) = outgoing else { break };
+                let len = msg.len();
+                // Raced, since a stalled peer never finishes the send.
+                tokio::select! {
+                    sent = sender.send(Message::Text(msg.into())) => {
+                        if sent.is_err() {
                             break;
                         }
+                        backlog.sent(len);
                     }
-                    None => break,
+                    _ = backlog.overflowed() => {
+                        eprintln!("[mandor] remote client fell {WS_BACKLOG_MAX} bytes behind; dropping it");
+                        break;
+                    }
                 }
             }
             incoming = receiver.next() => {
@@ -884,6 +931,39 @@ mod tests {
             std::env::temp_dir().join(format!("mandor-upload-test-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn bridged_events_match_a_reserialized_envelope() {
+        let payloads = [
+            r#"{"id":"s1","events":[{"type":"stream_event","text":"a \"q\" é \n"}]}"#,
+            r#"{"profileId":"","value":{"rev":3,"sessions":[]}}"#,
+            r#""plain""#,
+            "null",
+            "",
+        ];
+        for payload in payloads {
+            let reparsed: Value = serde_json::from_str(payload).unwrap_or(Value::Null);
+            let msg: Value = serde_json::from_str(&bridged("chat-event", payload)).unwrap();
+            assert_eq!(msg, json!({ "event": "chat-event", "payload": reparsed }));
+        }
+    }
+
+    #[test]
+    fn a_client_too_far_behind_is_flagged_once_over_the_cap() {
+        let backlog = Backlog::default();
+        assert!(backlog.admit(WS_BACKLOG_MAX - 10));
+        backlog.sent(WS_BACKLOG_MAX - 10);
+        assert!(backlog.admit(WS_BACKLOG_MAX), "sent bytes no longer count");
+        assert!(!backlog.admit(1));
+
+        let flagged = tauri::async_runtime::block_on(async {
+            tokio::time::timeout(Duration::from_secs(1), backlog.overflowed()).await
+        });
+        assert!(
+            flagged.is_ok(),
+            "the overflow is not lost before anyone waits"
+        );
     }
 
     #[test]
