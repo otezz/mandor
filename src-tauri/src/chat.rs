@@ -13,7 +13,7 @@
 //! transcript instead.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
@@ -411,6 +411,45 @@ fn read_history(path: &Path, until: Option<u64>) -> Vec<Value> {
         }
     }
     out.into()
+}
+
+/// `last_reply` of a transcript's first `until` bytes. Read back from there in
+/// a growing window: the reply is near the end, and a transcript can run past
+/// 100 MB, which takes seconds to parse whole.
+fn transcript_last_reply(path: &Path, until: u64) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let until = until.min(file.metadata().ok()?.len());
+    let mut window = 256 * 1024;
+    loop {
+        let start = until.saturating_sub(window);
+        let mut buf = vec![0; (until - start) as usize];
+        file.seek(SeekFrom::Start(start)).ok()?;
+        file.read_exact(&mut buf).ok()?;
+        // Unless the window reaches the start, its first line is cut off.
+        let body = match (start, buf.iter().position(|&b| b == b'\n')) {
+            (0, _) => &buf[..],
+            (_, Some(i)) => &buf[i + 1..],
+            (_, None) => &[][..],
+        };
+        let reply = body
+            .rsplit(|&b| b == b'\n')
+            .filter(|line| {
+                std::str::from_utf8(line).is_ok_and(|l| l.contains(r#""type":"assistant""#))
+            })
+            .find_map(|line| {
+                let entry = serde_json::from_slice::<Value>(line).ok()?;
+                if entry.get("type")? != "assistant"
+                    || entry.get("isSidechain").and_then(Value::as_bool) == Some(true)
+                {
+                    return None;
+                }
+                last_reply([json!({"type": "assistant", "message": entry.get("message")})].iter())
+            });
+        if reply.is_some() || start == 0 {
+            return reply;
+        }
+        window *= 4;
+    }
 }
 
 fn write_line(stdin: &mut ChildStdin, msg: &Value) -> Result<(), String> {
@@ -1702,7 +1741,7 @@ pub async fn chat_status(
     if status.last_reply.is_none() {
         status.last_reply = tauri::async_runtime::spawn_blocking(move || {
             crate::sessions::find_transcript(&id, profile_id.as_deref())
-                .and_then(|path| last_reply(read_history(&path, Some(until)).iter()))
+                .and_then(|path| transcript_last_reply(&path, until))
         })
         .await
         .map_err(|e| e.to_string())?;
@@ -2481,6 +2520,46 @@ mod tests {
         let out = read_history(&path, None);
         assert_eq!(out.len(), HISTORY_CAP);
         assert_eq!(out[0]["message"]["content"], "5");
+    }
+
+    #[test]
+    fn last_reply_reads_the_transcript_back_from_the_offset() {
+        let said = |text: &str| json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}});
+        let big = json!({"type": "user", "message": {"content": "x".repeat(700 * 1024)}});
+        let lines = [
+            json!({"type": "user", "message": {"content": "hi"}}),
+            said("early"),
+            big.clone(),
+            said("reply"),
+            json!({"type": "assistant", "isSidechain": true, "message": {"content": "side"}}),
+            json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash"}]}}),
+            json!({"type": "user", "message": {"content": [{"type": "assistant", "text": "nested"}]}}),
+            big,
+            said("after the offset"),
+        ];
+        let path = transcript("reply.jsonl", &lines);
+        let len = std::fs::metadata(&path).unwrap().len();
+        let until = len - lines[8].to_string().len() as u64 - 1;
+        let old = |until| last_reply(read_history(&path, Some(until)).iter());
+        for at in [len, until, until - 1, 0] {
+            assert_eq!(transcript_last_reply(&path, at), old(at), "until {at}");
+        }
+        assert_eq!(
+            transcript_last_reply(&path, until).as_deref(),
+            Some("reply"),
+            "found behind a line longer than the first window"
+        );
+        assert_eq!(
+            transcript_last_reply(&path, len + 99).as_deref(),
+            Some("after the offset")
+        );
+
+        let quiet = transcript("quiet.jsonl", &lines[..1]);
+        assert_eq!(transcript_last_reply(&quiet, u64::MAX), None);
+        assert_eq!(
+            transcript_last_reply(Path::new("/nonexistent/x.jsonl"), 9),
+            None
+        );
     }
 
     #[test]
