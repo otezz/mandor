@@ -960,7 +960,7 @@ fn main() {
         .manage(notifier::Foreground::default())
         .manage(webeditor::WebEditor::default())
         .manage(store::StoreState::default())
-        .manage(runtime::ShadowState::default())
+        .manage(runtime::Published::default())
         .manage(AppStartup {
             exe: std::env::current_exe().ok(),
             start_mtime: std::env::current_exe()
@@ -977,7 +977,7 @@ fn main() {
             webserver::spawn(app.handle().clone(), store::get_remote_config());
             mcp::spawn(app.handle().clone());
             client_api::spawn_idle_sweep(app.handle().clone());
-            runtime::spawn_shadow_ticker(app.handle().clone());
+            runtime::spawn_status_ticker(app.handle().clone());
             // show_notification uses notify_rust directly, so register the sender
             // app as tauri-plugin-notification does; otherwise the first
             // notification looks up an app named "use_default" and macOS asks
@@ -1122,7 +1122,6 @@ fn main() {
             close_pty,
             running_ptys,
             runtime::ack_attention,
-            runtime::shadow_status,
             chat::open_chat,
             chat::chat_send,
             chat::chat_queued_images,

@@ -477,6 +477,10 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             .await?;
             Ok(Value::Null)
         }
+        "ack_attention" => {
+            crate::runtime::ack_attention(app.clone(), req_str(&args, "id")?);
+            Ok(Value::Null)
+        }
         "set_viewing" => {
             crate::client_api::set_viewing(
                 app.state(),
@@ -726,8 +730,9 @@ async fn ws_handler(State(app): State<AppHandle>, uri: Uri, ws: WebSocketUpgrade
     ws.on_upgrade(move |socket| bridge(socket, app, client_id))
 }
 
-const BRIDGED_EVENTS: [&str; 8] = [
+const BRIDGED_EVENTS: [&str; 9] = [
     "session-started",
+    "session-status",
     "pty-output",
     "pty-exit",
     "store-update",

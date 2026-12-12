@@ -42,6 +42,7 @@ One WebSocket per client. Every server message is text:
 | --- | --- | --- |
 | `store-update` | `{ profileId, value }` | A profile's saved state changed. `value` is the whole store (see Store). `profileId` is `""` for the default profile. |
 | `session-started` | `{ id }` | A session's claude process came up (either kind). |
+| `session-status` | `{ id, status }` | A live session's status changed: `working`, `idle` or `needs-attention`. Also sent once when a session comes up. |
 | `chat-event` | `{ id, events: [...] }` | New events from a chat session. |
 | `chat-exit` | `{ id }` | A chat session's claude exited. |
 | `pty-output` | `{ id, b64 }` | Terminal output, base64 bytes. Feed to a terminal emulator as bytes. |
@@ -105,6 +106,10 @@ Each change reaches every client through `store-update` and the exit or start ev
 `{ clientId, ids }`: the sessions this client shows now (replaces its last report; `[]` clears it). Mandor's idle auto-suspend (Settings) never suspends a session a client shows. Send it whenever what you show changes, and again at least once a minute while it stays: a report older than 3 minutes stops counting, so a phone that sleeps doesn't keep sessions alive forever.
 
 Use `clientId` as given to `/ws`, or `<clientId>:<anything>` for several views in one client; closing the socket clears them all.
+
+### Status
+
+Mandor works out each live session's status itself and pushes changes as `session-status`. A session becomes `needs-attention` when a turn ends or claude asks something, and stays so until any client acknowledges it with `ack_attention { id }`. Send that when the user opens the session, or while it is on screen (so not from a backgrounded app), and every client's dot clears. The desktop window rings its sound on the move into `needs-attention`; a client that wants its own alert does the same.
 
 ## Chat sessions
 

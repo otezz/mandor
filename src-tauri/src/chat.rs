@@ -127,6 +127,19 @@ impl ChatState {
         Some(sh.last_active.map_or(Duration::ZERO, |t| t.elapsed()))
     }
 
+    /// The runtime of every live session.
+    pub fn runtimes(&self) -> Vec<(String, RuntimeHandle)> {
+        let Ok(map) = self.sessions.lock() else {
+            return Vec::new();
+        };
+        map.iter()
+            .map(|(id, s)| {
+                let rt: RuntimeHandle = s.shared.clone();
+                (id.clone(), rt)
+            })
+            .collect()
+    }
+
     /// The profiles that own a live session (None = the default window).
     pub fn live_profiles(&self) -> Vec<Option<String>> {
         let Ok(map) = self.sessions.lock() else {

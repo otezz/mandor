@@ -3,12 +3,7 @@
 // (a browser tab reached through webserver.rs, over a tunnel) `invoke`/`listen`
 // are re-implemented over fetch()/WebSocket with the identical call shape, so
 // every line below this point — the whole app — is unaware which one it's on.
-import {
-  ChatView,
-  imageTypeForPath,
-  questionText,
-  quotePaths,
-} from "./chat.js";
+import { ChatView, imageTypeForPath, quotePaths } from "./chat.js";
 import { mergeSessions } from "./store.js";
 
 const IS_REMOTE = !window.__TAURI__;
@@ -2807,7 +2802,6 @@ async function syncChat(s) {
   } finally {
     s.chatBuffer = null;
   }
-  s.working = view.busy;
   refreshBadge(s);
   // Shown while its status loaded (on reload, the active session is picked
   // after the syncs start).
@@ -2940,8 +2934,6 @@ function attachTerminal(s) {
       () => {},
     ),
   );
-  // (optional-chained: guard against older xterm builds without onBell)
-  term.onBell?.(() => onBell(s));
   // ghostty-web exposes no parser hooks, so OSC 52 is xterm-only.
   term.parser?.registerOscHandler(52, handleOsc52);
   // Opt-in, per-client (Settings → Behavior): copy a selection to the clipboard
@@ -3027,7 +3019,6 @@ if (!POPOUT) {
 
 function refreshBadge(s) {
   updateAttentionIndicator();
-  reportStatus(s);
   s.askingShown = isAsking(s);
   const g = groups.find((g) => g.id === s.groupId);
   const collapsed = g ? g.collapsed : ungroupedCollapsed;
@@ -3064,25 +3055,9 @@ function sessionSubtitle(s) {
   return [label, detail].filter(Boolean).join(" · ");
 }
 
-// Treat output→idle as "finished a turn" only if the burst lasted at least this
-// long AND carried at least this many bytes. The duration gate skips brief
-// repaints (a resize redraw); the byte gate skips small *periodic* output that
-// stays "working" without a real turn — notably remote-control bridge
-// heartbeats, which were raising a false amber dot on idle sessions. A real
-// response streams kilobytes; heartbeat/status ticks are tens of bytes.
-const WORK_ATTENTION_MS = 1500;
-const WORK_ATTENTION_BYTES = 1024;
-// Quiet time after the last output before a turn is considered finished. Longer
-// than a typical mid-turn pause (tool run / thinking), so we alert once at the
-// end instead of on every pause.
-const NOTIFY_QUIET_MS = 2500;
-// After a reconnect/resume a session replays its transcript — a burst (or several)
-// of output that isn't a real turn. Ignore alerts for this long afterward so
-// startup doesn't ring. A real turn needs user input, which won't happen this fast.
-const BELL_WARMUP_MS = 8000;
-// Global grace after this window loads: suppress the sound + desktop notification
-// (but not the dot) so reconnecting/replaying sessions on startup don't ring.
-// Covers cases the per-session warmup misses (staggered resumes, long replays).
+// Global grace after this window loads: suppress the sound (but not the dot) so
+// reconnecting/replaying sessions on startup don't ring. The backend's own
+// warmup covers a resumed terminal's replay; this covers staggered resumes.
 const STARTUP_GRACE_MS = 30000;
 const APP_START_MS = Date.now();
 const inStartupGrace = () => Date.now() - APP_START_MS < STARTUP_GRACE_MS;
@@ -3099,58 +3074,6 @@ function refreshSessionPr(s) {
       persist();
     })
     .catch(() => {});
-}
-
-function markWorking(s, len = 0) {
-  const now = Date.now();
-  s.lastActivityMs = now; // output counts as activity
-  if (!s.working) {
-    s.working = true;
-    s.attention = false; // it's active again — clear any prior dot
-    refreshBadge(s);
-  }
-  // Accumulate over the whole turn so mid-turn pauses (tools/thinking) count as
-  // one episode. turnStart/turnBytes reset only when a turn finalizes.
-  if (!s.turnStart) {
-    s.turnStart = now;
-    s.turnBytes = 0;
-  }
-  s.turnBytes += len;
-
-  // Responsive "working" indicator: drops shortly after output stops.
-  clearTimeout(s.workTimer);
-  s.workTimer = setTimeout(() => {
-    s.working = false;
-    refreshBadge(s);
-  }, 900);
-
-  // Debounced alert: fires only after the session has been quiet for
-  // NOTIFY_QUIET_MS, so a turn that pauses for tools notifies once — at the end,
-  // not on each pause. Any new output resets the timer.
-  clearTimeout(s.turnTimer);
-  s.turnTimer = setTimeout(() => {
-    const worked = Date.now() - (s.turnStart || Date.now());
-    const substantial =
-      worked >= WORK_ATTENTION_MS && (s.turnBytes || 0) >= WORK_ATTENTION_BYTES;
-    s.turnStart = null; // turn ended
-    if (s.id === activeId) ackAttention(s);
-    // Output during the warmup window is replayed transcript on reconnect/resume,
-    // not a real turn — ignore it (no dot, sound, or notification, and don't
-    // consume the once-per-episode alert, so the first real turn still rings).
-    const warming = Date.now() < (s.warmUntil || 0);
-    if (substantial && !warming) {
-      if (s.id !== activeId) s.attention = true;
-      // Ring once per episode; skip it during the startup grace so reconnecting
-      // sessions don't ring (the dot above still updates). A turn end doesn't
-      // notify: only claude's own bell, when it asks, does.
-      if (!s.alerted && !inStartupGrace()) {
-        s.alerted = true;
-        if (!s.muted) playBellSound();
-      }
-      refreshBadge(s);
-    }
-    refreshSessionPr(s); // a PR may have just been opened this turn
-  }, NOTIFY_QUIET_MS);
 }
 
 // xterm has no audible bell — it only fires onBell. We play through Web Audio,
@@ -3288,28 +3211,6 @@ function playBellSound() {
   synthBeep();
 }
 
-// Terminal bell: claude rings it when it needs input. Chat sessions call this
-// for a question or a turn end. The backend sends the notification itself
-// (notifier.rs).
-function onBell(s) {
-  clearTimeout(s.workTimer);
-  clearTimeout(s.turnTimer); // claude's bell is the precise end — cancel the debounce
-  s.working = false;
-  s.turnStart = null;
-  if (Date.now() < (s.warmUntil || 0)) {
-    refreshBadge(s); // ignore bells during replay warmup
-    return;
-  }
-  if (s.id !== activeId) s.attention = true;
-  else ackAttention(s);
-  if (!inStartupGrace()) {
-    if (!s.alerted && !s.muted) playBellSound(); // once per episode
-    s.alerted = true;
-  }
-  refreshBadge(s);
-  refreshSessionPr(s);
-}
-
 // The webview's own focus is more reliable than Tauri's window focus event on
 // GNOME/Wayland + WebKitGTK (where the blur event may never fire, leaving
 // `appFocused` stuck true and silently suppressing every notification).
@@ -3368,10 +3269,8 @@ async function spawnSession(s) {
     args.remoteControl = !!s.wantRemote; // only a fresh session can register remote control
     args.prompt = s.wantPrompt || null; // first message, from create_session
     s.wantPrompt = null;
-    s.warmUntil = 0; // a fresh session's first turn is real — ring for it
   } else {
     args.resume = s.id;
-    s.warmUntil = Date.now() + BELL_WARMUP_MS; // resume replays the transcript; don't ring
     // NB: --remote-control + --resume makes the CLI try to reattach to a dead
     // registration and fail ("Couldn't reconnect… start a fresh session without
     // --resume"); enable it in-session via /remote-control instead.
@@ -3957,8 +3856,6 @@ async function suspendSession(id) {
     s.el.remove();
     s.el = null;
   }
-  clearTimeout(s.workTimer);
-  clearTimeout(s.turnTimer);
   s.live = false;
   s.exited = false;
   s.working = false;
@@ -4024,6 +3921,7 @@ async function restore() {
   // and suspend everything non-pinned within one sweep tick.
   const idleMsById = new Map(running.map((r) => [r.id, r.idleMs]));
   const startedAtById = new Map(running.map((r) => [r.id, r.startedAtMs]));
+  const statusById = new Map(running.map((r) => [r.id, r.status]));
 
   // Chat became the default view: move saved terminal sessions over once. A live
   // terminal (webview reload) keeps its view until the next full restart.
@@ -4069,7 +3967,7 @@ async function restore() {
       attachTerminal(s);
       if (s.kind === "chat") syncChat(s);
       else s.needsRepaint = true;
-      s.warmUntil = Date.now() + BELL_WARMUP_MS; // reconnect repaint burst isn't a real turn
+      seedStatus(s, statusById.get(id));
       if (idleMsById.has(id)) {
         s.lastActivityMs = Date.now() - idleMsById.get(id);
         s.ptyStartedAt = startedAtById.get(id);
@@ -4159,13 +4057,13 @@ async function syncRemoteLiveState() {
     // after this tab looked. Its terminal either doesn't exist (output was
     // dropped) or holds the previous run's output while resume replays the
     // transcript — either way start from a clean, freshly-repainted terminal.
-    const adopt = (s, startedAtMs, idleMs) => {
+    const adopt = (s, startedAtMs, idleMs, status) => {
       s.live = true;
+      seedStatus(s, status);
       s.exited = false;
       s.suspended = false;
       s.ptyStartedAt = startedAtMs;
       s.lastActivityMs = Date.now() - idleMs;
-      s.warmUntil = Date.now() + BELL_WARMUP_MS; // replay isn't a real turn
       if (s.term) s.term.reset();
       else attachTerminal(s);
       if (s.kind === "chat") {
@@ -4187,14 +4085,15 @@ async function syncRemoteLiveState() {
     // tab as cold pills via store-update (and are adopted on the next pass),
     // and incognito ones are never shared between clients.
     let missedEvents = false;
-    for (const { id, idleMs, startedAtMs, kind, seq } of running) {
+    for (const { id, idleMs, startedAtMs, kind, seq, status } of running) {
       const s = sessions.get(id);
       if (!s || s.spawning) continue;
       // Mid view switch: the store hasn't told this client the new kind yet.
       if ((kind === "chat") !== (s.kind === "chat")) continue;
-      if (!s.live) adopt(s, startedAtMs, idleMs);
+      if (!s.live) adopt(s, startedAtMs, idleMs, status);
       else if (s.ptyStartedAt === undefined) s.ptyStartedAt = startedAtMs;
-      else if (s.ptyStartedAt !== startedAtMs) adopt(s, startedAtMs, idleMs);
+      else if (s.ptyStartedAt !== startedAtMs)
+        adopt(s, startedAtMs, idleMs, status);
       else if (kind === "chat" && s.term && !s.chatBuffer) {
         // Events the backend had a poll ago should have arrived by now.
         if (s.term.lastSeq < (s.backendSeq ?? 0)) {
@@ -4203,6 +4102,11 @@ async function syncRemoteLiveState() {
         }
       }
       if (kind === "chat") s.backendSeq = seq;
+      // A status event missed while the socket was down.
+      if (s.live && sessionStatus(s) !== status) {
+        seedStatus(s, status);
+        refreshBadge(s);
+      }
     }
     if (missedEvents) reconnectEvents();
 
@@ -4251,7 +4155,6 @@ listen("pty-output", ({ payload }) => {
   if (!s || !s.term) return;
   const bytes = base64ToBytes(payload.b64);
   s.term.write(bytes);
-  if (!POPOUT) markWorking(s, bytes.length); // drive the sidebar activity indicator
 });
 
 listen("pty-exit", ({ payload }) => {
@@ -4276,17 +4179,7 @@ listen("chat-event", ({ payload }) => {
   s.term.applyEvents(payload.events);
   if (POPOUT) return;
   s.lastActivityMs = Date.now();
-  // A finished turn or a question is what the terminal bell marks.
-  if (
-    questionText(payload.events) ||
-    payload.events.some((ev) => ev.type === "result")
-  )
-    onBell(s);
-  else if (s.term.busy && !s.working) {
-    s.working = true;
-    s.attention = false;
-    refreshBadge(s);
-  } else if (isAsking(s) !== !!s.askingShown) refreshBadge(s);
+  if (isAsking(s) !== !!s.askingShown) refreshBadge(s);
 });
 
 listen("chat-exit", ({ payload }) => {
@@ -4309,26 +4202,50 @@ function sessionStatus(s) {
   return s.exited ? "exited" : "not-running";
 }
 
-// The backend computes its own status for each live session (runtime.rs). This
-// window owns its sessions, so it tells the backend when one has been seen, and
-// reports its own status for the backend to log any disagreement.
+// The backend owns each live session's status (runtime.rs) and shares it with
+// every client; a client tells it when the user has seen a session.
 function ackAttention(s) {
-  if (IS_REMOTE || POPOUT || !s.live) return;
+  if (!s.live) return;
   invoke("ack_attention", { id: s.id }).catch(() => {});
-  reportStatus(s);
 }
 
-function reportStatus(s) {
-  if (IS_REMOTE || POPOUT) return;
-  if (!s.live) {
-    s.shadowReported = null;
-    return;
-  }
-  const status = sessionStatus(s);
-  if (status === s.shadowReported) return;
-  s.shadowReported = status;
-  invoke("shadow_status", { id: s.id, status }).catch(() => {});
+// Seeing a session clears its needs-attention, for every client.
+function seen(s) {
+  return s.id === activeId && document.visibilityState !== "hidden";
 }
+
+// From running_ptys/running_chats: no sound, it isn't news.
+function seedStatus(s, status) {
+  s.working = status === "working";
+  s.attention = status === "needs-attention";
+  if (s.attention && seen(s)) ackAttention(s);
+}
+
+listen("session-status", ({ payload }) => {
+  const s = sessions.get(payload.id);
+  if (!s || !s.live) return;
+  const wasWorking = s.working;
+  const attention = payload.status === "needs-attention";
+  // Ring once per episode (re-armed when the session is viewed); the main
+  // window rings, not a pop-out of the same session.
+  if (attention && !s.attention && !POPOUT) {
+    if (!s.alerted && !s.muted && !inStartupGrace()) playBellSound();
+    s.alerted = true;
+  }
+  seedStatus(s, payload.status);
+  if (wasWorking && !s.working) refreshSessionPr(s); // a PR may have just been opened
+  refreshBadge(s);
+});
+
+document.addEventListener("visibilitychange", () => {
+  const s = sessions.get(activeId);
+  if (s?.attention && seen(s)) {
+    s.attention = false;
+    s.alerted = false;
+    ackAttention(s);
+    refreshBadge(s);
+  }
+});
 
 // --- approvals (session_tools.rs) ---
 // A session tool waiting on the user, e.g. close_session. Every client of the

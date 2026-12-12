@@ -6,18 +6,15 @@
 //! `chat.rs`). Both sit behind `SessionRuntime`, so callers such as the session
 //! tools (`mcp.rs`) don't care which kind a session is.
 //!
-//! For now this runs in shadow: the frontend still decides what it shows, and
-//! reports its own status through `shadow_status` so lasting disagreements get
-//! logged (`status-shadow.log` in the cache dir).
+//! Status changes go out to every client as `session-status` events.
 
 use std::collections::HashMap;
-use std::io::Write;
 use std::num::NonZeroU16;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -57,8 +54,7 @@ pub fn lookup(app: &AppHandle, id: &str) -> Option<RuntimeHandle> {
         .or_else(|| app.state::<crate::chat::ChatState>().runtime(id))
 }
 
-// Mirrors the frontend's markWorking/onBell timings (ui/app.js), so the
-// fallback heuristic agrees with what the sidebar shows today.
+// The fallback heuristic for a terminal whose title carries no status glyph.
 const WORK_ATTENTION: Duration = Duration::from_millis(1500);
 const WORK_ATTENTION_BYTES: usize = 1024;
 const NOTIFY_QUIET: Duration = Duration::from_millis(2500);
@@ -291,134 +287,61 @@ pub fn ack_attention(app: AppHandle, id: String) {
             rt.ack_attention(Instant::now());
         }
     }
+    publish(&app);
 }
 
-// --- shadow comparison against the frontend's status ---
+// --- status events: every client renders the backend's status ---
 
-const SHADOW_GRACE: Duration = Duration::from_secs(5);
-const SHADOW_LOG_CAP: u64 = 1024 * 1024;
+const STATUS_TICK: Duration = Duration::from_millis(250);
 
-struct Report {
-    frontend: String,
-    mismatch_since: Option<Instant>,
-    logged: bool,
-}
-
+/// The status last published for each live session.
 #[derive(Default)]
-pub struct ShadowState {
-    reports: Mutex<HashMap<String, Report>>,
+pub struct Published(Mutex<HashMap<String, Status>>);
+
+#[derive(Clone, Serialize)]
+struct SessionStatus {
+    id: String,
+    status: Status,
 }
 
-/// The frontend's current status for a live session, compared each second
-/// against the backend's own.
-#[tauri::command]
-pub fn shadow_status(state: State<ShadowState>, id: String, status: String) {
-    if let Ok(mut reports) = state.reports.lock() {
-        let report = reports.entry(id).or_insert(Report {
-            frontend: String::new(),
-            mismatch_since: None,
-            logged: false,
-        });
-        report.frontend = status;
-    }
-}
-
-pub fn spawn_shadow_ticker(app: AppHandle) {
+pub fn spawn_status_ticker(app: AppHandle) {
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(1));
-        shadow_tick(&app, Instant::now());
+        std::thread::sleep(STATUS_TICK);
+        publish(&app);
     });
 }
 
-fn shadow_tick(app: &AppHandle, now: Instant) {
-    let reported: Vec<(String, String)> = match app.state::<ShadowState>().reports.lock() {
-        Ok(r) => r
-            .iter()
-            .map(|(id, r)| (id.clone(), r.frontend.clone()))
-            .collect(),
+/// Emit `session-status` for each live session whose status changed since the
+/// last call (or that is new).
+pub fn publish(app: &AppHandle) {
+    let now = Instant::now();
+    let mut runtimes = app.state::<crate::pty::PtyState>().runtimes();
+    runtimes.extend(app.state::<crate::chat::ChatState>().runtimes());
+    let current: Vec<(String, Status)> = runtimes
+        .into_iter()
+        .filter_map(|(id, rt)| Some((id, rt.lock().ok()?.status(now))))
+        .collect();
+    let changes = match app.state::<Published>().0.lock() {
+        Ok(mut published) => changed(&mut published, current),
         Err(_) => return,
     };
-    let mut backend = HashMap::new();
-    for (id, _) in &reported {
-        if let Some(rt) = lookup(app, id) {
-            if let Ok(mut rt) = rt.lock() {
-                backend.insert(id.clone(), (rt.status(now), rt.title()));
-            }
-        }
-    }
-    let shadow = app.state::<ShadowState>();
-    let Ok(mut reports) = shadow.reports.lock() else {
-        return;
-    };
-    let mut lines = Vec::new();
-    reports.retain(|id, report| {
-        let Some((status, title)) = backend.get(id) else {
-            return false; // no longer live
-        };
-        compare(id, report, *status, title.as_deref(), now, &mut lines);
-        true
-    });
-    drop(reports);
-    for line in lines {
-        shadow_log(&line);
+    for (id, status) in changes {
+        let _ = app.emit("session-status", SessionStatus { id, status });
     }
 }
 
-fn compare(
-    id: &str,
-    report: &mut Report,
-    backend: Status,
-    title: Option<&str>,
-    now: Instant,
-    lines: &mut Vec<String>,
-) {
-    if report.frontend == backend.as_str() {
-        if report.logged {
-            let lasted = report
-                .mismatch_since
-                .map_or(0, |t| now.duration_since(t).as_secs());
-            lines.push(format!(
-                "{id}: agree again on {} after {lasted}s",
-                backend.as_str()
-            ));
-        }
-        report.mismatch_since = None;
-        report.logged = false;
-        return;
-    }
-    let since = *report.mismatch_since.get_or_insert(now);
-    if !report.logged && now.duration_since(since) >= SHADOW_GRACE {
-        report.logged = true;
-        lines.push(format!(
-            "{id}: frontend {} but backend {} (title {:?})",
-            report.frontend,
-            backend.as_str(),
-            title.unwrap_or("")
-        ));
-    }
-}
-
-fn shadow_log(line: &str) {
-    eprintln!("[mandor] status shadow: {line}");
-    let Some(dir) = crate::pty::mandor_cache_dir() else {
-        return;
-    };
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("status-shadow.log");
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > SHADOW_LOG_CAP) {
-        let _ = std::fs::rename(&path, dir.join("status-shadow.log.old"));
-    }
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-    {
-        let _ = writeln!(f, "{stamp} {line}");
-    }
+/// Record `current` as published, returning what is new or changed. Sessions
+/// no longer live are forgotten.
+fn changed(
+    published: &mut HashMap<String, Status>,
+    current: Vec<(String, Status)>,
+) -> Vec<(String, Status)> {
+    let live: std::collections::HashSet<&str> = current.iter().map(|(id, _)| id.as_str()).collect();
+    published.retain(|id, _| live.contains(id.as_str()));
+    current
+        .into_iter()
+        .filter(|(id, status)| published.insert(id.clone(), *status) != Some(*status))
+        .collect()
 }
 
 #[cfg(test)]
@@ -612,69 +535,39 @@ mod tests {
     }
 
     #[test]
-    fn mismatches_are_logged_after_the_grace_and_once_resolved() {
-        let t0 = Instant::now();
-        let mut report = Report {
-            frontend: "idle".into(),
-            mismatch_since: None,
-            logged: false,
+    fn only_new_or_changed_statuses_are_published() {
+        let mut published = HashMap::new();
+        let all = |v: &[(&str, Status)]| {
+            v.iter()
+                .map(|(i, s)| (i.to_string(), *s))
+                .collect::<Vec<_>>()
         };
-        let mut lines = Vec::new();
-        compare("s1", &mut report, Status::Working, None, t0, &mut lines);
-        compare(
-            "s1",
-            &mut report,
-            Status::Working,
-            None,
-            t0 + ms(4000),
-            &mut lines,
+        let first = changed(
+            &mut published,
+            all(&[("a", Status::Idle), ("b", Status::Working)]),
         );
-        assert!(lines.is_empty());
-        compare(
-            "s1",
-            &mut report,
-            Status::Working,
-            Some("◐ x"),
-            t0 + ms(5000),
-            &mut lines,
+        assert_eq!(first.len(), 2);
+        assert!(changed(
+            &mut published,
+            all(&[("a", Status::Idle), ("b", Status::Working)])
+        )
+        .is_empty());
+        assert_eq!(
+            changed(
+                &mut published,
+                all(&[("a", Status::NeedsAttention), ("b", Status::Working)])
+            ),
+            all(&[("a", Status::NeedsAttention)])
         );
-        compare(
-            "s1",
-            &mut report,
-            Status::Working,
-            None,
-            t0 + ms(6000),
-            &mut lines,
+        // b exited: forgotten, so a later session reusing the id is new again.
+        assert!(changed(&mut published, all(&[("a", Status::NeedsAttention)])).is_empty());
+        assert_eq!(published.len(), 1);
+        assert_eq!(
+            changed(
+                &mut published,
+                all(&[("a", Status::NeedsAttention), ("b", Status::Working)])
+            ),
+            all(&[("b", Status::Working)])
         );
-        assert_eq!(lines.len(), 1);
-        assert!(lines[0].contains("frontend idle but backend working"));
-        compare(
-            "s1",
-            &mut report,
-            Status::Idle,
-            None,
-            t0 + ms(9000),
-            &mut lines,
-        );
-        assert_eq!(lines.len(), 2);
-        assert!(lines[1].contains("agree again on idle after 9s"));
-        // A brief disagreement is never logged.
-        compare(
-            "s1",
-            &mut report,
-            Status::Working,
-            None,
-            t0 + ms(10_000),
-            &mut lines,
-        );
-        compare(
-            "s1",
-            &mut report,
-            Status::Idle,
-            None,
-            t0 + ms(11_000),
-            &mut lines,
-        );
-        assert_eq!(lines.len(), 2);
     }
 }
