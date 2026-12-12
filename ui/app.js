@@ -4133,7 +4133,16 @@ async function syncRemoteLiveState() {
     }
   }
 }
-if (IS_REMOTE && !POPOUT) setInterval(syncRemoteLiveState, 3000);
+// Not while hidden, where it only costs a phone data and battery; catch up as
+// soon as the page is shown again.
+if (IS_REMOTE && !POPOUT) {
+  setInterval(() => {
+    if (document.visibilityState !== "hidden") syncRemoteLiveState();
+  }, 3000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "hidden") syncRemoteLiveState();
+  });
+}
 
 // Pop-out window: render just the one session, reconnected to its running PTY.
 async function runPopout() {
