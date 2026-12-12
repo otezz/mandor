@@ -212,13 +212,52 @@ pub fn last_session_cwd(id: &str, profile_id: Option<&str>) -> Option<String> {
         .and_then(last_cwd)
 }
 
+/// `(resume, session_id)` to start a session with. A session claude never
+/// saved (no message was sent yet) has no transcript, and `--resume` on it
+/// exits at once, so it starts fresh under the same id instead.
+pub(crate) fn resume_or_fresh(
+    resume: Option<String>,
+    session_id: Option<String>,
+    profile_id: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    start_args(resume, session_id, projects_dir(profile_id).as_deref())
+}
+
+fn start_args(
+    resume: Option<String>,
+    session_id: Option<String>,
+    projects: Option<&Path>,
+) -> (Option<String>, Option<String>) {
+    match resume {
+        Some(id) if projects.is_some_and(|p| never_saved(p, &id)) => (None, Some(id)),
+        resume => (resume, session_id),
+    }
+}
+
+/// True only when the store reads fine and has no transcript for `id`; an id
+/// that isn't a session id, or a store that can't be read, isn't taken as
+/// never saved.
+fn never_saved(projects: &Path, id: &str) -> bool {
+    is_session_id(id) && projects.is_dir() && find_in(projects, id).is_none()
+}
+
+fn is_session_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
 pub(crate) fn find_transcript(id: &str, profile_id: Option<&str>) -> Option<PathBuf> {
     // A session id is a UUID; refuse anything else before it reaches a path.
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+    if !is_session_id(id) {
         return None;
     }
+    find_in(&projects_dir(profile_id)?, id)
+}
+
+/// By id across every project dir: a `-w` session's transcript lives under its
+/// worktree's path, not the folder it started in.
+fn find_in(projects: &Path, id: &str) -> Option<PathBuf> {
     let name = format!("{id}.jsonl");
-    std::fs::read_dir(projects_dir(profile_id)?)
+    std::fs::read_dir(projects)
         .ok()?
         .flatten()
         .map(|dir| dir.path().join(&name))
@@ -415,7 +454,7 @@ fn user_text(entry: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{conversation_tail, find_transcript, last_cwd, transcript_mtimes};
+    use super::{conversation_tail, find_transcript, last_cwd, start_args, transcript_mtimes};
     use std::io::Write;
 
     fn transcript(name: &str, body: &str) -> std::path::PathBuf {
@@ -523,5 +562,44 @@ mod tests {
         assert!(got.values().all(|&t| t > 1_700_000_000));
         assert!(transcript_mtimes(&root.join("nope"), &ids).is_empty());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn resume_starts_fresh_only_when_no_transcript_exists() {
+        let projects =
+            std::env::temp_dir().join(format!("mandor-test-{}-projects", std::process::id()));
+        let saved = "11111111-2222-4333-8444-555555555555";
+        let unsaved = "99999999-2222-4333-8444-555555555555";
+        std::fs::create_dir_all(projects.join("-repo-.claude-worktrees-feat")).unwrap();
+        std::fs::write(
+            projects
+                .join("-repo-.claude-worktrees-feat")
+                .join(format!("{saved}.jsonl")),
+            "{}\n",
+        )
+        .unwrap();
+        let start =
+            |resume: &str, p: Option<&std::path::Path>| start_args(Some(resume.into()), None, p);
+
+        assert_eq!(start(saved, Some(&projects)), (Some(saved.into()), None));
+        assert_eq!(
+            start(unsaved, Some(&projects)),
+            (None, Some(unsaved.into()))
+        );
+        // Not a session id, or no readable store: resume as asked.
+        assert_eq!(
+            start("my-name", Some(&projects)),
+            (Some("my-name".into()), None)
+        );
+        let gone = projects.join("missing");
+        assert_eq!(start(unsaved, Some(&gone)), (Some(unsaved.into()), None));
+        assert_eq!(start(unsaved, None), (Some(unsaved.into()), None));
+        // A fresh start passes through untouched.
+        assert_eq!(
+            start_args(None, Some(unsaved.into()), Some(&projects)),
+            (None, Some(unsaved.into()))
+        );
+
+        std::fs::remove_dir_all(projects).unwrap();
     }
 }

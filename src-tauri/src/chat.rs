@@ -746,6 +746,8 @@ pub fn open_chat(
     }
     let profile_id = profile_id.filter(|p| !p.is_empty());
     let config_dir = profile_id.as_deref().and_then(crate::pty::profile_dir);
+    let (resume, session_id) =
+        crate::sessions::resume_or_fresh(resume, session_id, profile_id.as_deref());
     let mcp_config = crate::mcp::mcp_config();
     let mcp_key = crate::mcp::new_key();
     let args = build_args(&SpawnOptions {

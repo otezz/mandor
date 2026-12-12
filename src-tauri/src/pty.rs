@@ -571,6 +571,12 @@ pub fn open_pty(
         .map(str::trim)
         .filter(|n| !n.is_empty())
         .map(str::to_string);
+    // An incognito transcript lives in its throwaway config dir, not the store.
+    let (resume, session_id) = if incognito {
+        (resume, session_id)
+    } else {
+        crate::sessions::resume_or_fresh(resume, session_id, profile_id.as_deref())
+    };
 
     let mut cmd = CommandBuilder::new(state.claude_bin());
     cmd.cwd(&cwd);
