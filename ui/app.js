@@ -2808,6 +2808,25 @@ async function syncChat(s) {
     syncChat(s);
 }
 
+// A browser (often a phone) keeps only the most recently shown hidden chats
+// rendered; the rest go back to dormant and rebuild on show.
+const AWAKE_HIDDEN_CHATS = 5;
+let showCount = 0;
+function sleepHiddenChats(visible) {
+  const awake = [...sessions.values()].filter(
+    (s) =>
+      s.kind === "chat" &&
+      s.term &&
+      !s.term.dormant &&
+      !s.term.ended &&
+      !s.chatBuffer &&
+      !s.spawning &&
+      !visible.includes(s.id),
+  );
+  awake.sort((a, b) => (b.shownAt || 0) - (a.shownAt || 0));
+  for (const s of awake.slice(AWAKE_HIDDEN_CHATS)) s.term.sleep();
+}
+
 function attachTerminal(s) {
   if (s.term) return;
   if (s.kind === "chat") return attachChat(s);
@@ -3369,11 +3388,13 @@ function renderView() {
     x.el.style.display = show ? "block" : "none";
     x.el.classList.toggle("pane-focused", split && sid === activeId);
     if (show) {
+      x.shownAt = ++showCount;
       const lbl = x.el.querySelector(".pane-label");
       if (lbl) lbl.textContent = x.name;
       if (x.term?.dormant && !x.chatBuffer && !x.spawning) syncChat(x);
     }
   }
+  if (IS_REMOTE) sleepHiddenChats(visible);
   // Reading each host's size after the display/grid change forces layout, so a
   // synchronous fit picks up the final pane dimensions.
   for (const sid of visible) {

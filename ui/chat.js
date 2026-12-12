@@ -1324,6 +1324,18 @@ export class ChatView {
     this.setBusy(busy);
   }
 
+  // Back to dormant, keeping what the session list reads.
+  sleep() {
+    const { busy, lastSeq, lastReply } = this;
+    const waiting = [...this.perms]
+      .filter(([, card]) => !card.classList.contains("resolved"))
+      .map(([id]) => id);
+    this.reset();
+    this.dormant = true;
+    this.setStatus({ busy, seq: lastSeq, waiting });
+    this.lastReply = lastReply;
+  }
+
   applySnapshot(snap) {
     this.setInit(snap.init);
     this.replaying = true;

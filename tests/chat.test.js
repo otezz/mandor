@@ -1034,6 +1034,35 @@ describe("ChatView", () => {
       expect(view.lastSeq).toBe(9);
       expect(calls).toEqual([]);
     });
+
+    test("a rendered view put to sleep keeps its status and draft, drops its messages", () => {
+      view.loadHistory(history);
+      for (const events of steps.slice(0, 6)) view.applyEvents(events);
+      view.input.value = "half typed";
+      const before = status(view);
+      const seq = view.lastSeq;
+      view.sleep();
+      expect(view.dormant).toBe(true);
+      expect(log().children.length).toBe(0);
+      expect(status(view)).toEqual(before);
+      expect(view.pendingPermissions()).toBe(1);
+      expect(view.lastSeq).toBe(seq);
+      expect(view.input.value).toBe("half typed");
+      view.applyEvents([
+        { ...ask("p9"), seq },
+        { type: "control_cancel_request", request_id: "p2" },
+        { type: "result", seq: seq + 1 },
+      ]);
+      expect(view.pendingPermissions()).toBe(0);
+      expect(view.busy).toBe(false);
+      expect(log().children.length).toBe(0);
+    });
+
+    test("an idle view put to sleep stays idle with no reply", () => {
+      view.sleep();
+      expect(status(view)).toEqual([false, 0, ""]);
+      expect(view.dormant).toBe(true);
+    });
   });
 
   test("prompt suggestion is ghost text that Tab takes, until the next send", () => {
