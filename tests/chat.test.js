@@ -663,6 +663,21 @@ describe("ChatView", () => {
     expect(log().querySelector(".chat-md").innerHTML).toBe("<p>clean</p>");
   });
 
+  test("each tool card draws its own copy of a shared icon", () => {
+    view.applyEvents([
+      assistant("m", [
+        { type: "tool_use", id: "t1", name: "Read", input: {} },
+        { type: "tool_use", id: "t2", name: "Read", input: {} },
+      ]),
+    ]);
+    const eyes = [...log().querySelectorAll(".chat-tool svg")].filter((svg) =>
+      svg.querySelector("circle"),
+    );
+    expect(eyes).toHaveLength(2);
+    expect(eyes[0]).not.toBe(eyes[1]);
+    expect(eyes[1].isEqualNode(eyes[0])).toBe(true);
+  });
+
   test("tool card gets its result and an Edit shows a diff", () => {
     view.applyEvents([
       assistant("m", [
