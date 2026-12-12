@@ -245,6 +245,8 @@ let settings = {
   editorCommand: "", // "Open in editor" command; "" = code
   terminalCommand: "", // "Open in terminal" command; "" = first detected
   notifications: true,
+  notifyTurnDone: false, // the backend also notifies when a chat turn ends
+  pushWhileFocused: false, // the backend pushes to phones even while focused
   defaultModel: "",
   terminalFontSize: 11, // points (converted to px for xterm), like other terminals
   terminalFont: "JetBrains Mono",
@@ -6283,6 +6285,10 @@ function openSettings() {
   document.getElementById("set-copy-on-select").checked = copyOnSelect;
   document.getElementById("set-notifications").checked =
     settings.notifications !== false;
+  document.getElementById("set-notify-turn-done").checked =
+    !!settings.notifyTurnDone;
+  document.getElementById("set-push-while-focused").checked =
+    !!settings.pushWhileFocused;
   document.getElementById("set-bell-sound").checked =
     settings.bellSound !== false;
   document.getElementById("set-resume-on-start").checked =
@@ -6470,6 +6476,18 @@ document.getElementById("set-notifications").addEventListener("change", (e) => {
   settings.notifications = e.target.checked;
   persist();
 });
+document
+  .getElementById("set-notify-turn-done")
+  .addEventListener("change", (e) => {
+    settings.notifyTurnDone = e.target.checked;
+    persist();
+  });
+document
+  .getElementById("set-push-while-focused")
+  .addEventListener("change", (e) => {
+    settings.pushWhileFocused = e.target.checked;
+    persist();
+  });
 document.getElementById("set-bell-sound").addEventListener("change", (e) => {
   settings.bellSound = e.target.checked;
   if (e.target.checked) playBellSound(); // preview + unlock audio on the gesture

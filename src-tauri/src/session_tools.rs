@@ -101,6 +101,8 @@ pub(crate) struct Settings {
     pub remote_by_default: bool,
     close_without_approval: bool,
     pub notifications: bool,
+    pub notify_turn_done: bool,
+    pub push_while_focused: bool,
     /// Auto-suspend a session idle this long; None when the setting is off.
     pub suspend_idle: Option<Duration>,
 }
@@ -114,6 +116,8 @@ impl Settings {
             remote_by_default: get("remoteByDefault", false),
             close_without_approval: get("closeWithoutApproval", false),
             notifications: s.get("notifications") != Some(&Value::Bool(false)),
+            notify_turn_done: get("notifyTurnDone", false),
+            push_while_focused: get("pushWhileFocused", false),
             suspend_idle: suspend_idle(s),
         }
     }
@@ -919,6 +923,7 @@ async fn ask_approval(
         "Mandor needs your approval".into(),
         req.title,
         None,
+        crate::notifier::Kind::Approval,
     );
     let approved = matches!(
         tokio::time::timeout(APPROVAL_TIMEOUT, rx).await,
@@ -1037,15 +1042,19 @@ mod tests {
                 remote_by_default: false,
                 close_without_approval: false,
                 notifications: true,
+                notify_turn_done: false,
+                push_while_focused: false,
                 suspend_idle: None,
             }
         );
         let s = Settings::from_store(&json!({"settings": {
             "chatByDefault": false, "remoteByDefault": true,
-            "closeWithoutApproval": true, "notifications": false
+            "closeWithoutApproval": true, "notifications": false,
+            "notifyTurnDone": true, "pushWhileFocused": true
         }}));
         assert!(!s.chat_by_default && s.remote_by_default);
         assert!(s.close_without_approval && !s.notifications);
+        assert!(s.notify_turn_done && s.push_while_focused);
     }
 
     #[test]

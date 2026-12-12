@@ -101,6 +101,8 @@ struct Shared {
     queued_images: HashMap<String, Vec<ChatImage>>,
     // Pending get_settings requests: their replies are logged with only `applied`.
     settings_requests: HashSet<String>,
+    // The user stopped the running turn, so its end is no news to them.
+    interrupted: bool,
 }
 
 type Sessions = Arc<Mutex<HashMap<String, ChatSession>>>;
@@ -539,6 +541,38 @@ fn needs_you(ev: &Value) -> bool {
             ev.pointer("/request/subtype").and_then(Value::as_str) == Some("can_use_tool")
         }
         _ => false,
+    }
+}
+
+/// What a notification says when a turn ends with `result`; None when the user
+/// stopped it or a permission prompt is still open (they were told about that).
+fn turn_done(sh: &mut Shared, result: &Value) -> Option<String> {
+    if std::mem::take(&mut sh.interrupted)
+        || !waiting_permissions(&parse_matching(sh.log.iter(), &PERMISSION_EVENTS)).is_empty()
+    {
+        return None;
+    }
+    if result.get("is_error").and_then(Value::as_bool) == Some(true)
+        || result.get("subtype").and_then(Value::as_str) != Some("success")
+    {
+        return Some("Stopped with an error".into());
+    }
+    let reply = result
+        .get("result")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| last_logged_reply(&sh.log))
+        .unwrap_or_default();
+    let line = reply.lines().map(str::trim).find(|l| !l.is_empty());
+    Some(line.map_or_else(|| "Finished".into(), |l| clip(l, DONE_TEXT_MAX)))
+}
+
+const DONE_TEXT_MAX: usize = 140;
+
+fn clip(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", &text[..i]),
+        None => text.to_string(),
     }
 }
 
@@ -1002,6 +1036,11 @@ pub fn open_chat_now(
                 }
             };
             let question = pending.iter().find_map(question_text);
+            let result = pending
+                .iter()
+                .rfind(|ev| ev.get("type").and_then(Value::as_str) == Some("result"))
+                .cloned();
+            let mut done = None;
             let mut events = Vec::with_capacity(pending.len());
             if let Ok(mut sh) = batch_shared.lock() {
                 sh.last_active = Some(Instant::now());
@@ -1020,6 +1059,9 @@ pub fn open_chat_now(
                     }
                 }
                 settle_batch(&mut sh, needs_you);
+                if let Some(result) = &result {
+                    done = turn_done(&mut sh, result).filter(|_| question.is_none());
+                }
             }
             let _ = batch_app.emit(
                 "chat-event",
@@ -1035,6 +1077,9 @@ pub fn open_chat_now(
                     batch_profile.clone(),
                     question,
                 );
+            }
+            if let Some(body) = done {
+                crate::notifier::session_done(&batch_app, &batch_id, batch_profile.clone(), body);
             }
             if disconnected {
                 break;
@@ -1200,6 +1245,11 @@ pub fn chat_send_now(
     {
         // Logged before the write, so claude's echo is logged after this message.
         let mut sh = shared.lock().map_err(|e| e.to_string())?;
+        // A turn starting from idle: a stop that raced the last turn's end
+        // must not silence this one.
+        if !sh.busy {
+            sh.interrupted = false;
+        }
         // A queued message carries a uuid, so it can be withdrawn or sent now.
         if sh.busy {
             let uuid = new_uuid();
@@ -1504,10 +1554,15 @@ pub async fn chat_control(app: AppHandle, id: String, request: Value) -> Result<
 pub fn chat_control_now(state: &ChatState, id: &str, request: Value) -> Result<String, String> {
     let request_id = format!("mandor_{}", &crate::mcp::new_key()[..12]);
     let (stdin, shared) = with_session(state, id, |s| Ok((s.stdin.clone(), s.shared.clone())))?;
-    let settings = request.get("subtype").and_then(Value::as_str) == Some("get_settings");
-    if settings {
-        if let Ok(mut sh) = shared.lock() {
+    let subtype = request.get("subtype").and_then(Value::as_str);
+    let settings = subtype == Some("get_settings");
+    if let Ok(mut sh) = shared.lock() {
+        if settings {
             sh.settings_requests.insert(request_id.clone());
+        }
+        // Idle, no result follows to clear it.
+        if subtype == Some("interrupt") && sh.busy {
+            sh.interrupted = true;
         }
     }
     let written = write_to(
@@ -2337,6 +2392,61 @@ mod tests {
             error
         );
         assert!(sh.settings_requests.is_empty());
+    }
+
+    #[test]
+    fn a_finished_turn_says_its_first_reply_line() {
+        let ok = |text: &str| json!({"type": "result", "subtype": "success", "result": text});
+        let mut sh = Shared::default();
+        assert_eq!(
+            turn_done(&mut sh, &ok("\n  Done: tests pass.  \nDetails")).as_deref(),
+            Some("Done: tests pass.")
+        );
+        let long = "é".repeat(DONE_TEXT_MAX + 5);
+        let clipped = turn_done(&mut sh, &ok(&long)).unwrap();
+        assert_eq!(clipped.chars().count(), DONE_TEXT_MAX + 1);
+        assert!(clipped.ends_with('…'));
+
+        push_log(
+            &mut sh,
+            &mut json!({"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "from the log"}]}}),
+        );
+        let bare = json!({"type": "result", "subtype": "success"});
+        assert_eq!(turn_done(&mut sh, &bare).as_deref(), Some("from the log"));
+        assert_eq!(
+            turn_done(&mut Shared::default(), &bare).as_deref(),
+            Some("Finished")
+        );
+        let failed = json!({"type": "result", "subtype": "error_max_turns", "is_error": true});
+        assert_eq!(
+            turn_done(&mut sh, &failed).as_deref(),
+            Some("Stopped with an error")
+        );
+    }
+
+    #[test]
+    fn a_stopped_turn_or_open_prompt_sends_no_done() {
+        let ok = json!({"type": "result", "subtype": "success", "result": "hi"});
+        let mut sh = Shared {
+            interrupted: true,
+            ..Default::default()
+        };
+        assert_eq!(turn_done(&mut sh, &ok), None);
+        assert!(!sh.interrupted, "a stop silences only its own turn");
+        assert!(turn_done(&mut sh, &ok).is_some());
+
+        push_log(
+            &mut sh,
+            &mut json!({"type": "control_request", "request_id": "p",
+                        "request": {"subtype": "can_use_tool"}}),
+        );
+        assert_eq!(turn_done(&mut sh, &ok), None);
+        push_log(
+            &mut sh,
+            &mut json!({"type": "mandor_resolved", "request_id": "p", "behavior": "allow"}),
+        );
+        assert!(turn_done(&mut sh, &ok).is_some());
     }
 
     fn batch(sh: &mut Shared, events: &[Value]) {

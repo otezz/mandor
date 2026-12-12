@@ -223,8 +223,11 @@ pub async fn push_notify(
     title: String,
     body: String,
     session_id: Option<String>,
+    kind: crate::notifier::Kind,
 ) -> Result<(), String> {
-    let payload = serde_json::json!({ "title": title, "body": body, "sessionId": session_id });
+    let payload = serde_json::json!({
+        "title": title, "body": body, "sessionId": session_id, "kind": kind.as_str(),
+    });
     let bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || send_all(bytes))
         .await

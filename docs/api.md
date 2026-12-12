@@ -111,6 +111,13 @@ Use `clientId` as given to `/ws`, or `<clientId>:<anything>` for several views i
 
 Mandor works out each live session's status itself and pushes changes as `session-status`. A session becomes `needs-attention` when a turn ends or claude asks something, and stays so until any client acknowledges it with `ack_attention { id }`. Send that when the user opens the session, or while it is on screen (so not from a backgrounded app), and every client's dot clears. The desktop window rings its sound on the move into `needs-attention`; a client that wants its own alert does the same.
 
+### Notifications
+
+Mandor sends desktop notifications and Web Push itself (subscribe with `push_subscribe`). A push payload is `{ title, body, sessionId, kind }`; `sessionId` is null for approvals, and `kind` is `question` (a session asks something or rings its bell), `approval` or `done` (a chat turn finished). Muted sessions send nothing. Two settings (`settings_update`) change when they go out, both off by default:
+
+- `notifyTurnDone`: also notify when a chat turn finishes. The body is the first line of the reply, or `Stopped with an error`. Not sent when the user stopped the turn, or when a question is still open.
+- `pushWhileFocused`: push to devices even while the desktop window is focused. Desktop notifications still wait until it isn't.
+
 ## Chat sessions
 
 - `chat_snapshot { id }`: `{ init, events, busy }`. `init` is claude's `system/init` event (model, tools, slash commands). `events` is the recent log (capped), each with `seq` (rising per session) and `at` (ms since epoch). Render from this, then apply `chat-event`s with a higher `seq`. The log leaves out `stream_event`, `system/thinking_tokens` and `system/commands_changed`: they arrive only live, without `seq`. A logged reply to a `get_settings` control request keeps only `response.applied`; the live event has it all.
