@@ -338,14 +338,24 @@ fn trim_event(mut ev: Value) -> Value {
             }
         }
     }
+    // Token counts and thinking signatures are for the API, not for display.
+    if let Some(msg) = ev.pointer_mut("/message").and_then(Value::as_object_mut) {
+        msg.remove("usage");
+    }
     let blocks = ev
         .pointer_mut("/message/content")
         .and_then(Value::as_array_mut);
     for block in blocks.into_iter().flatten() {
         let kind = block.get("type").and_then(Value::as_str);
-        if kind == Some("image") {
+        let opaque = match kind {
+            Some("image") => "source",
+            Some("thinking") => "signature",
+            Some("redacted_thinking") => "data",
+            _ => "",
+        };
+        if !opaque.is_empty() {
             if let Some(b) = block.as_object_mut() {
-                b.remove("source");
+                b.remove(opaque);
             }
             continue;
         }
@@ -2062,6 +2072,24 @@ mod tests {
             ])
         );
         assert!(!out.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn trim_event_drops_usage_and_thinking_signatures() {
+        let ev = json!({"type": "assistant", "message": {
+            "id": "m1", "usage": {"input_tokens": 3, "output_tokens": 9},
+            "content": [
+                {"type": "thinking", "thinking": "hmm", "signature": "SIG"},
+                {"type": "redacted_thinking", "data": "OPAQUE"},
+                {"type": "text", "text": "hi"}]}});
+        let out = trim_event(ev);
+        assert_eq!(
+            out,
+            json!({"type": "assistant", "message": {"id": "m1", "content": [
+                {"type": "thinking", "thinking": "hmm"},
+                {"type": "redacted_thinking"},
+                {"type": "text", "text": "hi"}]}})
+        );
     }
 
     #[test]

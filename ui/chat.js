@@ -78,9 +78,19 @@ const ICONS = {
     '<path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>',
 };
 
+// Parsed once per name and cloned: a long conversation draws hundreds.
+const iconSvgs = new Map();
+
 function icon(name, cls = "chat-icon") {
+  let svg = iconSvgs.get(name);
+  if (!svg) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+    svg = tpl.content.firstChild;
+    iconSvgs.set(name, svg);
+  }
   const el = h("span", cls);
-  el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+  el.append(svg.cloneNode(true));
   return el;
 }
 
@@ -231,16 +241,30 @@ export function toolArg(name, input, cwd = "") {
   return v.split("\n")[0];
 }
 
+// toLocale*String builds a formatter per call, which dominated rendering a
+// long conversation.
+const timeFormat = new Intl.DateTimeFormat([], {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const dayFormat = new Intl.DateTimeFormat([], {
+  month: "short",
+  day: "numeric",
+});
+const yearDayFormat = new Intl.DateTimeFormat([], {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
 // When a message was sent or received: just the time today, the date added before.
 export function messageTime(ms, now = new Date()) {
   const d = new Date(ms);
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const time = timeFormat.format(d);
   if (d.toDateString() === now.toDateString()) return time;
-  const date = d.toLocaleDateString([], {
-    month: "short",
-    day: "numeric",
-    ...(d.getFullYear() !== now.getFullYear() && { year: "numeric" }),
-  });
+  const date = (
+    d.getFullYear() !== now.getFullYear() ? yearDayFormat : dayFormat
+  ).format(d);
   return `${date}, ${time}`;
 }
 
@@ -1298,6 +1322,18 @@ export class ChatView {
     this.waiting = new Set(waiting);
     this.lastReply = lastReply ? { text: lastReply, plain: null } : null;
     this.setBusy(busy);
+  }
+
+  // Back to dormant, keeping what the session list reads.
+  sleep() {
+    const { busy, lastSeq, lastReply } = this;
+    const waiting = [...this.perms]
+      .filter(([, card]) => !card.classList.contains("resolved"))
+      .map(([id]) => id);
+    this.reset();
+    this.dormant = true;
+    this.setStatus({ busy, seq: lastSeq, waiting });
+    this.lastReply = lastReply;
   }
 
   applySnapshot(snap) {

@@ -663,6 +663,21 @@ describe("ChatView", () => {
     expect(log().querySelector(".chat-md").innerHTML).toBe("<p>clean</p>");
   });
 
+  test("each tool card draws its own copy of a shared icon", () => {
+    view.applyEvents([
+      assistant("m", [
+        { type: "tool_use", id: "t1", name: "Read", input: {} },
+        { type: "tool_use", id: "t2", name: "Read", input: {} },
+      ]),
+    ]);
+    const eyes = [...log().querySelectorAll(".chat-tool svg")].filter((svg) =>
+      svg.querySelector("circle"),
+    );
+    expect(eyes).toHaveLength(2);
+    expect(eyes[0]).not.toBe(eyes[1]);
+    expect(eyes[1].isEqualNode(eyes[0])).toBe(true);
+  });
+
   test("tool card gets its result and an Edit shows a diff", () => {
     view.applyEvents([
       assistant("m", [
@@ -1018,6 +1033,35 @@ describe("ChatView", () => {
       expect(view.lastReplyText()).toBe("new");
       expect(view.lastSeq).toBe(9);
       expect(calls).toEqual([]);
+    });
+
+    test("a rendered view put to sleep keeps its status and draft, drops its messages", () => {
+      view.loadHistory(history);
+      for (const events of steps.slice(0, 6)) view.applyEvents(events);
+      view.input.value = "half typed";
+      const before = status(view);
+      const seq = view.lastSeq;
+      view.sleep();
+      expect(view.dormant).toBe(true);
+      expect(log().children.length).toBe(0);
+      expect(status(view)).toEqual(before);
+      expect(view.pendingPermissions()).toBe(1);
+      expect(view.lastSeq).toBe(seq);
+      expect(view.input.value).toBe("half typed");
+      view.applyEvents([
+        { ...ask("p9"), seq },
+        { type: "control_cancel_request", request_id: "p2" },
+        { type: "result", seq: seq + 1 },
+      ]);
+      expect(view.pendingPermissions()).toBe(0);
+      expect(view.busy).toBe(false);
+      expect(log().children.length).toBe(0);
+    });
+
+    test("an idle view put to sleep stays idle with no reply", () => {
+      view.sleep();
+      expect(status(view)).toEqual([false, 0, ""]);
+      expect(view.dormant).toBe(true);
     });
   });
 

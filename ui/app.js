@@ -2784,11 +2784,10 @@ async function syncChat(s) {
       view.dormant = true;
       view.setStatus(status);
     } else {
-      const history = await invoke("chat_history", {
-        id: s.id,
-        profileId: PROFILE_ID,
-      });
-      const snap = ended ? null : await invoke("chat_snapshot", { id: s.id });
+      const [history, snap] = await Promise.all([
+        invoke("chat_history", { id: s.id, profileId: PROFILE_ID }),
+        ended ? null : invoke("chat_snapshot", { id: s.id }),
+      ]);
       if (s.term !== view) return;
       view.reset();
       view.dormant = false;
@@ -2807,6 +2806,25 @@ async function syncChat(s) {
   // after the syncs start).
   if (view.dormant && s.term === view && visibleIds().includes(s.id))
     syncChat(s);
+}
+
+// A browser (often a phone) keeps only the most recently shown hidden chats
+// rendered; the rest go back to dormant and rebuild on show.
+const AWAKE_HIDDEN_CHATS = 5;
+let showCount = 0;
+function sleepHiddenChats(visible) {
+  const awake = [...sessions.values()].filter(
+    (s) =>
+      s.kind === "chat" &&
+      s.term &&
+      !s.term.dormant &&
+      !s.term.ended &&
+      !s.chatBuffer &&
+      !s.spawning &&
+      !visible.includes(s.id),
+  );
+  awake.sort((a, b) => (b.shownAt || 0) - (a.shownAt || 0));
+  for (const s of awake.slice(AWAKE_HIDDEN_CHATS)) s.term.sleep();
 }
 
 function attachTerminal(s) {
@@ -3066,7 +3084,7 @@ const inStartupGrace = () => Date.now() - APP_START_MS < STARTUP_GRACE_MS;
 // a PR git op). Refreshed when a turn ends, so a just-opened PR shows up soon.
 function refreshSessionPr(s) {
   if (!s || s.incognito) return; // no local transcript for these
-  invoke("session_pr", { id: s.id, cwd: s.cwd, profileId: PROFILE_ID })
+  return invoke("session_pr", { id: s.id, cwd: s.cwd, profileId: PROFILE_ID })
     .then((pr) => {
       if (JSON.stringify(pr ?? null) === JSON.stringify(s.pr ?? null)) return;
       s.pr = pr || null;
@@ -3370,11 +3388,13 @@ function renderView() {
     x.el.style.display = show ? "block" : "none";
     x.el.classList.toggle("pane-focused", split && sid === activeId);
     if (show) {
+      x.shownAt = ++showCount;
       const lbl = x.el.querySelector(".pane-label");
       if (lbl) lbl.textContent = x.name;
       if (x.term?.dormant && !x.chatBuffer && !x.spawning) syncChat(x);
     }
   }
+  if (IS_REMOTE) sleepHiddenChats(visible);
   // Reading each host's size after the display/grid change forces layout, so a
   // synchronous fit picks up the final pane dimensions.
   for (const sid of visible) {
@@ -3978,8 +3998,14 @@ async function restore() {
   refreshRecent();
   persist();
   // Refresh each session's PR badge from its transcript (persisted value may be
-  // stale, and cold-restored sessions have none yet).
-  for (const s of sessions.values()) refreshSessionPr(s);
+  // stale, and cold-restored sessions have none yet). A couple at a time: all at
+  // once queue the shown conversation's load behind them on a slow link.
+  const prQueue = [...sessions.values()];
+  const refreshPrs = async () => {
+    while (prQueue.length) await refreshSessionPr(prQueue.shift());
+  };
+  refreshPrs();
+  refreshPrs();
   // Reopen the session that was active last (whether live after a reload or cold
   // after a restart); otherwise prefer a live one, then the first non-suspended in
   // the list. Never auto-open a suspended session — that would re-spawn the claude
@@ -4128,7 +4154,16 @@ async function syncRemoteLiveState() {
     }
   }
 }
-if (IS_REMOTE && !POPOUT) setInterval(syncRemoteLiveState, 3000);
+// Not while hidden, where it only costs a phone data and battery; catch up as
+// soon as the page is shown again.
+if (IS_REMOTE && !POPOUT) {
+  setInterval(() => {
+    if (document.visibilityState !== "hidden") syncRemoteLiveState();
+  }, 3000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "hidden") syncRemoteLiveState();
+  });
+}
 
 // Pop-out window: render just the one session, reconnected to its running PTY.
 async function runPopout() {
