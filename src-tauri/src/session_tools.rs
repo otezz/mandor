@@ -680,18 +680,30 @@ async fn suspend(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, 
     ))
 }
 
+/// Stops the sessions and waits until they have exited (or a few seconds
+/// pass), so the store changes after them: a client that saw the store first
+/// would take a still-running session for one it doesn't list yet.
+async fn stop_and_wait(app: &AppHandle, ids: &[String]) {
+    if !ids.iter().any(|id| running(app, id)) {
+        return;
+    }
+    for id in ids {
+        stop(app, id);
+    }
+    let deadline = Instant::now() + STOP_WAIT_MAX;
+    while ids.iter().any(|id| running(app, id)) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(EXIT_SETTLE).await;
+}
+
 /// Stops a running session and marks it suspended, resumable later.
 pub(crate) async fn suspend_now(
     app: &AppHandle,
     profile: Option<String>,
     id: String,
 ) -> Result<(), String> {
-    stop(app, &id);
-    let deadline = Instant::now() + STOP_WAIT_MAX;
-    while running(app, &id) && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    tokio::time::sleep(EXIT_SETTLE).await;
+    stop_and_wait(app, std::slice::from_ref(&id)).await;
     let app = app.clone();
     blocking(move || {
         crate::store::update(&app, profile.as_deref().unwrap_or(""), |view| {
@@ -835,9 +847,7 @@ pub(crate) async fn close_now(
     profile: Option<String>,
     ids: Vec<String>,
 ) -> Result<(), String> {
-    for id in &ids {
-        stop(app, id);
-    }
+    stop_and_wait(app, &ids).await;
     let app = app.clone();
     blocking(move || {
         crate::store::update(&app, profile.as_deref().unwrap_or(""), |view| {
