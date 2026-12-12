@@ -5,6 +5,7 @@
 mod appicon;
 mod chat;
 mod client_api;
+mod client_store;
 mod mcp;
 mod notifier;
 mod pty;
@@ -1153,7 +1154,14 @@ fn main() {
             client_api::session_resume,
             client_api::session_suspend,
             client_api::session_close,
-            client_api::set_viewing
+            client_api::set_viewing,
+            client_store::session_update,
+            client_store::session_move,
+            client_store::group_create,
+            client_store::group_update,
+            client_store::group_move,
+            client_store::group_delete,
+            client_store::settings_update
         ])
         .build(tauri::generate_context!())
         .expect("error while building Mandor")

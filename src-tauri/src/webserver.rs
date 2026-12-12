@@ -348,6 +348,12 @@ fn opt_str(v: &Value, k: &str) -> Option<String> {
 fn req_str(v: &Value, k: &str) -> Result<String, String> {
     opt_str(v, k).ok_or_else(|| format!("missing field: {k}"))
 }
+fn req_map(v: &Value, k: &str) -> Result<serde_json::Map<String, Value>, String> {
+    v.get(k)
+        .and_then(Value::as_object)
+        .cloned()
+        .ok_or_else(|| format!("missing/invalid field: {k}"))
+}
 fn flag(v: &Value, k: &str) -> bool {
     v.get(k).and_then(Value::as_bool).unwrap_or(false)
 }
@@ -477,6 +483,68 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             .await?;
             Ok(Value::Null)
         }
+        "session_update" => to_value(
+            crate::client_store::session_update(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_str(&args, "id")?,
+                req_map(&args, "patch")?,
+            )
+            .await?,
+        ),
+        "session_move" => to_value(
+            crate::client_store::session_move(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_str(&args, "id")?,
+                opt_str(&args, "groupId"),
+                opt_str(&args, "beforeId"),
+            )
+            .await?,
+        ),
+        "group_create" => to_value(
+            crate::client_store::group_create(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                opt_str(&args, "name"),
+                opt_str(&args, "dir"),
+            )
+            .await?,
+        ),
+        "group_update" => to_value(
+            crate::client_store::group_update(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_str(&args, "id")?,
+                req_map(&args, "patch")?,
+            )
+            .await?,
+        ),
+        "group_move" => to_value(
+            crate::client_store::group_move(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_str(&args, "id")?,
+                opt_str(&args, "beforeId"),
+            )
+            .await?,
+        ),
+        "group_delete" => to_value(
+            crate::client_store::group_delete(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_str(&args, "id")?,
+            )
+            .await?,
+        ),
+        "settings_update" => to_value(
+            crate::client_store::settings_update(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_map(&args, "patch")?,
+            )
+            .await?,
+        ),
         "ack_attention" => {
             crate::runtime::ack_attention(app.clone(), req_str(&args, "id")?);
             Ok(Value::Null)

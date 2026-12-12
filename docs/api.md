@@ -135,9 +135,21 @@ Events are claude's stream-json messages (`system`, `assistant`, `user`, `result
 - `pending_approvals { profileId? }`: approvals still open (for a client that connected after the `approval-request`).
 - `approval_reply { id, approved }`: the first answer wins.
 
+## Sidebar edits
+
+Each is one small change, saved at once and sent to every client as `store-update`. A bad argument fails the whole call and changes nothing. All take `profileId?`.
+
+- `session_update { id, patch }`: `patch` holds any of `name` (non-empty), `groupId` (a group id, or `null` for ungrouped), `muted`, `noSuspend` (true or false).
+- `session_move { id, groupId?, beforeId? }`: into that group (none = ungrouped), just before session `beforeId` (which must be in that group), or else last in it.
+- `group_create { name?, dir? }`: returns the new group. A taken name gets a number (`Web 2`). `dir`: sessions started in this folder join the group.
+- `group_update { id, patch }`: any of `name`, `dir` (a folder or `null`), `model` (a model, `""` for claude's own default, `null` for the default model setting), `namePrefix`, `worktree`, `collapsed`.
+- `group_move { id, beforeId? }`: just before group `beforeId`, or else last.
+- `group_delete { id }`: its sessions stay, ungrouped.
+- `settings_update { patch }`: each key replaces that setting; keys not in `patch` stay. Setting names and values are the desktop window's (see `settings` in `get_store`).
+
 ## Store
 
-`get_store { profileId? }` returns the profile's saved state: `sessions`, `groups`, `settings`, `rev` and more. Prefer the `session_*` commands to change sessions. To change anything else, `save_store { profileId?, value, baseRev }` with the whole value, keeping fields you don't know, and `baseRev` the `rev` you read. If another client saved in between, it fails with `stale store`: reload and reapply.
+`get_store { profileId? }` returns the profile's saved state: `sessions`, `groups`, `settings`, `rev` and more. Change it with the `session_*`, `group_*` and `settings_update` commands. `save_store { profileId?, value, baseRev }` replaces the whole value and is what the desktop window uses; a client that calls it must keep fields it doesn't know and pass `baseRev`, the `rev` it read. If another client saved in between, it fails with `stale store`: reload and reapply.
 
 ## Other
 
