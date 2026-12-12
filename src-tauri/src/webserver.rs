@@ -338,10 +338,20 @@ async fn invoke_handler(
             Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
         }
     };
-    match dispatch(&app, &command, args).await {
-        Ok(v) => Json(v).into_response(),
-        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
-    }
+    let reply = match command.as_str() {
+        // Serialized as it is kept: through a Value, every logged event would be
+        // parsed back first.
+        "chat_snapshot" => match req_str(&args, "id") {
+            Ok(id) => chat::chat_snapshot(app.clone(), id)
+                .await
+                .map(|s| Json(s).into_response()),
+            Err(e) => Err(e),
+        },
+        _ => dispatch(&app, &command, args)
+            .await
+            .map(|v| Json(v).into_response()),
+    };
+    reply.unwrap_or_else(|e| (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response())
 }
 
 fn opt_str(v: &Value, k: &str) -> Option<String> {
@@ -632,7 +642,6 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             Ok(Value::Null)
         }
         "running_chats" => to_value(chat::running_chats(chat_state)),
-        "chat_snapshot" => to_value(chat::chat_snapshot(app.clone(), req_str(&args, "id")?).await?),
         "chat_location" => to_value(
             chat::chat_location(chat_state, req_str(&args, "id")?, req_str(&args, "cwd")?).await?,
         ),

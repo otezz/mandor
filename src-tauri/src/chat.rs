@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use serde_json::value::{to_raw_value, RawValue};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -78,11 +79,13 @@ struct ChatSession {
 /// State the batcher thread updates while the session map is not locked.
 #[derive(Default)]
 struct Shared {
-    log: VecDeque<Value>,
+    // Kept serialized: a snapshot then copies pointers, not event trees, and a
+    // serialized event takes a third of the memory of its Value.
+    log: VecDeque<Arc<RawValue>>,
     // Numbers logged events, so a client merging a snapshot with live events
     // can drop the ones it already has.
     seq: u64,
-    init: Option<Value>,
+    init: Option<Arc<RawValue>>,
     busy: bool,
     last_active: Option<Instant>,
     // Where claude actually runs: a `-w` session moves into its worktree.
@@ -213,8 +216,8 @@ pub struct RunningChat {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSnapshot {
-    init: Option<Value>,
-    events: Vec<Value>,
+    init: Option<Arc<RawValue>>,
+    events: Vec<Arc<RawValue>>,
     busy: bool,
 }
 
@@ -447,7 +450,9 @@ fn push_log(sh: &mut Shared, ev: &mut Value) {
         obj.insert("seq".to_string(), json!(sh.seq));
         obj.entry("at").or_insert_with(|| json!(now_ms()));
     }
-    sh.log.push_back(ev.clone());
+    if let Ok(raw) = to_raw_value(ev) {
+        sh.log.push_back(raw.into());
+    }
     if sh.log.len() > LOG_CAP {
         sh.log.pop_front();
     }
@@ -517,7 +522,7 @@ impl SessionRuntime for Shared {
     }
 
     fn text(&mut self, lines: usize) -> String {
-        log_text(self.log.iter(), lines)
+        log_text(parse_matching(self.log.iter(), &[""]).iter(), lines)
     }
 
     fn ack_attention(&mut self, _now: Instant) {
@@ -626,6 +631,17 @@ fn event_text(ev: &Value) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// The logged events whose JSON contains any of `needles`, parsed. The text
+/// check is far cheaper than the parse, so callers name what their events hold.
+fn parse_matching<'a>(
+    log: impl Iterator<Item = &'a Arc<RawValue>>,
+    needles: &[&str],
+) -> Vec<Value> {
+    log.filter(|raw| needles.iter().any(|n| raw.get().contains(n)))
+        .filter_map(|raw| serde_json::from_str(raw.get()).ok())
+        .collect()
+}
+
 /// The last `lines` lines of a chat's event log as plain text.
 fn log_text<'a>(log: impl Iterator<Item = &'a Value>, lines: usize) -> String {
     let all = log.filter_map(event_text).collect::<Vec<_>>().join("\n\n");
@@ -720,7 +736,10 @@ fn observe(sh: &mut Shared, ev: &Value) -> bool {
         "control_response" => {
             let rid = ev.pointer("/response/request_id").and_then(Value::as_str);
             if rid == Some(INIT_REQUEST_ID) {
-                sh.init = ev.pointer("/response/response").cloned();
+                sh.init = ev
+                    .pointer("/response/response")
+                    .and_then(|init| to_raw_value(init).ok())
+                    .map(Arc::from);
                 return false;
             }
         }
@@ -1499,15 +1518,19 @@ pub async fn chat_snapshot(app: AppHandle, id: String) -> Result<ChatSnapshot, S
     crate::session_tools::blocking(move || chat_snapshot_now(&app.state(), &id)).await
 }
 
-/// Blocking body of `chat_snapshot`: copies the whole event log.
+/// Blocking body of `chat_snapshot`.
 pub fn chat_snapshot_now(state: &ChatState, id: &str) -> Result<ChatSnapshot, String> {
     let shared = with_session(state, id, |s| Ok(s.shared.clone()))?;
     let sh = shared.lock().map_err(|e| e.to_string())?;
-    Ok(ChatSnapshot {
+    Ok(snapshot(&sh))
+}
+
+fn snapshot(sh: &Shared) -> ChatSnapshot {
+    ChatSnapshot {
         init: sh.init.clone(),
         events: sh.log.iter().cloned().collect(),
         busy: sh.busy,
-    })
+    }
 }
 
 #[derive(Serialize)]
@@ -1622,8 +1645,23 @@ fn last_reply<'a>(events: impl DoubleEndedIterator<Item = &'a Value>) -> Option<
     })
 }
 
+/// `last_reply` of the log, parsing only assistant messages from the newest back.
+fn last_logged_reply(log: &VecDeque<Arc<RawValue>>) -> Option<String> {
+    log.iter()
+        .rev()
+        .filter(|raw| raw.get().contains(r#""type":"assistant""#))
+        .find_map(|raw| last_reply([serde_json::from_str(raw.get()).ok()?].iter()))
+}
+
+/// What the logged events `waiting_permissions` reads contain.
+const PERMISSION_EVENTS: [&str; 3] = [
+    r#""subtype":"can_use_tool""#,
+    r#""type":"control_cancel_request""#,
+    r#""type":"mandor_resolved""#,
+];
+
 /// Permission requests in `log` that are still unanswered, oldest first.
-fn waiting_permissions(log: &VecDeque<Value>) -> Vec<String> {
+fn waiting_permissions(log: &[Value]) -> Vec<String> {
     let mut waiting: Vec<String> = Vec::new();
     for ev in log {
         let Some(id) = ev.get("request_id").and_then(Value::as_str) else {
@@ -1656,8 +1694,8 @@ pub async fn chat_status(
         let status = ChatStatus {
             busy: sh.busy,
             seq: sh.seq,
-            waiting: waiting_permissions(&sh.log),
-            last_reply: last_reply(sh.log.iter()),
+            waiting: waiting_permissions(&parse_matching(sh.log.iter(), &PERMISSION_EVENTS)),
+            last_reply: last_logged_reply(&sh.log),
         };
         Ok((status, s.history_offset))
     })?;
@@ -2049,7 +2087,67 @@ mod tests {
             push_log(&mut sh, &mut json!({"type": "x"}));
         }
         assert_eq!(sh.log.len(), LOG_CAP);
-        assert_eq!(sh.log.back().unwrap()["seq"], LOG_CAP as u64 + 3);
+        let last: Value = serde_json::from_str(sh.log.back().unwrap().get()).unwrap();
+        assert_eq!(last["seq"], LOG_CAP as u64 + 3);
+    }
+
+    #[test]
+    fn status_reads_the_serialized_log() {
+        let mut sh = Shared::default();
+        let reply = |text: &str| json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}});
+        for mut ev in [
+            reply("first"),
+            json!({"type": "control_request", "request_id": "a",
+                   "request": {"subtype": "can_use_tool"}}),
+            json!({"type": "control_request", "request_id": "b",
+                   "request": {"subtype": "can_use_tool"}}),
+            json!({"type": "control_request", "request_id": "c",
+                   "request": {"subtype": "can_use_tool"}}),
+            json!({"type": "mandor_resolved", "request_id": "a", "behavior": "allow"}),
+            json!({"type": "control_cancel_request", "request_id": "c"}),
+            json!({"type": "control_response", "response": {"request_id": "s"}}),
+            reply("newest"),
+            json!({"type": "user", "message": {"content": "a quoted \"type\":\"assistant\""}}),
+            json!({"type": "assistant", "parent_tool_use_id": "t",
+                   "message": {"content": "inside a tool"}}),
+        ] {
+            push_log(&mut sh, &mut ev);
+        }
+        assert_eq!(last_logged_reply(&sh.log).as_deref(), Some("newest"));
+        let asks = parse_matching(sh.log.iter(), &PERMISSION_EVENTS);
+        assert_eq!(asks.len(), 5, "the control_response is not parsed");
+        assert_eq!(waiting_permissions(&asks), ["b"]);
+        assert_eq!(parse_matching(sh.log.iter(), &[""]).len(), 10);
+        assert_eq!(last_logged_reply(&VecDeque::new()), None);
+    }
+
+    #[test]
+    fn a_snapshot_serializes_like_the_events_it_logged() {
+        let mut sh = Shared::default();
+        assert_eq!(
+            serde_json::to_value(snapshot(&sh)).unwrap(),
+            json!({"init": null, "events": [], "busy": false})
+        );
+        observe(
+            &mut sh,
+            &json!({"type": "control_response", "response": {
+                "request_id": INIT_REQUEST_ID, "response": {"model": "m", "commands": ["a"]}}}),
+        );
+        let mut logged = Vec::new();
+        for mut ev in [
+            json!({"type": "assistant", "message": {"content": "hi \u{e9}\n\"q\""}}),
+            json!({"type": "result", "at": 7}),
+        ] {
+            push_log(&mut sh, &mut ev);
+            logged.push(ev);
+        }
+        sh.busy = true;
+        let wire: Value =
+            serde_json::from_str(&serde_json::to_string(&snapshot(&sh)).unwrap()).unwrap();
+        assert_eq!(
+            wire,
+            json!({"init": {"model": "m", "commands": ["a"]}, "events": logged, "busy": true})
+        );
     }
 
     #[test]
@@ -2066,7 +2164,10 @@ mod tests {
         let init = json!({"type": "control_response", "response": {
             "request_id": INIT_REQUEST_ID, "response": {"commands": []}}});
         assert!(!observe(&mut sh, &init));
-        assert_eq!(sh.init, Some(json!({"commands": []})));
+        assert_eq!(
+            sh.init.as_ref().map(|i| i.get()),
+            Some(r#"{"commands":[]}"#)
+        );
         let other = json!({"type": "control_response", "response": {"request_id": "x"}});
         assert!(observe(&mut sh, &other));
     }
@@ -2281,7 +2382,7 @@ mod tests {
             json!({"type": "control_request", "request_id": id,
                    "request": {"subtype": subtype}})
         };
-        let log: VecDeque<Value> = [
+        let log = [
             ask("a", "can_use_tool"),
             ask("b", "can_use_tool"),
             ask("c", "can_use_tool"),
@@ -2289,8 +2390,7 @@ mod tests {
             ask("a", "can_use_tool"),
             json!({"type": "mandor_resolved", "request_id": "a", "behavior": "allow"}),
             json!({"type": "control_cancel_request", "request_id": "c"}),
-        ]
-        .into();
+        ];
         assert_eq!(waiting_permissions(&log), ["b"]);
     }
 
