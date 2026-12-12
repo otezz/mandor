@@ -99,6 +99,8 @@ struct Shared {
     next_queued_id: u64,
     // The full images of queued messages, by uuid, so Edit can put them back.
     queued_images: HashMap<String, Vec<ChatImage>>,
+    // Pending get_settings requests: their replies are logged with only `applied`.
+    settings_requests: HashSet<String>,
 }
 
 type Sessions = Arc<Mutex<HashMap<String, ChatSession>>>;
@@ -499,12 +501,34 @@ fn push_log(sh: &mut Shared, ev: &mut Value) {
         obj.insert("seq".to_string(), json!(sh.seq));
         obj.entry("at").or_insert_with(|| json!(now_ms()));
     }
-    if let Ok(raw) = to_raw_value(ev) {
+    let raw = match trimmed_settings_reply(sh, ev) {
+        Some(trimmed) => to_raw_value(&trimmed),
+        None => to_raw_value(ev),
+    };
+    if let Ok(raw) = raw {
         sh.log.push_back(raw.into());
     }
     if sh.log.len() > LOG_CAP {
         sh.log.pop_front();
     }
+}
+
+/// A get_settings reply carries every settings source and the merged result
+/// (tens of KB); clients read only `applied`, so the log keeps just that.
+fn trimmed_settings_reply(sh: &mut Shared, ev: &Value) -> Option<Value> {
+    if ev.get("type").and_then(Value::as_str) != Some("control_response") {
+        return None;
+    }
+    let rid = ev.pointer("/response/request_id").and_then(Value::as_str)?;
+    if !sh.settings_requests.remove(rid) {
+        return None;
+    }
+    let mut trimmed = ev.clone();
+    trimmed
+        .pointer_mut("/response/response")?
+        .as_object_mut()?
+        .retain(|k, _| k == "applied");
+    Some(trimmed)
 }
 
 /// A finished turn or a permission prompt is what the terminal bell marks.
@@ -793,12 +817,17 @@ fn observe(sh: &mut Shared, ev: &Value) -> bool {
             }
         }
         "result" => sh.busy = false,
-        "system" if ev.get("subtype").and_then(Value::as_str) == Some("init") => {
-            sh.busy = true;
-            if let Some(cwd) = ev.get("cwd").and_then(Value::as_str) {
-                sh.cwd = Some(cwd.to_string());
+        "system" => match ev.get("subtype").and_then(Value::as_str) {
+            Some("init") => {
+                sh.busy = true;
+                if let Some(cwd) = ev.get("cwd").and_then(Value::as_str) {
+                    sh.cwd = Some(cwd.to_string());
+                }
             }
-        }
+            // Live-only: nothing renders them from a snapshot.
+            Some("thinking_tokens" | "commands_changed") => return false,
+            _ => {}
+        },
         _ => {}
     }
     true
@@ -1474,11 +1503,23 @@ pub async fn chat_control(app: AppHandle, id: String, request: Value) -> Result<
 /// Blocking body of `chat_control`.
 pub fn chat_control_now(state: &ChatState, id: &str, request: Value) -> Result<String, String> {
     let request_id = format!("mandor_{}", &crate::mcp::new_key()[..12]);
-    let stdin = with_session(state, id, |s| Ok(s.stdin.clone()))?;
-    write_to(
+    let (stdin, shared) = with_session(state, id, |s| Ok((s.stdin.clone(), s.shared.clone())))?;
+    let settings = request.get("subtype").and_then(Value::as_str) == Some("get_settings");
+    if settings {
+        if let Ok(mut sh) = shared.lock() {
+            sh.settings_requests.insert(request_id.clone());
+        }
+    }
+    let written = write_to(
         &stdin,
         &json!({"type": "control_request", "request_id": request_id, "request": request}),
-    )?;
+    );
+    if written.is_err() && settings {
+        if let Ok(mut sh) = shared.lock() {
+            sh.settings_requests.remove(&request_id);
+        }
+    }
+    written?;
     Ok(request_id)
 }
 
@@ -2237,6 +2278,65 @@ mod tests {
         );
         let other = json!({"type": "control_response", "response": {"request_id": "x"}});
         assert!(observe(&mut sh, &other));
+    }
+
+    #[test]
+    fn token_and_command_updates_stay_live_only_and_take_no_seq() {
+        let mut sh = Shared::default();
+        for subtype in ["thinking_tokens", "commands_changed"] {
+            let ev = json!({"type": "system", "subtype": subtype, "commands": ["a"]});
+            assert!(!observe(&mut sh, &ev), "{subtype}");
+        }
+        assert!(observe(
+            &mut sh,
+            &json!({"type": "system", "subtype": "status"})
+        ));
+        assert!(sh.log.is_empty());
+        assert_eq!(sh.seq, 0);
+    }
+
+    #[test]
+    fn settings_replies_are_logged_with_only_applied() {
+        let mut sh = Shared::default();
+        sh.settings_requests.insert("mandor_s".to_string());
+        let reply = |rid: &str| {
+            json!({"type": "control_response", "response": {
+                "subtype": "success", "request_id": rid, "response": {
+                    "applied": {"effort": "high"},
+                    "effective": {"big": "x".repeat(1000)},
+                    "sources": [{"big": "y".repeat(1000)}],
+                    "served_settings_state": {}}}})
+        };
+        let mut live = reply("mandor_s");
+        assert!(observe(&mut sh, &live));
+        push_log(&mut sh, &mut live);
+        assert!(live.pointer("/response/response/sources").is_some());
+        let logged: Value = serde_json::from_str(sh.log[0].get()).unwrap();
+        assert_eq!(
+            logged,
+            json!({"type": "control_response", "seq": 1, "at": live["at"], "response": {
+                "subtype": "success", "request_id": "mandor_s",
+                "response": {"applied": {"effort": "high"}}}})
+        );
+        assert!(sh.settings_requests.is_empty());
+
+        let mut again = reply("mandor_s");
+        push_log(&mut sh, &mut again);
+        let mut unrelated = reply("mandor_other");
+        push_log(&mut sh, &mut unrelated);
+        for (raw, ev) in sh.log.iter().skip(1).zip([&again, &unrelated]) {
+            assert_eq!(serde_json::from_str::<Value>(raw.get()).unwrap(), *ev);
+        }
+
+        sh.settings_requests.insert("mandor_err".to_string());
+        let mut error = json!({"type": "control_response", "response": {
+            "subtype": "error", "request_id": "mandor_err", "error": "nope"}});
+        push_log(&mut sh, &mut error);
+        assert_eq!(
+            serde_json::from_str::<Value>(sh.log[3].get()).unwrap(),
+            error
+        );
+        assert!(sh.settings_requests.is_empty());
     }
 
     fn batch(sh: &mut Shared, events: &[Value]) {
