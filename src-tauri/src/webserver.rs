@@ -653,6 +653,15 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             )
             .await?,
         ),
+        "chat_image" => to_value(
+            chat::chat_image(
+                req_str(&args, "id")?,
+                opt_str(&args, "toolUseId"),
+                opt_str(&args, "path"),
+                opt_str(&args, "profileId"),
+            )
+            .await?,
+        ),
         "chat_status" => to_value(
             chat::chat_status(
                 chat_state,

@@ -123,6 +123,7 @@ Mandor sends desktop notifications and Web Push itself (subscribe with `push_sub
 
 - `chat_snapshot { id }`: `{ init, events, busy }`. `init` is claude's `system/init` event (model, tools, slash commands). `events` is the recent log (capped), each with `seq` (rising per session) and `at` (ms since epoch). Render from this, then apply `chat-event`s with a higher `seq`. The log leaves out `stream_event`, `system/thinking_tokens` and `system/commands_changed`: they arrive only live, without `seq`. A reply to a `get_settings` control request keeps only `response.applied`. A `stream_event` keeps only `type`, `event` and a non-null `parent_tool_use_id`, without token `usage` or thinking `signature`.
 - `chat_history { id, profileId? }`: older events from the transcript, before what the snapshot holds.
+- `chat_image { id, toolUseId?, path?, profileId? }`: `{ mediaType, data }` (base64) or `null`. Events carry a tool result's image as a bare `{ "type": "image" }`; fetch it by its `toolUseId`. With `path` instead, the image the latest `Read` of that exact path returned, for a reply that embeds `![...](/local/path.png)`. Both read only the session's transcript, never the disk.
 - `chat_status { id, profileId? }`: `{ busy, seq, waiting, lastReply }`, a cheap poll.
 - `chat_send { id, text, images? }`: sends a user message. While claude is busy it queues.
 - `chat_bash { id, command }`: runs a shell command in the session, as `!` does in the CLI.

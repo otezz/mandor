@@ -1133,6 +1133,7 @@ fn main() {
             chat::running_chats,
             chat::chat_snapshot,
             chat::chat_history,
+            chat::chat_image,
             chat::chat_status,
             chat::chat_location,
             set_claude_path,

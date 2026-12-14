@@ -396,9 +396,10 @@ fn trim_event(mut ev: Value) -> Value {
                     if let Some(Value::String(s)) = part.get_mut("text") {
                         truncate_str(s, TOOL_RESULT_CAP);
                     }
-                    // Inline images would bloat every snapshot; show a placeholder.
+                    // Inline images would bloat every snapshot; clients fetch
+                    // one when shown, with `chat_image`.
                     if part.get("type").and_then(Value::as_str) == Some("image") {
-                        *part = json!({"type": "text", "text": "[image]"});
+                        *part = json!({"type": "image"});
                     }
                 }
             }
@@ -1778,6 +1779,115 @@ pub async fn chat_history(
     .map_err(|e| e.to_string())
 }
 
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptImage {
+    media_type: String,
+    data: String,
+}
+
+/// Which image of a transcript `chat_image` wants.
+enum ImageOf<'a> {
+    /// The one a tool result returned.
+    ToolUse(&'a str),
+    /// The one the latest Read of this path returned.
+    ReadOf(&'a str),
+}
+
+/// An image from the session's own transcript, by the tool call that returned
+/// it or by the path a Read was given. Never read from disk: a path written in
+/// a reply only reaches an image the session was already shown.
+#[tauri::command]
+pub async fn chat_image(
+    id: String,
+    tool_use_id: Option<String>,
+    path: Option<String>,
+    profile_id: Option<String>,
+) -> Result<Option<TranscriptImage>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let want = match (&tool_use_id, &path) {
+            (Some(t), _) => ImageOf::ToolUse(t),
+            (None, Some(p)) => ImageOf::ReadOf(p),
+            (None, None) => return None,
+        };
+        let transcript = crate::sessions::find_transcript(&id, profile_id.as_deref())?;
+        transcript_image(&transcript, want)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+const IMAGE_MEDIA_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+fn transcript_image(path: &Path, want: ImageOf) -> Option<TranscriptImage> {
+    let file = std::fs::File::open(path).ok()?;
+    let contains = |line: &[u8], needle: &[u8]| line.windows(needle.len()).any(|w| w == needle);
+    let mut reads = HashSet::new();
+    let mut found = None;
+    for line in BufReader::new(file).split(b'\n') {
+        let Ok(line) = line else { break };
+        let read_call = matches!(want, ImageOf::ReadOf(_)) && contains(&line, b"\"Read\"");
+        if !read_call && !contains(&line, b"\"type\":\"image\"") {
+            continue;
+        }
+        let Ok(entry) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        let blocks = entry.pointer("/message/content").and_then(Value::as_array);
+        for block in blocks.into_iter().flatten() {
+            match block.get("type").and_then(Value::as_str) {
+                Some("tool_use") => {
+                    let ImageOf::ReadOf(want_path) = want else {
+                        continue;
+                    };
+                    let is_read = block.get("name").and_then(Value::as_str) == Some("Read");
+                    let file_path = block.pointer("/input/file_path").and_then(Value::as_str);
+                    if let (true, Some(Value::String(id))) =
+                        (is_read && file_path == Some(want_path), block.get("id"))
+                    {
+                        reads.insert(id.clone());
+                    }
+                }
+                Some("tool_result") => {
+                    let Some(rid) = block.get("tool_use_id").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let wanted = match want {
+                        ImageOf::ToolUse(t) => rid == t,
+                        ImageOf::ReadOf(_) => reads.contains(rid),
+                    };
+                    if !wanted {
+                        continue;
+                    }
+                    if let Some(image) = first_image(block.get("content")) {
+                        if matches!(want, ImageOf::ToolUse(_)) {
+                            return Some(image);
+                        }
+                        found = Some(image);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+fn first_image(content: Option<&Value>) -> Option<TranscriptImage> {
+    content?.as_array()?.iter().find_map(|part| {
+        let source = part.get("source")?;
+        let media_type = source.get("media_type")?.as_str()?;
+        let data = source.get("data")?.as_str()?;
+        (part.get("type")?.as_str()? == "image"
+            && source.get("type")?.as_str()? == "base64"
+            && IMAGE_MEDIA_TYPES.contains(&media_type))
+        .then(|| TranscriptImage {
+            media_type: media_type.to_string(),
+            data: data.to_string(),
+        })
+    })
+}
+
 /// What the session list shows of a session, for a client that isn't
 /// showing its conversation: a fraction of the history plus snapshot.
 #[derive(Serialize)]
@@ -2236,8 +2346,8 @@ mod tests {
             "short"
         );
         assert_eq!(
-            out.pointer("/message/content/1/content/1/text").unwrap(),
-            "[image]"
+            out.pointer("/message/content/1/content/1").unwrap(),
+            &json!({"type": "image"})
         );
         let text = out.pointer("/message/content/2/text").unwrap();
         assert_eq!(text.as_str().unwrap().len(), big.len());
@@ -2370,6 +2480,48 @@ mod tests {
         ));
         assert!(sh.log.is_empty());
         assert_eq!(sh.seq, 0);
+    }
+
+    #[test]
+    fn transcript_images_come_only_from_tool_results() {
+        let call = |id: &str, name: &str, input: Value| {
+            json!({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": id, "name": name, "input": input}]}})
+        };
+        let result = |id: &str, media_type: &str, data: &str| {
+            json!({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id, "content": [
+                    {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}}]}]}})
+        };
+        let read = |path: &str| json!({"file_path": path});
+        let lines = [
+            call("t1", "Read", read("/tmp/a.png")),
+            result("t1", "image/png", "AAA"),
+            call("t2", "Bash", json!({"command": "cat /tmp/b.png"})),
+            result("t2", "image/png", "BASH"),
+            call("t3", "Read", read("/tmp/a.png")),
+            result("t3", "image/png", "BBB"),
+            call("t4", "Read", read("/tmp/c.svg")),
+            result("t4", "image/svg+xml", "SVG"),
+        ];
+        let path = std::env::temp_dir().join(format!("mandor-images-{}.jsonl", std::process::id()));
+        let body: Vec<String> = lines.iter().map(Value::to_string).collect();
+        std::fs::write(&path, body.join("\n") + "\n").unwrap();
+        let data = |want| transcript_image(&path, want).map(|i| i.data);
+
+        assert_eq!(data(ImageOf::ToolUse("t1")).as_deref(), Some("AAA"));
+        assert_eq!(data(ImageOf::ReadOf("/tmp/a.png")).as_deref(), Some("BBB"));
+        // Only a Read's own path counts, not one a command mentions.
+        assert_eq!(data(ImageOf::ReadOf("/tmp/b.png")), None);
+        assert_eq!(data(ImageOf::ReadOf("/etc/hosts")), None);
+        assert_eq!(data(ImageOf::ToolUse("t2")).as_deref(), Some("BASH"));
+        assert_eq!(data(ImageOf::ReadOf("/tmp/c.svg")), None);
+        assert_eq!(data(ImageOf::ToolUse("missing")), None);
+        assert_eq!(
+            transcript_image(&path, ImageOf::ToolUse("t3")).map(|i| i.media_type),
+            Some("image/png".to_string())
+        );
+        std::fs::remove_file(&path).ok();
     }
 
     #[test]

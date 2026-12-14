@@ -2766,6 +2766,8 @@ function attachChat(s) {
             }
           },
       uploadFiles: (files) => uploadAndInsert(files, s.id),
+      image: (query) =>
+        invoke("chat_image", { id: s.id, profileId: PROFILE_ID, ...query }),
     },
   });
   s.fit = { fit() {} };

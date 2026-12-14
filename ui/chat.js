@@ -108,7 +108,26 @@ export function toolIcon(name) {
 }
 
 function markdown(text) {
-  return DOMPurify.sanitize(marked.parse(text || "", { gfm: true }));
+  DOMPurify.addHook("afterSanitizeAttributes", markLocalImage);
+  try {
+    return DOMPurify.sanitize(marked.parse(text || "", { gfm: true }));
+  } finally {
+    DOMPurify.removeHook("afterSanitizeAttributes", markLocalImage);
+  }
+}
+
+// A local file path can't load in the page (it would resolve against Mandor's
+// own origin), so its image is looked up in the session's transcript instead.
+export function markLocalImage(node) {
+  if (node.nodeName !== "IMG") return;
+  let src = node.getAttribute("src") || "";
+  if (/^file:\/\//i.test(src)) src = src.slice("file://".length);
+  else if (!src.startsWith("/") || src.startsWith("//")) return;
+  try {
+    src = decodeURI(src);
+  } catch {}
+  node.removeAttribute("src");
+  node.setAttribute("data-local-src", src);
 }
 
 // Slash commands matching q, best first: name prefix, then a word in the name
@@ -662,7 +681,7 @@ class ChatPicker {
 export class ChatView {
   // hooks: { send(text, images), interrupt(), answer(requestId, response),
   //          control(request), queuedImages(uuid), openUrl(url),
-  //          pickFiles(), uploadFiles(files) }
+  //          pickFiles(), uploadFiles(files), image({ toolUseId } | { path }) }
   constructor(el, { cwd = "", model = "", hooks }) {
     this.cwd = cwd;
     this.hooks = hooks;
@@ -673,6 +692,8 @@ export class ChatView {
     this.models = [];
     this.usage = { ctx: null, windows: {} };
     this.fullImages = new Map();
+    this.images = new Map(); // transcript image key -> Promise<image | null>
+    this.imageObserver = null;
     this.sent = [];
     this.sentIndex = -1;
     this.attachments = [];
@@ -1144,6 +1165,7 @@ export class ChatView {
 
   dispose() {
     this.resizeObserver?.disconnect();
+    this.imageObserver?.disconnect();
     clearInterval(this.timer);
     clearTimeout(this.renderTimer);
     this.modePicker.close();
@@ -1584,6 +1606,49 @@ export class ChatView {
   setMarkdown(el, text) {
     el.innerHTML = markdown(text);
     for (const pre of el.querySelectorAll("pre")) this.copyable(pre, true);
+    for (const img of el.querySelectorAll("img[data-local-src]"))
+      img.replaceWith(this.imageSlot({ path: img.dataset.localSrc }));
+  }
+
+  // A placeholder for an image kept in the transcript, filled in once it
+  // scrolls into view: a long chat may hold many, each fetched separately.
+  imageSlot(query) {
+    const slot = h("span", "chat-thumb chat-thumb-none", "Image");
+    if (query.path) slot.title = query.path;
+    slot.imageQuery = query;
+    this.imageObserver ??= new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (!e.isIntersecting) continue;
+          this.imageObserver.unobserve(e.target);
+          this.loadImage(e.target);
+        }
+      },
+      { root: this.scroller, rootMargin: "200px" },
+    );
+    this.imageObserver.observe(slot);
+    return slot;
+  }
+
+  async loadImage(slot) {
+    const q = slot.imageQuery;
+    const key = q.toolUseId ? `tool:${q.toolUseId}` : `path:${q.path}`;
+    if (!this.images.has(key))
+      this.images.set(
+        key,
+        Promise.resolve(this.hooks.image?.(q)).catch(() => null),
+      );
+    const image = await this.images.get(key);
+    if (!image) {
+      slot.textContent = q.path
+        ? `Image not available: ${q.path}`
+        : "Image not available";
+      return;
+    }
+    const img = h("img", "chat-thumb");
+    img.src = `data:${image.mediaType};base64,${image.data}`;
+    img.alt = q.path ? q.path.split("/").pop() : "Image";
+    slot.replaceWith(img);
   }
 
   bashOutput(ev) {
@@ -2009,12 +2074,20 @@ export class ChatView {
   toolResult(block) {
     const tool = this.tools.get(block.tool_use_id);
     if (!tool) return;
-    const text = toolResultText(block.content);
+    const parts = Array.isArray(block.content) ? block.content : null;
+    const hasImage = parts?.some((p) => p.type === "image");
+    const text = toolResultText(
+      hasImage ? parts.filter((p) => p.type !== "image") : block.content,
+    );
     tool.card.classList.remove("pending");
     tool.card.classList.add(block.is_error ? "error" : "done");
     if (text.trim()) {
       tool.result.textContent = text;
       tool.result.hidden = false;
+    }
+    if (hasImage && !tool.image) {
+      tool.image = this.imageSlot({ toolUseId: block.tool_use_id });
+      tool.result.before(tool.image);
     }
   }
 

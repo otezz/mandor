@@ -11,6 +11,7 @@ const {
   imageTypeForPath,
   isImageFile,
   lineDiff,
+  markLocalImage,
   messageTime,
   matchCommands,
   peerMessage,
@@ -324,11 +325,36 @@ describe("questionText", () => {
   });
 });
 
+describe("markLocalImage", () => {
+  const mark = (src, tag = "img") => {
+    const el = document.createElement(tag);
+    el.setAttribute("src", src);
+    markLocalImage(el);
+    return [el.getAttribute("src"), el.dataset.localSrc];
+  };
+
+  test("moves a local path out of src, decoded", () => {
+    expect(mark("/tmp/a%20b.png")).toEqual([null, "/tmp/a b.png"]);
+    expect(mark("file:///tmp/x.png")).toEqual([null, "/tmp/x.png"]);
+  });
+
+  test("leaves web, protocol-relative, relative and non-image sources", () => {
+    expect(mark("https://x.test/y.png")).toEqual([
+      "https://x.test/y.png",
+      undefined,
+    ]);
+    expect(mark("//cdn.test/y.png")).toEqual(["//cdn.test/y.png", undefined]);
+    expect(mark("y.png")).toEqual(["y.png", undefined]);
+    expect(mark("/tmp/a.png", "iframe")).toEqual(["/tmp/a.png", undefined]);
+  });
+});
+
 describe("ChatView", () => {
   let host;
   let view;
   let calls;
   let queuedImages = [];
+  let images = {};
 
   beforeAll(() => {
     host = document.createElement("div");
@@ -353,6 +379,10 @@ describe("ChatView", () => {
         },
         openUrl: (u) => calls.push(["open", u]),
         copy: (t) => calls.push(["copy", t]),
+        image: async (q) => {
+          calls.push(["image", q]);
+          return images[q.toolUseId || q.path] ?? null;
+        },
       },
     });
   });
@@ -661,6 +691,52 @@ describe("ChatView", () => {
     }
     expect(seen).toEqual(["<p><strong>x</strong></p>\n"]);
     expect(log().querySelector(".chat-md").innerHTML).toBe("<p>clean</p>");
+  });
+
+  test("a tool result's image loads from the transcript in place", async () => {
+    images = { t1: { mediaType: "image/png", data: "QUJD" } };
+    view.applyEvents([
+      assistant("m", [{ type: "tool_use", id: "t1", name: "Read", input: {} }]),
+      {
+        type: "user",
+        message: {
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "t1",
+              content: [{ type: "text", text: "read" }, { type: "image" }],
+            },
+          ],
+        },
+      },
+    ]);
+    const card = log().querySelector(".chat-tool");
+    expect(card.querySelector(".chat-tool-result").textContent).toBe("read");
+    const slot = card.querySelector(".chat-thumb-none");
+    await view.loadImage(slot);
+    expect(calls).toContainEqual(["image", { toolUseId: "t1" }]);
+    expect(card.querySelector("img.chat-thumb").getAttribute("src")).toBe(
+      "data:image/png;base64,QUJD",
+    );
+  });
+
+  test("a markdown image at a local path loads once, or says it can't", async () => {
+    images = {};
+    const real = DOMPurify.sanitize;
+    DOMPurify.sanitize = () => '<p><img data-local-src="/tmp/gone.png"></p>';
+    try {
+      view.applyEvents([assistant("m", [{ type: "text", text: "x" }])]);
+    } finally {
+      DOMPurify.sanitize = real;
+    }
+    const slot = log().querySelector(".chat-md .chat-thumb-none");
+    expect(slot.title).toBe("/tmp/gone.png");
+    await view.loadImage(slot);
+    await view.loadImage(view.imageSlot({ path: "/tmp/gone.png" }));
+    expect(slot.textContent).toBe("Image not available: /tmp/gone.png");
+    expect(calls.filter((c) => c[0] === "image")).toEqual([
+      ["image", { path: "/tmp/gone.png" }],
+    ]);
   });
 
   test("each tool card draws its own copy of a shared icon", () => {
