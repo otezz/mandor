@@ -69,7 +69,7 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
   "sessions": [{
     "id": "...", "name": "...", "cwd": "...", "kind": "chat", "groupId": "...",
     "suspended": false, "status": "idle", "live": true, "waiting": false, "idleMs": 61000,
-    "noSuspend": false, "muted": false, "wantRemote": false, "wantYolo": false
+    "lastActiveAt": 1797237825000, "noSuspend": false, "muted": false, "wantRemote": false, "wantYolo": false
   }]
 }
 ```
@@ -78,6 +78,7 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 - `status`: `working`, `idle`, `needs-attention`, `suspended`, `exited`, `not-running`.
 - `live`: claude is running. `waiting`: it is blocked on a prompt only the user can answer.
 - `idleMs`: time since the session last did anything, while live; else `null`.
+- `lastActiveAt`: epoch ms of the session's last activity, from `idleMs` while live, else when its transcript was last written; `null` if it has no transcript.
 - `kind` is what runs now when live, else what the record says.
 - Records may carry fields not listed here; ignore what you don't know.
 

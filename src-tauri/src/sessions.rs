@@ -134,13 +134,16 @@ pub async fn session_mtimes(
     ids: Vec<String>,
     profile_id: Option<String>,
 ) -> Result<HashMap<String, u64>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        projects_dir(profile_id.as_deref())
-            .map(|dir| transcript_mtimes(&dir, &ids))
-            .unwrap_or_default()
-    })
-    .await
-    .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || mtimes_for(&ids, profile_id.as_deref()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Blocking body of `session_mtimes`.
+pub(crate) fn mtimes_for(ids: &[String], profile_id: Option<&str>) -> HashMap<String, u64> {
+    projects_dir(profile_id)
+        .map(|dir| transcript_mtimes(&dir, ids))
+        .unwrap_or_default()
 }
 
 fn transcript_mtimes(projects: &Path, ids: &[String]) -> HashMap<String, u64> {

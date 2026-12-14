@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -39,6 +39,25 @@ pub async fn session_list(app: AppHandle, profile_id: Option<String>) -> Result<
 fn list(app: &AppHandle, profile: Option<&str>) -> Value {
     let snap = snapshot_now(app, profile);
     let store = crate::store::read(&app.state(), profile.unwrap_or(""));
+    let idle: HashMap<&str, Duration> = snap
+        .entries
+        .iter()
+        .filter_map(|e| Some((e.id.as_str(), idle_for(app, &e.id)?)))
+        .collect();
+    let stopped: Vec<String> = snap
+        .entries
+        .iter()
+        .filter(|e| !idle.contains_key(e.id.as_str()))
+        .map(|e| e.id.clone())
+        .collect();
+    let mtimes = if stopped.is_empty() {
+        HashMap::new()
+    } else {
+        crate::sessions::mtimes_for(&stopped, profile)
+    };
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
     let sessions: Vec<Value> = snap
         .entries
         .iter()
@@ -67,9 +86,11 @@ fn list(app: &AppHandle, profile: Option<&str>) -> Value {
             obj.insert("status".into(), json!(e.status));
             obj.insert("live".into(), json!(e.live.is_some()));
             obj.insert("waiting".into(), json!(waiting));
+            let idle = idle.get(e.id.as_str()).copied();
+            obj.insert("idleMs".into(), json!(idle.map(|d| d.as_millis() as u64)));
             obj.insert(
-                "idleMs".into(),
-                json!(idle_for(app, &e.id).map(|d| d.as_millis() as u64)),
+                "lastActiveAt".into(),
+                json!(last_active_at(now_ms, idle, mtimes.get(&e.id).copied())),
             );
             v
         })
@@ -79,6 +100,15 @@ fn list(app: &AppHandle, profile: Option<&str>) -> Value {
         "groups": snap.groups,
         "sessions": sessions,
     })
+}
+
+/// Epoch ms of a session's last activity: its idle time while live, else when
+/// its transcript was last written.
+fn last_active_at(now_ms: u64, idle: Option<Duration>, mtime_secs: Option<u64>) -> Option<u64> {
+    match idle {
+        Some(d) => Some(now_ms.saturating_sub(d.as_millis() as u64)),
+        None => mtime_secs.map(|s| s * 1000),
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -349,6 +379,22 @@ fn idle_due(app: &AppHandle, profile: Option<&str>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_active_at_prefers_live_idle_then_transcript() {
+        let now = 1_800_000_000_000;
+        let idle = Some(Duration::from_secs(61));
+        assert_eq!(last_active_at(now, idle, Some(5)), Some(now - 61_000));
+        assert_eq!(
+            last_active_at(now, None, Some(1_700_000_000)),
+            Some(1_700_000_000_000)
+        );
+        assert_eq!(last_active_at(now, None, None), None);
+        assert_eq!(
+            last_active_at(10, Some(Duration::from_secs(1)), None),
+            Some(0)
+        );
+    }
 
     #[test]
     fn viewing_replaces_expires_and_forgets() {
