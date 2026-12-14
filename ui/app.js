@@ -2753,6 +2753,19 @@ function attachChat(s) {
         IS_REMOTE
           ? window.open(url, "_blank", "noopener")
           : invoke("open_url", { url }).catch(report),
+      pickFiles: IS_REMOTE
+        ? undefined
+        : async () => {
+            try {
+              const paths = await invoke("plugin:dialog|open", {
+                options: { title: "Attach files", multiple: true },
+              });
+              if (paths?.length) await attachDroppedFiles(s, paths);
+            } catch (e) {
+              report(e);
+            }
+          },
+      uploadFiles: (files) => uploadAndInsert(files, s.id),
     },
   });
   s.fit = { fit() {} };
@@ -5210,9 +5223,8 @@ function pathsToTerminalText(paths) {
 // desktop drop above. Paste (not raw write) so claude's bracketed-paste
 // handling sees it, which is what turns an image path into an attachment.
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
-async function uploadAndInsert(fileList) {
+async function uploadAndInsert(fileList, id = activeId) {
   const files = [...fileList];
-  const id = activeId;
   if (!files.length) return;
   if (!id) {
     showToast("Open a session first", true);

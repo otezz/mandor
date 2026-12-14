@@ -661,7 +661,8 @@ class ChatPicker {
 
 export class ChatView {
   // hooks: { send(text, images), interrupt(), answer(requestId, response),
-  //          control(request), queuedImages(uuid), openUrl(url) }
+  //          control(request), queuedImages(uuid), openUrl(url),
+  //          pickFiles(), uploadFiles(files) }
   constructor(el, { cwd = "", model = "", hooks }) {
     this.cwd = cwd;
     this.hooks = hooks;
@@ -786,19 +787,22 @@ export class ChatView {
     this.attachEl.hidden = true;
     const picker = h("input");
     picker.type = "file";
-    picker.accept = IMAGE_TYPES.join(",");
     picker.multiple = true;
     picker.hidden = true;
     picker.addEventListener("change", () => {
-      this.addImages(picker.files);
+      const rest = this.addImages(picker.files);
+      if (rest.length) this.hooks.uploadFiles?.(rest);
       picker.value = "";
     });
     const attachBtn = h("button", "chat-attach");
     attachBtn.type = "button";
-    attachBtn.title = "Attach images (or paste them)";
-    attachBtn.setAttribute("aria-label", "Attach images");
+    attachBtn.title = "Attach files (or paste images)";
+    attachBtn.setAttribute("aria-label", "Attach files");
     attachBtn.append(icon("attach"));
-    attachBtn.addEventListener("click", () => picker.click());
+    // The desktop picks with the native dialog, which gives paths.
+    attachBtn.addEventListener("click", () =>
+      this.hooks.pickFiles ? this.hooks.pickFiles() : picker.click(),
+    );
     const sendBtn = h("button", "chat-send");
     sendBtn.type = "button";
     sendBtn.title = "Send (Enter)";
