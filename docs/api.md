@@ -121,7 +121,7 @@ Mandor sends desktop notifications and Web Push itself (subscribe with `push_sub
 
 ## Chat sessions
 
-- `chat_snapshot { id }`: `{ init, events, busy }`. `init` is claude's `system/init` event (model, tools, slash commands). `events` is the recent log (capped), each with `seq` (rising per session) and `at` (ms since epoch). Render from this, then apply `chat-event`s with a higher `seq`. The log leaves out `stream_event`, `system/thinking_tokens` and `system/commands_changed`: they arrive only live, without `seq`. A logged reply to a `get_settings` control request keeps only `response.applied`; the live event has it all.
+- `chat_snapshot { id }`: `{ init, events, busy }`. `init` is claude's `system/init` event (model, tools, slash commands). `events` is the recent log (capped), each with `seq` (rising per session) and `at` (ms since epoch). Render from this, then apply `chat-event`s with a higher `seq`. The log leaves out `stream_event`, `system/thinking_tokens` and `system/commands_changed`: they arrive only live, without `seq`. A reply to a `get_settings` control request keeps only `response.applied`. A `stream_event` keeps only `type`, `event` and a non-null `parent_tool_use_id`, without token `usage` or thinking `signature`.
 - `chat_history { id, profileId? }`: older events from the transcript, before what the snapshot holds.
 - `chat_status { id, profileId? }`: `{ busy, seq, waiting, lastReply }`, a cheap poll.
 - `chat_send { id, text, images? }`: sends a user message. While claude is busy it queues.

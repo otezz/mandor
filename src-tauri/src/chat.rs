@@ -99,7 +99,7 @@ struct Shared {
     next_queued_id: u64,
     // The full images of queued messages, by uuid, so Edit can put them back.
     queued_images: HashMap<String, Vec<ChatImage>>,
-    // Pending get_settings requests: their replies are logged with only `applied`.
+    // Pending get_settings requests: their replies keep only `applied`.
     settings_requests: HashSet<String>,
     // The user stopped the running turn, so its end is no news to them.
     interrupted: bool,
@@ -305,9 +305,32 @@ fn truncate_str(s: &mut String, cap: usize) {
     }
 }
 
+/// A stream_event carries a few characters of text in ~300 bytes of ids no
+/// client reads. Keep the inner event and, for a subagent's, its parent; drop
+/// token counts and thinking signatures, as for whole messages.
+fn slim_stream_event(mut ev: Value) -> Value {
+    let Some(obj) = ev.as_object_mut() else {
+        return ev;
+    };
+    obj.retain(|k, v| k == "type" || k == "event" || (k == "parent_tool_use_id" && !v.is_null()));
+    if let Some(e) = obj.get_mut("event").and_then(Value::as_object_mut) {
+        e.remove("usage");
+        if let Some(m) = e.get_mut("message").and_then(Value::as_object_mut) {
+            m.remove("usage");
+        }
+        if let Some(d) = e.get_mut("delta").and_then(Value::as_object_mut) {
+            d.remove("signature");
+        }
+    }
+    ev
+}
+
 /// Shrink an event for the UI: drop the duplicate structured tool result and
 /// cap tool_result text.
 fn trim_event(mut ev: Value) -> Value {
+    if ev.get("type").and_then(Value::as_str) == Some("stream_event") {
+        return slim_stream_event(ev);
+    }
     if let Some(obj) = ev.as_object_mut() {
         obj.remove("tool_use_result");
         obj.remove("toolUseResult");
@@ -503,11 +526,8 @@ fn push_log(sh: &mut Shared, ev: &mut Value) {
         obj.insert("seq".to_string(), json!(sh.seq));
         obj.entry("at").or_insert_with(|| json!(now_ms()));
     }
-    let raw = match trimmed_settings_reply(sh, ev) {
-        Some(trimmed) => to_raw_value(&trimmed),
-        None => to_raw_value(ev),
-    };
-    if let Ok(raw) = raw {
+    trim_settings_reply(sh, ev);
+    if let Ok(raw) = to_raw_value(ev) {
         sh.log.push_back(raw.into());
     }
     if sh.log.len() > LOG_CAP {
@@ -516,21 +536,23 @@ fn push_log(sh: &mut Shared, ev: &mut Value) {
 }
 
 /// A get_settings reply carries every settings source and the merged result
-/// (tens of KB); clients read only `applied`, so the log keeps just that.
-fn trimmed_settings_reply(sh: &mut Shared, ev: &Value) -> Option<Value> {
+/// (tens of KB); clients read only `applied`, so only that is sent and logged.
+fn trim_settings_reply(sh: &mut Shared, ev: &mut Value) {
     if ev.get("type").and_then(Value::as_str) != Some("control_response") {
-        return None;
+        return;
     }
-    let rid = ev.pointer("/response/request_id").and_then(Value::as_str)?;
+    let Some(rid) = ev.pointer("/response/request_id").and_then(Value::as_str) else {
+        return;
+    };
     if !sh.settings_requests.remove(rid) {
-        return None;
+        return;
     }
-    let mut trimmed = ev.clone();
-    trimmed
-        .pointer_mut("/response/response")?
-        .as_object_mut()?
-        .retain(|k, _| k == "applied");
-    Some(trimmed)
+    if let Some(reply) = ev
+        .pointer_mut("/response/response")
+        .and_then(Value::as_object_mut)
+    {
+        reply.retain(|k, _| k == "applied");
+    }
 }
 
 /// A finished turn or a permission prompt is what the terminal bell marks.
@@ -2351,7 +2373,49 @@ mod tests {
     }
 
     #[test]
-    fn settings_replies_are_logged_with_only_applied() {
+    fn stream_events_keep_only_what_clients_render() {
+        let ids = json!({"type": "stream_event", "session_id": "s", "uuid": "u",
+            "api_message_id": "m", "ttft_ms": 5, "parent_tool_use_id": null});
+        let with = |event: Value| {
+            let mut ev = ids.clone();
+            ev["event"] = event;
+            ev
+        };
+        let delta = json!({"type": "content_block_delta", "index": 0,
+            "delta": {"type": "text_delta", "text": "hi"}});
+        assert_eq!(
+            trim_event(with(delta.clone())),
+            json!({"type": "stream_event", "event": delta})
+        );
+
+        let start = with(json!({"type": "message_start",
+            "message": {"id": "msg_1", "usage": {"input_tokens": 9}}}));
+        assert_eq!(
+            trim_event(start),
+            json!({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "msg_1"}}})
+        );
+
+        let mut sub = with(
+            json!({"type": "message_delta", "usage": {"output_tokens": 3},
+            "delta": {"stop_reason": "end_turn"}}),
+        );
+        sub["parent_tool_use_id"] = json!("toolu_1");
+        assert_eq!(
+            trim_event(sub),
+            json!({"type": "stream_event", "parent_tool_use_id": "toolu_1",
+                "event": {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}})
+        );
+
+        let sig = with(json!({"type": "content_block_delta", "index": 1,
+            "delta": {"type": "signature_delta", "signature": "x".repeat(500)}}));
+        assert_eq!(
+            trim_event(sig)["event"]["delta"],
+            json!({"type": "signature_delta"})
+        );
+    }
+
+    #[test]
+    fn settings_replies_are_sent_and_logged_with_only_applied() {
         let mut sh = Shared::default();
         sh.settings_requests.insert("mandor_s".to_string());
         let reply = |rid: &str| {
@@ -2365,7 +2429,6 @@ mod tests {
         let mut live = reply("mandor_s");
         assert!(observe(&mut sh, &live));
         push_log(&mut sh, &mut live);
-        assert!(live.pointer("/response/response/sources").is_some());
         let logged: Value = serde_json::from_str(sh.log[0].get()).unwrap();
         assert_eq!(
             logged,
@@ -2373,6 +2436,7 @@ mod tests {
                 "subtype": "success", "request_id": "mandor_s",
                 "response": {"applied": {"effort": "high"}}}})
         );
+        assert_eq!(live, logged);
         assert!(sh.settings_requests.is_empty());
 
         let mut again = reply("mandor_s");
