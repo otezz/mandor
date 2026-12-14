@@ -539,7 +539,7 @@ body:not(.remote) #open-editor-btn,
   border-radius: 6px;
   color: var(--fg);
   font-size: 12px;
-  padding: 6px 26px 6px 8px;
+  padding: 6px 32px 6px 8px;
   outline: none;
 }
 
@@ -552,8 +552,8 @@ body:not(.remote) #open-editor-btn,
   top: 50%;
   right: 6px;
   transform: translateY(-50%);
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   display: grid;
   place-items: center;
   background: none;
@@ -592,9 +592,11 @@ body:not(.remote) #open-editor-btn,
   border-color: var(--accent);
 }
 
+/* Text in --fg, not --accent: small accent text on --accent-bg falls short of
+   4.5:1 contrast in several themes. */
 .filter-btn.active {
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--fg);
   border-color: var(--accent);
 }
 
@@ -795,7 +797,7 @@ body:not(.remote) #open-editor-btn,
   padding: 2px 5px;
   border-radius: 4px;
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--fg);
   cursor: pointer;
 }
 
@@ -3155,9 +3157,11 @@ img.chat-thumb {
 .chat-mcp[hidden] {
   display: none;
 }
+/* A 24px-tall tap target without making the footer taller. */
 .chat-mcp {
   flex: none;
-  padding: 0;
+  padding: 3px 0;
+  margin: -3px 0;
   border: 0;
   background: none;
   color: inherit;
