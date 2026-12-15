@@ -248,6 +248,9 @@ fn build_args<'a>(o: &SpawnOptions<'a>) -> Vec<String> {
         "--replay-user-messages",
         "--permission-prompt-tool",
         "stdio",
+        // Interactive claude turns Claude in Chrome on by default; -p only
+        // registers it when asked.
+        "--chrome",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -2164,6 +2167,7 @@ mod tests {
         assert!(args.contains(&"--prompt-suggestions".to_string()));
         assert!(args.contains(&"--replay-user-messages".to_string()));
         assert!(args.contains(&"-p".to_string()));
+        assert!(args.contains(&"--chrome".to_string()));
         assert!(!args.contains(&"--dangerously-skip-permissions".to_string()));
     }
 
