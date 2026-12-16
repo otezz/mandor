@@ -739,6 +739,27 @@ describe("ChatView", () => {
     ]);
   });
 
+  test("a repeated remote-control state notes only its changes", () => {
+    const bridge = (state) => ({
+      type: "system",
+      subtype: "bridge_state",
+      state,
+    });
+    view.applyEvents(
+      ["ready", "connected", "connected", "connected", "ready", "ready"].map(
+        bridge,
+      ),
+    );
+    const notes = [...log().querySelectorAll(".chat-note")].map(
+      (n) => n.textContent,
+    );
+    expect(notes).toEqual([
+      "Remote control: ready",
+      "Remote control: connected",
+      "Remote control: ready",
+    ]);
+  });
+
   test("each tool card draws its own copy of a shared icon", () => {
     view.applyEvents([
       assistant("m", [

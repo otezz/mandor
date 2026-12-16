@@ -669,6 +669,11 @@ class ChatPicker {
 
   open() {
     this.menu.hidden = false;
+    // Right-aligned to its button, a menu wider than the room to the button's
+    // left (the first picker on a phone) would open off-screen: shift it back.
+    this.menu.style.right = "";
+    const overflow = 8 - this.menu.getBoundingClientRect().left;
+    if (overflow > 0) this.menu.style.right = `${-overflow}px`;
     document.addEventListener("mousedown", this.onOutside, true);
   }
 
@@ -1984,8 +1989,13 @@ export class ChatView {
         return;
       case "compact_boundary":
         return this.note("Conversation compacted");
-      case "bridge_state":
-        return this.note(`Remote control: ${ev.state}`, "dim");
+      case "bridge_state": {
+        // claude reports the state again on every reconnect; note changes only.
+        const text = `Remote control: ${ev.state}`;
+        const last = this.log.lastElementChild;
+        if (last?.matches(".chat-note") && last.textContent === text) return;
+        return this.note(text, "dim");
+      }
       case "background_tasks_changed":
         return this.showTasks(ev.tasks);
       case "task_notification":

@@ -4254,3 +4254,90 @@ details[open] > summary > .chat-chevron,
     color: var(--fg);
   }
 }
+
+/* Touch screens: a fingertip needs about 44px. Primary controls get that;
+   secondary ones (footer, filters) at least 40px. */
+@media (pointer: coarse) {
+  .chat-attach,
+  .chat-picker-btn {
+    height: 44px;
+  }
+  .chat-attach {
+    flex: none;
+    width: 44px;
+    justify-content: center;
+  }
+  .chat-send {
+    width: 44px;
+    height: 44px;
+  }
+  .chat-picker-menu .ns-menu-item {
+    min-height: 44px;
+  }
+  .chat-group-head,
+  .chat-thinking > summary,
+  .chat-tool > summary {
+    min-height: 44px;
+  }
+  .chat-location,
+  .chat-mcp {
+    min-height: 40px;
+  }
+  .chat-mcp {
+    padding: 0;
+    margin: 0;
+  }
+  .sidebar-header button,
+  .session-search {
+    min-height: 44px;
+  }
+  .session-search {
+    padding-right: 48px;
+    font-size: 16px;
+  }
+  .session-search-clear {
+    width: 40px;
+    height: 40px;
+    right: 2px;
+    font-size: 14px;
+  }
+  .filter-btn {
+    min-height: 40px;
+  }
+  .titlebar-util-btn {
+    height: 40px;
+    min-width: 40px;
+    justify-content: center;
+    border-color: transparent;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 700px) {
+  /* Not the picker buttons: three of them share the row with attach and send,
+     and larger text truncates their labels. */
+  .chat-picker-menu .ns-menu-item,
+  .sidebar-header button {
+    font-size: 15px;
+  }
+  /* The larger attach and send buttons take their room from the padding. */
+  .chat-compose-bar {
+    padding: 0 4px 6px;
+  }
+  .chat-picker-btn {
+    padding: 0 5px;
+  }
+  .chat-send {
+    margin-left: 2px;
+  }
+  .chat-footer {
+    font-size: 13px;
+  }
+  .filter-btn {
+    font-size: 14px;
+  }
+  .group-add {
+    width: 44px;
+    height: 44px;
+    margin: -10px 0;
+  }
+}
