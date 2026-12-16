@@ -2765,7 +2765,10 @@ function attachChat(s) {
               report(e);
             }
           },
-      uploadFiles: (files) => uploadAndInsert(files, s.id),
+      // The desktop attaches by path instead (pickFiles, drop).
+      uploadFiles: IS_REMOTE
+        ? (files) => uploadAndInsert(files, s.id)
+        : undefined,
       image: (query) =>
         invoke("chat_image", { id: s.id, profileId: PROFILE_ID, ...query }),
     },

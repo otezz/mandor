@@ -911,9 +911,13 @@ export class ChatView {
           .filter((i) => i.kind === "file")
           .map((i) => i.getAsFile())
           .filter(Boolean);
-      if (!files.some(isImageFile)) return;
+      // Other files upload where that is possible (a browser); otherwise the
+      // paste goes ahead as usual.
+      const upload = this.hooks.uploadFiles;
+      if (!files.length || (!upload && !files.some(isImageFile))) return;
       e.preventDefault();
-      this.addImages(files);
+      const rest = this.addImages(files);
+      if (rest.length) upload?.(rest);
     });
     this.log.addEventListener("click", (e) => {
       const a = e.target.closest("a[href]");

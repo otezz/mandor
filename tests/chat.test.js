@@ -1511,6 +1511,34 @@ describe("ChatView", () => {
     expect(view.attachEl.hidden).toBe(true);
   });
 
+  describe("pasting files", () => {
+    const paste = (files) => {
+      const e = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "clipboardData", { value: { files } });
+      view.input.dispatchEvent(e);
+      return e;
+    };
+    const pdf = new File(["x"], "a.pdf", { type: "application/pdf" });
+
+    test("uploads files that aren't images when the host can", () => {
+      view.hooks.uploadFiles = (files) => calls.push(["upload", files]);
+      expect(paste([pdf]).defaultPrevented).toBe(true);
+      expect(calls).toEqual([["upload", [pdf]]]);
+      expect(view.attachments.length).toBe(0);
+    });
+
+    test("leaves the paste alone when the host can't upload", () => {
+      expect(paste([pdf]).defaultPrevented).toBe(false);
+      expect(calls).toEqual([]);
+    });
+
+    test("plain text pastes as usual", () => {
+      view.hooks.uploadFiles = (files) => calls.push(["upload", files]);
+      expect(paste([]).defaultPrevented).toBe(false);
+      expect(calls).toEqual([]);
+    });
+  });
+
   test("user message shows image previews; transcript images get a placeholder", () => {
     view.applyEvents([
       { type: "mandor_user", text: "look", images: [img.thumb, null] },
