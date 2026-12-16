@@ -518,49 +518,90 @@ class ChatSearch {
     CSS.highlights?.delete("chat-find-current");
   }
 
+  // Matches are plain offsets: a live Range per match (tens of thousands for
+  // one letter) costs more to build and measure than the search itself.
   matches(query) {
     const re = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
-    const walker = document.createTreeWalker(
-      this.view.log,
-      NodeFilter.SHOW_TEXT,
-      {
-        acceptNode: (n) =>
-          n.parentElement.closest("button, .chat-code-head")
-            ? NodeFilter.FILTER_REJECT
-            : NodeFilter.FILTER_ACCEPT,
-      },
-    );
-    const ranges = [];
-    for (let n; (n = walker.nextNode());) {
-      for (const m of n.data.matchAll(re)) {
-        const r = document.createRange();
-        r.setStart(n, m.index);
-        r.setEnd(n, m.index + m[0].length);
-        ranges.push(r);
-      }
+    const filter = {
+      acceptNode: (n) =>
+        n.parentElement.closest("button, .chat-code-head")
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_ACCEPT,
+    };
+    const found = [];
+    const rows = this.view.log.children;
+    for (let row = 0; row < rows.length; row++) {
+      const walker = document.createTreeWalker(
+        rows[row],
+        NodeFilter.SHOW_TEXT,
+        filter,
+      );
+      for (let n; (n = walker.nextNode());)
+        for (const m of n.data.matchAll(re))
+          found.push({
+            row,
+            node: n,
+            start: m.index,
+            end: m.index + m[0].length,
+          });
     }
-    return ranges;
+    return found;
+  }
+
+  static range({ node, start, end }) {
+    const r = document.createRange();
+    r.setStart(node, start);
+    r.setEnd(node, end);
+    return r;
+  }
+
+  // The first match below the top of the view: a binary search for the first
+  // row reaching past the top, then a short scan of the matches from that row
+  // on, past any above the top or in collapsed cards.
+  firstInView(found) {
+    const top = this.view.scroller.getBoundingClientRect().top;
+    const rows = this.view.log.children;
+    let lo = 0;
+    let hi = rows.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      let at = mid;
+      // A row without a box (display: none) says nothing; use the next one.
+      let box = rows[at].getBoundingClientRect();
+      while (!box.height && at + 1 < hi)
+        box = rows[++at].getBoundingClientRect();
+      if (box.height && box.bottom <= top) lo = at + 1;
+      else hi = mid;
+    }
+    const i = found.findIndex((m) => m.row >= lo);
+    if (i < 0) return 0;
+    const end = Math.min(found.length, i + MAX_HIGHLIGHTS);
+    for (let j = i; j < end; j++)
+      if (ChatSearch.range(found[j]).getBoundingClientRect().bottom > top)
+        return j;
+    return i;
   }
 
   find(query, dir) {
-    const ranges = query ? this.matches(query) : [];
-    const n = ranges.length;
+    const found = query ? this.matches(query) : [];
+    const n = found.length;
     if (!n) this.index = -1;
-    else if (query !== this.query || this.index < 0) {
-      // A new query starts at the first match from the top of the view.
-      const top = this.view.scroller.getBoundingClientRect().top;
-      const i = ranges.findIndex((r) => r.getBoundingClientRect().bottom > top);
-      this.index = Math.max(0, i);
-    } else this.index = (this.index + dir + n) % n;
+    else if (query !== this.query || this.index < 0)
+      this.index = this.firstInView(found);
+    else this.index = (this.index + dir + n) % n;
     this.query = query;
-    const current = ranges[this.index];
+    const current = n ? ChatSearch.range(found[this.index]) : null;
     if (current) this.reveal(current);
     if (typeof Highlight === "function" && CSS.highlights) {
       const from = Math.min(
         Math.max(0, this.index - MAX_HIGHLIGHTS / 2),
         Math.max(0, n - MAX_HIGHLIGHTS),
       );
-      const shown = ranges.slice(from, from + MAX_HIGHLIGHTS);
+      const shown = found
+        .slice(from, from + MAX_HIGHLIGHTS)
+        .map((m, i) =>
+          from + i === this.index ? current : ChatSearch.range(m),
+        );
       CSS.highlights.set("chat-find", new Highlight(...shown));
       const cur = new Highlight(...(current ? [current] : []));
       cur.priority = 1;
