@@ -20,7 +20,6 @@ use crate::store::{GroupRecord, SessionRecord, StoreView};
 
 type Caller = (String, Option<String>);
 
-const MAX_CREATED_LIVE: usize = 10;
 const MAX_CLOSE: usize = 20;
 const RECENT_DIRS: usize = 12;
 // A window resizes the terminal to fit once it shows the session.
@@ -371,16 +370,6 @@ fn create(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String>
             ),
             None => "pass a group or a cwd".into(),
         });
-    }
-    let created = snap
-        .entries
-        .iter()
-        .filter(|e| e.created_by.is_some() && e.live.is_some())
-        .count();
-    if created >= MAX_CREATED_LIVE {
-        return Err(format!(
-            "{created} created sessions are already running; close some first"
-        ));
     }
     let group_extra = g.map(|g| &g.extra);
     let prefix = group_extra.map_or("", |x| extra_str(x, "namePrefix"));
