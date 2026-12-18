@@ -3289,6 +3289,16 @@ if (!IS_REMOTE && !POPOUT) {
   document.addEventListener("visibilitychange", reportForeground);
 }
 
+// Stops animations while this window is in the background (see .unfocused in
+// styles.css). Polled for the same reason as above.
+const syncUnfocused = () =>
+  document.body.classList.toggle("unfocused", !appInForeground());
+syncUnfocused();
+setInterval(syncUnfocused, 1000);
+window.addEventListener("focus", syncUnfocused);
+window.addEventListener("blur", syncUnfocused);
+document.addEventListener("visibilitychange", syncUnfocused);
+
 // Spawn the PTY for a materialized session. `new` forces a fresh session id
 // (so it's resumable later); otherwise resume the existing conversation.
 async function spawnSession(s) {

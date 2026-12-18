@@ -278,7 +278,7 @@ body:not(.remote) #open-editor-btn,
 /* Bell shown when any background session needs attention */
 .attention-btn {
   color: #f4b45a;
-  animation: attention-pulse 1.6s ease-in-out infinite;
+  animation: attention-pulse 1.6s ease-in-out 3;
 }
 
 .attention-btn svg {
@@ -328,6 +328,14 @@ body:not(.remote) #open-editor-btn,
   50% {
     opacity: 0.4;
   }
+}
+
+/* WebKitGTK's software renderer repaints the whole window for every animation
+   frame, so nothing animates while the window is in the background. */
+body.unfocused *,
+body.unfocused *::before,
+body.unfocused *::after {
+  animation: none !important;
 }
 
 .titlebar-title {
@@ -871,7 +879,7 @@ body:not(.remote) #open-editor-btn,
 /* actively producing output */
 .session-row.working .s-badge {
   background: var(--accent);
-  animation: badge-pulse 1s ease-in-out infinite;
+  animation: badge-pulse 1s ease-in-out 3;
 }
 
 /* waiting for an answer to a question or permission prompt, until answered */
@@ -896,7 +904,7 @@ body:not(.remote) #open-editor-btn,
 }
 
 .session-row.asking {
-  animation: asking-flash 2.4s ease-in-out infinite;
+  animation: asking-flash 2.4s ease-in-out 3;
 }
 
 @keyframes asking-flash {
@@ -3148,7 +3156,7 @@ img.chat-thumb {
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
-  animation: chat-pulse 1.2s ease-in-out infinite;
+  animation: chat-pulse 1.2s ease-in-out 3;
 }
 .chat-tasks-list {
   margin: 4px 0 0;
