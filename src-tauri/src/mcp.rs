@@ -296,9 +296,9 @@ fn tools() -> Value {
         {
             "name": "list_sessions",
             "description": "List Mandor's groups and sessions with each session's id, name, group, \
-    folder, status and who created it. Status is working, needs-attention or idle for a running \
-    session; suspended or not-running for one resume_session can start again; exited when claude \
-    has quit.",
+    folder, status and who created it. Status is working, needs-attention (including \
+    waiting on a prompt) or idle for a running session; suspended or not-running for one \
+    resume_session can start again; exited when claude has quit.",
             "inputSchema": { "type": "object", "properties": {} }
         }
     ]);
@@ -333,7 +333,16 @@ pub(crate) fn status_of(
     now: Instant,
 ) -> &'static str {
     if let Some(rt) = live {
-        return rt.lock().map_or("idle", |mut rt| rt.status(now).as_str());
+        // Seeing a session clears needs-attention, but one still on a prompt
+        // can't take work, so a caller must not read it as idle.
+        return rt.lock().map_or("idle", |mut rt| {
+            let status = rt.status(now).as_str();
+            if rt.waiting() {
+                "needs-attention"
+            } else {
+                status
+            }
+        });
     }
     if suspended {
         "suspended"
@@ -752,6 +761,17 @@ mod tests {
             crate::runtime::PtyRuntime::new(80, 24, None),
         ));
         assert_eq!(status_of(Some(&rt), true, false, now), "idle");
+    }
+
+    #[test]
+    fn a_session_on_a_prompt_needs_attention_even_once_seen() {
+        let now = Instant::now();
+        let mut pty = crate::runtime::PtyRuntime::new(80, 24, None);
+        pty.feed(b"Allow this command?\r\n1. Yes\r\nEsc to cancel", now);
+        let rt: RuntimeHandle = std::sync::Arc::new(std::sync::Mutex::new(pty));
+        rt.lock().unwrap().ack_attention(now);
+        let later = now + std::time::Duration::from_secs(30);
+        assert_eq!(status_of(Some(&rt), false, false, later), "needs-attention");
     }
 
     #[test]
