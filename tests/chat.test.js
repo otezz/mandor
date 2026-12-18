@@ -1,5 +1,12 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "bun:test";
 
 GlobalRegistrator.register();
 globalThis.marked = (await import("marked")).marked;
@@ -379,6 +386,7 @@ describe("ChatView", () => {
         },
         openUrl: (u) => calls.push(["open", u]),
         copy: (t) => calls.push(["copy", t]),
+        selected: (t) => calls.push(["selected", t]),
         image: async (q) => {
           calls.push(["image", q]);
           return images[q.toolUseId || q.path] ?? null;
@@ -1509,6 +1517,42 @@ describe("ChatView", () => {
     expect(view.addImages([pdf])).toEqual([pdf]);
     expect(view.attachments.length).toBe(0);
     expect(view.attachEl.hidden).toBe(true);
+  });
+
+  describe("selecting text", () => {
+    const select = (node, start, end) => {
+      const r = document.createRange();
+      r.setStart(node, start);
+      r.setEnd(node, end);
+      const sel = document.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+      view.log.dispatchEvent(new Event("mouseup", { bubbles: true }));
+    };
+    const textNode = (root, text) => {
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n; (n = w.nextNode());) if (n.data.includes(text)) return n;
+    };
+    afterEach(() => document.getSelection().removeAllRanges());
+
+    test("a selection in the conversation is reported", () => {
+      view.applyEvents([
+        assistant("m1", [{ type: "text", text: "hello world" }]),
+      ]);
+      select(textNode(log(), "hello world"), 0, 5);
+      expect(calls).toEqual([["selected", "hello"]]);
+    });
+
+    test("a click, or a selection outside the conversation, isn't", () => {
+      view.applyEvents([assistant("m1", [{ type: "text", text: "hello" }])]);
+      select(textNode(log(), "hello"), 2, 2);
+      const outside = document.createElement("p");
+      outside.textContent = "elsewhere";
+      document.body.append(outside);
+      select(outside.firstChild, 0, 4);
+      outside.remove();
+      expect(calls).toEqual([]);
+    });
   });
 
   describe("pasting files", () => {
