@@ -750,6 +750,9 @@
           >
             Remote access
           </button>
+          <button class="settings-tab" type="button" data-section="machines">
+            Machines
+          </button>
           <button class="settings-tab" type="button" data-section="advanced">
             Advanced
           </button>
@@ -779,6 +782,22 @@
                 </span>
                 <input
                   id="set-run-on-startup"
+                  class="set-switch"
+                  type="checkbox"
+                />
+              </label>
+              <label class="set-row" id="set-start-hidden-row">
+                <span class="set-row-text">
+                  <span class="set-label">Start in the tray</span>
+                  <span class="set-hint"
+                    >Start with no window, as on a machine no one sits at.
+                    Sessions run as usual; open the window from the tray. The
+                    <code>--hidden</code> flag does the same for one
+                    launch.</span
+                  >
+                </span>
+                <input
+                  id="set-start-hidden"
                   class="set-switch"
                   type="checkbox"
                 />
@@ -1276,6 +1295,70 @@
                 <button id="set-remote-save" class="set-ghost" type="button">
                   Save
                 </button>
+              </div>
+            </section>
+
+            <section
+              class="settings-section set-stack"
+              data-section="machines"
+              hidden
+            >
+              <div class="set-hint">
+                Other computers running Mandor with Remote access on. Each opens
+                in its own window, and sessions here can create, message and
+                read sessions there. Use an address only you can reach, such as
+                your tailnet. A token gives full control of its machine: treat
+                it like an SSH key.
+              </div>
+              <div class="set-hint">
+                This machine calls itself <b id="set-machines-self"></b>. Add it
+                under that name on the other machines, so their sessions can
+                reply here.
+              </div>
+              <div id="set-machines" class="set-groups"></div>
+              <button id="set-add-machine" class="set-ghost" type="button">
+                + Add machine
+              </button>
+              <div id="set-machine-form" class="set-theme-form" hidden>
+                <input
+                  id="set-machine-name"
+                  class="ns-input"
+                  type="text"
+                  spellcheck="false"
+                  placeholder="Name (e.g. M2 Pro)"
+                />
+                <input
+                  id="set-machine-url"
+                  class="ns-input"
+                  type="text"
+                  spellcheck="false"
+                  placeholder="Address (e.g. https://m2.your-tailnet.ts.net)"
+                />
+                <input
+                  id="set-machine-token"
+                  class="ns-input"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="Access token"
+                />
+                <div id="set-machine-err" class="set-theme-err" hidden></div>
+                <div class="set-theme-actions">
+                  <button
+                    id="set-machine-cancel"
+                    class="set-ghost"
+                    type="button"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    id="set-machine-save"
+                    class="set-ghost set-theme-save"
+                    type="button"
+                  >
+                    Save
+                  </button>
+                </div>
               </div>
             </section>
 

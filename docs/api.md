@@ -6,7 +6,7 @@ Turn it on under Settings, Remote access. It listens on `127.0.0.1:7420` by defa
 
 ## Auth
 
-Every request carries the remote token as a query parameter: `?token=<token>`. A wrong or missing token gets `401`. The token is in Settings, Remote access.
+Every request carries the remote token, as a header `Authorization: Bearer <token>` (preferred: it stays out of URLs and logs) or as a query parameter `?token=<token>`. A wrong or missing token gets `401`. The token is in Settings, Remote access. A page loaded with `?token=` also gets an HttpOnly cookie (`mandor_token_<port>`), so its scripts and styles load without the token in their URLs. No token set means no check at all: then the tunnel in front is the only lock.
 
 ## Calling commands
 
@@ -156,6 +156,12 @@ Each is one small change, saved at once and sent to every client as `store-updat
 - `group_delete { id }`: its sessions stay, ungrouped.
 - `settings_update { patch }`: each key replaces that setting; keys not in `patch` stay. Setting names and values are the desktop window's (see `settings` in `get_store`).
 
+## Other machines
+
+Another Mandor reaches this one through this API with this machine's token (set under Settings, Machines there). A session tool call that names a machine (`machine`) is sent here as:
+
+- `peer_tool { tool, args, from: { host, session, name, yolo }, profileId? }`: runs the session tool `tool` (`create_session`, `send_message`, `read_session`, `list_sessions`, `resume_session`, `suspend_session`, `close_session`) with `args`, as session `from.session` on machine `from.host` (its own name for itself). Returns `{ text }`, what the tool returns. Messages and new sessions say which machine the caller is on, named as it is set up here, so a reply can be routed back. The approval for creating or closing sessions was asked on the calling machine, so none is asked here. A `machine` in `args` is ignored: a call isn't forwarded again.
+
 ## Store
 
 `get_store { profileId? }` returns the profile's saved state: `sessions`, `groups`, `settings`, `rev` and more. Change it with the `session_*`, `group_*` and `settings_update` commands. `save_store { profileId?, value, baseRev }` replaces the whole value and is what the desktop window uses; a client that calls it must keep fields it doesn't know and pass `baseRev`, the `rev` it read. If another client saved in between, it fails with `stale store`: reload and reapply.
@@ -165,6 +171,7 @@ Each is one small change, saved at once and sent to every client as `store-updat
 - `list_sessions { profileId? }`: resumable transcripts on disk (the Resume picker).
 - `browse_dir { path? }`: subfolders of `path` (default home), for picking a `cwd`.
 - `POST /api/upload?token=&name=<file>` with the raw bytes: saves a file on the Mandor machine and returns `{ path }`, to reference in a message.
-- `app_info`, `get_profiles`.
+- `app_info`: `{ version, description, host }`; `host` is the machine's name for itself.
+- `get_profiles`.
 
 The full command list is the `dispatch` match in `src-tauri/src/webserver.rs`.

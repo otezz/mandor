@@ -74,6 +74,7 @@ async fn run(app: AppHandle, config: RemoteConfig) -> Result<(), String> {
         tauri::async_runtime::spawn_blocking(move || purge_old_uploads(&dir, UPLOAD_RETENTION));
     }
     let token = config.token.trim().to_string();
+    let cookie = token_cookie_name(config.port);
     let router = crate::webeditor::mount(Router::new(), editor_proxy)
         .route("/ws", get(ws_handler))
         // Above the 2 MB default: a chat message can carry pasted images.
@@ -86,7 +87,7 @@ async fn run(app: AppHandle, config: RemoteConfig) -> Result<(), String> {
         .route("/api/upload", upload_route())
         .fallback(get(asset_handler).layer(tower_http::compression::CompressionLayer::new()))
         .layer(axum::middleware::from_fn(move |req, next| {
-            check_token(token.clone(), req, next)
+            check_token(token.clone(), cookie.clone(), req, next)
         }))
         .with_state(app);
 
@@ -115,8 +116,58 @@ async fn run(app: AppHandle, config: RemoteConfig) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+#[derive(Debug, PartialEq)]
+enum TokenAuth {
+    Refused,
+    /// In the URL: a page load, whose scripts and styles then can't carry it.
+    Query,
+    /// A header or the cookie set by a page load.
+    Carried,
+}
+
+/// One cookie per port: cookies are scoped to a host, not a port, so two
+/// Mandors reached at one address would otherwise overwrite each other's.
+fn token_cookie_name(port: u16) -> String {
+    format!("mandor_token_{port}")
+}
+
+/// Hex, so any token is a valid cookie value.
+fn token_cookie_value(token: &str) -> String {
+    token.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+fn token_auth(
+    token: &str,
+    cookie: &str,
+    headers: &axum::http::HeaderMap,
+    query: &str,
+) -> TokenAuth {
+    // Another Mandor sends the token as a header, which stays out of URLs and
+    // so out of access logs.
+    let bearer = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+    let want = token_cookie_value(token);
+    let has_cookie = headers
+        .get_all(axum::http::header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|c| c.trim().split_once('='))
+        .any(|(k, v)| k == cookie && v == want);
+    if bearer == Some(token) || has_cookie {
+        TokenAuth::Carried
+    } else if query_param(query, "token") == Some(token) {
+        TokenAuth::Query
+    } else {
+        TokenAuth::Refused
+    }
+}
+
 async fn check_token(
     token: String,
+    cookie: String,
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
@@ -124,11 +175,22 @@ async fn check_token(
         return next.run(req).await;
     }
     let query = req.uri().query().unwrap_or("");
-    let ok = query_param(query, "token") == Some(token.as_str());
-    if ok {
-        next.run(req).await
-    } else {
-        (StatusCode::UNAUTHORIZED, "missing or wrong ?token=").into_response()
+    match token_auth(&token, &cookie, req.headers(), query) {
+        TokenAuth::Refused => {
+            (StatusCode::UNAUTHORIZED, "missing or wrong ?token=").into_response()
+        }
+        TokenAuth::Carried => next.run(req).await,
+        TokenAuth::Query => {
+            let mut res = next.run(req).await;
+            let set = format!(
+                "{cookie}={}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000",
+                token_cookie_value(&token)
+            );
+            if let Ok(v) = axum::http::HeaderValue::from_str(&set) {
+                res.headers_mut().append(axum::http::header::SET_COOKIE, v);
+            }
+            res
+        }
     }
 }
 
@@ -457,6 +519,10 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
         )),
         "session_list" => {
             crate::client_api::session_list(app.clone(), opt_str(&args, "profileId")).await
+        }
+        // A session tool call from a session on another Mandor (machines.rs).
+        "peer_tool" => {
+            crate::session_tools::peer_call(app, &args, opt_str(&args, "profileId")).await
         }
         "session_create" => to_value(
             crate::client_api::session_create(
@@ -983,6 +1049,41 @@ mod tests {
             flagged.is_ok(),
             "the overflow is not lost before anyone waits"
         );
+    }
+
+    #[test]
+    fn the_token_comes_from_a_header_the_cookie_or_the_url() {
+        use axum::http::{header, HeaderMap, HeaderValue};
+        let name = token_cookie_name(7420);
+        let auth = |pairs: &[(header::HeaderName, &str)], query: &str| {
+            let mut h = HeaderMap::new();
+            for (k, v) in pairs {
+                h.append(k.clone(), HeaderValue::from_str(v).unwrap());
+            }
+            token_auth("s3cret", &name, &h, query)
+        };
+        assert_eq!(auth(&[], ""), TokenAuth::Refused);
+        assert_eq!(auth(&[], "token=s3cret"), TokenAuth::Query);
+        assert_eq!(auth(&[], "token=wrong"), TokenAuth::Refused);
+        assert_eq!(
+            auth(&[(header::AUTHORIZATION, "Bearer s3cret")], ""),
+            TokenAuth::Carried
+        );
+        assert_eq!(
+            auth(&[(header::AUTHORIZATION, "Bearer nope")], ""),
+            TokenAuth::Refused
+        );
+        let good = format!("a=1; {name}={}", token_cookie_value("s3cret"));
+        assert_eq!(auth(&[(header::COOKIE, &good)], ""), TokenAuth::Carried);
+        // Another port's Mandor on the same host has its own cookie.
+        let other = format!(
+            "{}={}",
+            token_cookie_name(7421),
+            token_cookie_value("s3cret")
+        );
+        assert_eq!(auth(&[(header::COOKIE, &other)], ""), TokenAuth::Refused);
+        let raw = format!("{name}=s3cret");
+        assert_eq!(auth(&[(header::COOKIE, &raw)], ""), TokenAuth::Refused);
     }
 
     #[test]

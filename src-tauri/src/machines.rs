@@ -1,0 +1,533 @@
+//! Other Mandor instances ("machines"), each reached through its remote server
+//! (webserver.rs) with that server's token. A machine opens in its own window,
+//! which loads that machine's web UI, and session tools can act on it
+//! (session_tools.rs forwards a call that names one).
+//!
+//! A token gives full control of its machine, so it is handled like an SSH
+//! key: kept in a file only the user can read, sent as a header rather than in
+//! a URL, never returned to a client and never put in an error message.
+
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager};
+
+// A forwarded tool call: resuming a session there waits up to 15 s for it to load.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Machine {
+    pub id: String,
+    pub name: String,
+    /// The remote server's address, without a path or query.
+    pub url: String,
+    #[serde(default)]
+    pub token: String,
+    /// The machine's own name for itself, learned from it; how a call that
+    /// came from it is matched back to this record.
+    #[serde(default)]
+    pub host: Option<String>,
+}
+
+/// A machine as clients see it: never the token.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MachineView {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub host: Option<String>,
+    pub has_token: bool,
+}
+
+impl From<&Machine> for MachineView {
+    fn from(m: &Machine) -> Self {
+        MachineView {
+            id: m.id.clone(),
+            name: m.name.clone(),
+            url: m.url.clone(),
+            host: m.host.clone(),
+            has_token: !m.token.is_empty(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MachineInput {
+    pub id: Option<String>,
+    pub name: String,
+    pub url: String,
+    /// None or "" keeps the saved token (a client never has it to send back).
+    pub token: Option<String>,
+}
+
+fn machines_file() -> Option<PathBuf> {
+    let name = if cfg!(debug_assertions) {
+        "machines-dev.json"
+    } else {
+        "machines.json"
+    };
+    crate::store::store_dir().map(|d| d.join(name))
+}
+
+pub fn load() -> Vec<Machine> {
+    machines_file()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save(machines: &[Machine]) -> Result<(), String> {
+    let path = machines_file().ok_or("no data directory available")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let bytes = serde_json::to_vec_pretty(machines).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    write_private(&tmp, &bytes)?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+fn write_private(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path).map_err(|e| e.to_string())?;
+    f.write_all(bytes).map_err(|e| e.to_string())
+}
+
+/// This machine's name for itself, sent with every forwarded call.
+pub fn self_host() -> &'static str {
+    static HOST: OnceLock<String> = OnceLock::new();
+    HOST.get_or_init(|| {
+        let mut buf = [0u8; 256];
+        // SAFETY: the buffer is valid for its length; gethostname NUL-terminates
+        // when the name fits, and the length is capped either way.
+        let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+        let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        let name = if rc == 0 {
+            String::from_utf8_lossy(&buf[..len]).trim().to_string()
+        } else {
+            String::new()
+        };
+        // macOS reports "name.local"; the short name is what people use.
+        let short = name.strip_suffix(".local").unwrap_or(&name).to_string();
+        if short.is_empty() {
+            "this machine".into()
+        } else {
+            short
+        }
+    })
+}
+
+/// A remote server address as stored: scheme, host and port only. A pasted
+/// URL may carry the token as `?token=`; it is split off and returned.
+pub(crate) fn normalize_url(raw: &str) -> Result<(String, Option<String>), String> {
+    let raw = raw.trim();
+    let parsed = tauri::Url::parse(raw).map_err(|_| format!("not a URL: {raw}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("the address must start with http:// or https://".into());
+    }
+    let host = parsed.host_str().ok_or("the address has no host")?;
+    let token = parsed
+        .query_pairs()
+        .find(|(k, _)| k == "token")
+        .map(|(_, v)| v.into_owned())
+        .filter(|t| !t.is_empty());
+    let port = parsed.port().map(|p| format!(":{p}")).unwrap_or_default();
+    Ok((format!("{}://{host}{port}", parsed.scheme()), token))
+}
+
+/// Applies a saved edit (or a new machine) to the list; returns the record.
+pub(crate) fn apply_input(
+    machines: &mut Vec<Machine>,
+    input: MachineInput,
+) -> Result<Machine, String> {
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return Err("a machine needs a name".into());
+    }
+    let (url, url_token) = normalize_url(&input.url)?;
+    let id = input.id.filter(|i| !i.is_empty());
+    if machines
+        .iter()
+        .any(|m| Some(&m.id) != id.as_ref() && m.name.eq_ignore_ascii_case(&name))
+    {
+        return Err(format!("there is already a machine named \"{name}\""));
+    }
+    let token = input
+        .token
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .or(url_token);
+    match id {
+        Some(id) => {
+            let m = machines
+                .iter_mut()
+                .find(|m| m.id == id)
+                .ok_or("that machine was removed")?;
+            if m.url != url {
+                m.host = None;
+            }
+            m.name = name;
+            m.url = url;
+            if let Some(t) = token {
+                m.token = t;
+            }
+            Ok(m.clone())
+        }
+        None => {
+            let m = Machine {
+                id: crate::chat::new_uuid(),
+                name,
+                url,
+                token: token.unwrap_or_default(),
+                host: None,
+            };
+            machines.push(m.clone());
+            Ok(m)
+        }
+    }
+}
+
+/// The machine a tool call's `machine` argument means: another one by name,
+/// this one by its own name, then another by the name it gives itself. None
+/// is this machine.
+pub fn resolve(machines: &[Machine], r: &str, self_name: &str) -> Result<Option<Machine>, String> {
+    let r = r.trim();
+    if r.is_empty() {
+        return Ok(None);
+    }
+    if let Some(m) = machines.iter().find(|m| m.name.eq_ignore_ascii_case(r)) {
+        return Ok(Some(m.clone()));
+    }
+    if r.eq_ignore_ascii_case(self_name) {
+        return Ok(None);
+    }
+    if let Some(m) = machines
+        .iter()
+        .find(|m| m.host.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(r)))
+    {
+        return Ok(Some(m.clone()));
+    }
+    let names: Vec<&str> = machines.iter().map(|m| m.name.as_str()).collect();
+    Err(if names.is_empty() {
+        format!("no machine \"{r}\"; none are set up (Settings, Machines)")
+    } else {
+        format!("no machine \"{r}\"; machines: {}", names.join(", "))
+    })
+}
+
+/// How a call from another machine names it here: the machine set up with
+/// that name for itself, if any (true), else its own name (false).
+pub fn name_for_host(machines: &[Machine], host: &str) -> (String, bool) {
+    machines
+        .iter()
+        .find(|m| {
+            m.host
+                .as_deref()
+                .is_some_and(|h| h.eq_ignore_ascii_case(host))
+        })
+        .or_else(|| machines.iter().find(|m| m.name.eq_ignore_ascii_case(host)))
+        .map_or((host.to_string(), false), |m| (m.name.clone(), true))
+}
+
+/// Calls a command on a machine's remote API. Blocking: run it off the async
+/// runtime. Errors name the machine, never its address's token.
+pub fn call(m: &Machine, command: &str, args: &Value, timeout: Duration) -> Result<Value, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(timeout))
+        .build()
+        .into();
+    let url = format!("{}/api/invoke/{command}", m.url);
+    let mut req = agent.post(&url).header("Content-Type", "application/json");
+    if !m.token.is_empty() {
+        req = req.header("Authorization", &format!("Bearer {}", m.token));
+    }
+    let mut res = req
+        .send(args.to_string())
+        .map_err(|e| offline_error(&m.name, &e))?;
+    let status = res.status().as_u16();
+    let body = res.body_mut().read_to_string().unwrap_or_default();
+    match status {
+        200 => serde_json::from_str(&body)
+            .map_err(|_| format!("machine \"{}\" sent a reply Mandor can't read", m.name)),
+        401 => Err(format!(
+            "machine \"{}\" refused the token; update it under Settings, Machines",
+            m.name
+        )),
+        404 => Err(format!(
+            "machine \"{}\" doesn't know \"{command}\"; it may run an older Mandor",
+            m.name
+        )),
+        _ => {
+            let msg = serde_json::from_str::<Value>(&body)
+                .ok()
+                .and_then(|v| v["error"].as_str().map(str::to_string))
+                .unwrap_or_else(|| format!("HTTP {status}"));
+            Err(format!("machine \"{}\": {msg}", m.name))
+        }
+    }
+}
+
+fn offline_error(name: &str, e: &ureq::Error) -> String {
+    let why = match e {
+        ureq::Error::Timeout(_) => "didn't answer in time",
+        ureq::Error::HostNotFound => "its address doesn't resolve",
+        ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::ConnectionRefused => {
+            "nothing is listening at its address (is Mandor running there, with Remote access on?)"
+        }
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => "the secure connection failed",
+        _ => "it can't be reached",
+    };
+    format!("machine \"{name}\" is offline: {why}")
+}
+
+fn update_host(id: &str, host: &str) {
+    let mut machines = load();
+    if let Some(m) = machines.iter_mut().find(|m| m.id == id) {
+        if m.host.as_deref() != Some(host) {
+            m.host = Some(host.to_string());
+            let _ = save(&machines);
+        }
+    }
+}
+
+// --- commands (desktop window only; webserver.rs doesn't expose them) ---
+
+#[tauri::command]
+pub fn machines_list() -> Vec<MachineView> {
+    load().iter().map(MachineView::from).collect()
+}
+
+#[tauri::command]
+pub fn machine_save(machine: MachineInput) -> Result<MachineView, String> {
+    let mut machines = load();
+    let m = apply_input(&mut machines, machine)?;
+    save(&machines)?;
+    Ok(MachineView::from(&m))
+}
+
+#[tauri::command]
+pub fn machine_delete(app: AppHandle, id: String) -> Result<(), String> {
+    let mut machines = load();
+    machines.retain(|m| m.id != id);
+    save(&machines)?;
+    if let Some(w) = app.get_webview_window(&window_label(&id)) {
+        let _ = w.close();
+    }
+    Ok(())
+}
+
+/// Reaches the machine and checks the token: `{ host, version }`.
+#[tauri::command]
+pub async fn machine_check(id: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let m = load()
+            .into_iter()
+            .find(|m| m.id == id)
+            .ok_or("that machine was removed")?;
+        let info = call(&m, "app_info", &json!({}), CHECK_TIMEOUT)?;
+        let host = info["host"].as_str().map(str::to_string);
+        if let Some(h) = &host {
+            update_host(&m.id, h);
+        }
+        Ok(json!({ "host": host, "version": info["version"] }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn window_label(id: &str) -> String {
+    format!("machine-{id}")
+}
+
+/// The machine's web UI, with the token it needs to sign in.
+fn window_url(m: &Machine) -> Result<tauri::Url, String> {
+    let mut url = tauri::Url::parse(&m.url).map_err(|e| e.to_string())?;
+    if !m.token.is_empty() {
+        url.query_pairs_mut().append_pair("token", &m.token);
+    }
+    Ok(url)
+}
+
+/// Opens (or focuses) a window showing another machine's web UI. It is a plain
+/// web page there: no window label matches a capability, so it gets no access
+/// to this machine's commands.
+#[tauri::command]
+pub fn open_machine_window(app: AppHandle, id: String) -> Result<(), String> {
+    let label = window_label(&id);
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let m = load()
+        .into_iter()
+        .find(|m| m.id == id)
+        .ok_or("that machine was removed")?;
+    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(window_url(&m)?))
+        .title(format!("Mandor: {}", m.name))
+        .inner_size(1200.0, 800.0)
+        .min_inner_size(600.0, 400.0)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(id: Option<&str>, name: &str, url: &str, token: Option<&str>) -> MachineInput {
+        MachineInput {
+            id: id.map(str::to_string),
+            name: name.into(),
+            url: url.into(),
+            token: token.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn addresses_keep_only_scheme_host_and_port() {
+        assert_eq!(
+            normalize_url(" https://m2.tail.ts.net/some/path/ ").unwrap(),
+            ("https://m2.tail.ts.net".into(), None)
+        );
+        assert_eq!(
+            normalize_url("http://100.64.0.2:7420/?token=s3cret#session=x").unwrap(),
+            ("http://100.64.0.2:7420".into(), Some("s3cret".into()))
+        );
+        assert_eq!(
+            normalize_url("http://[::1]:7420").unwrap().0,
+            "http://[::1]:7420"
+        );
+        assert!(normalize_url("ftp://host").is_err());
+        assert!(normalize_url("host:7420").is_err());
+    }
+
+    #[test]
+    fn saving_keeps_the_token_unless_a_new_one_is_given() {
+        let mut ms = Vec::new();
+        let m = apply_input(&mut ms, input(None, "M2", "http://m2:7420/?token=t1", None)).unwrap();
+        assert_eq!(m.token, "t1");
+        let m = apply_input(
+            &mut ms,
+            input(Some(&m.id), "M2 Pro", "http://m2:7420", None),
+        )
+        .unwrap();
+        assert_eq!((m.name.as_str(), m.token.as_str()), ("M2 Pro", "t1"));
+        let m = apply_input(
+            &mut ms,
+            input(Some(&m.id), "M2 Pro", "http://m2:7420", Some(" t2 ")),
+        )
+        .unwrap();
+        assert_eq!(m.token, "t2");
+        assert_eq!(ms.len(), 1);
+    }
+
+    #[test]
+    fn a_new_address_forgets_the_learned_host() {
+        let mut ms = Vec::new();
+        let id = apply_input(&mut ms, input(None, "pc", "http://pc:7420", None))
+            .unwrap()
+            .id;
+        ms[0].host = Some("office-pc".into());
+        apply_input(&mut ms, input(Some(&id), "pc", "http://pc:7420/", None)).unwrap();
+        assert_eq!(ms[0].host.as_deref(), Some("office-pc"));
+        apply_input(&mut ms, input(Some(&id), "pc", "http://pc2:7420", None)).unwrap();
+        assert_eq!(ms[0].host, None);
+    }
+
+    #[test]
+    fn names_are_required_and_unique() {
+        let mut ms = Vec::new();
+        assert!(apply_input(&mut ms, input(None, " ", "http://a", None)).is_err());
+        let id = apply_input(&mut ms, input(None, "Mac", "http://a", None))
+            .unwrap()
+            .id;
+        assert!(apply_input(&mut ms, input(None, "mac", "http://b", None)).is_err());
+        assert!(apply_input(&mut ms, input(Some(&id), "MAC", "http://a", None)).is_ok());
+        assert!(apply_input(&mut ms, input(Some("gone"), "x", "http://a", None)).is_err());
+    }
+
+    #[test]
+    fn clients_never_see_the_token() {
+        let m = Machine {
+            id: "1".into(),
+            name: "m2".into(),
+            url: "http://m2".into(),
+            token: "secret".into(),
+            host: None,
+        };
+        let v = serde_json::to_string(&MachineView::from(&m)).unwrap();
+        assert!(!v.contains("secret"));
+        assert!(v.contains("\"hasToken\":true"));
+    }
+
+    fn two() -> Vec<Machine> {
+        vec![
+            Machine {
+                id: "1".into(),
+                name: "PC".into(),
+                host: Some("office-pc".into()),
+                ..Default::default()
+            },
+            Machine {
+                id: "2".into(),
+                name: "M2".into(),
+                host: Some("studio-mac".into()),
+                ..Default::default()
+            },
+        ]
+    }
+
+    #[test]
+    fn a_machine_is_found_by_name_then_as_this_one_then_by_host() {
+        let ms = two();
+        let id = |r: &str, me: &str| resolve(&ms, r, me).map(|m| m.map(|m| m.id));
+        assert_eq!(id("", "laptop"), Ok(None));
+        assert_eq!(id("pc", "laptop"), Ok(Some("1".into())));
+        assert_eq!(id("Studio-Mac", "laptop"), Ok(Some("2".into())));
+        assert_eq!(id("LAPTOP", "laptop"), Ok(None));
+        // A peer that learned this machine's own name doesn't shadow it.
+        assert_eq!(id("office-pc", "office-pc"), Ok(None));
+        let e = id("m3", "laptop").unwrap_err();
+        assert!(e.contains("machines: PC, M2"), "{e}");
+        assert!(resolve(&[], "m3", "laptop")
+            .unwrap_err()
+            .contains("none are set up"));
+    }
+
+    #[test]
+    fn a_calling_machine_is_named_as_it_is_set_up_here() {
+        let ms = two();
+        assert_eq!(name_for_host(&ms, "STUDIO-MAC"), ("M2".into(), true));
+        assert_eq!(name_for_host(&ms, "pc"), ("PC".into(), true));
+        assert_eq!(name_for_host(&ms, "laptop"), ("laptop".into(), false));
+    }
+
+    #[test]
+    fn the_window_url_carries_the_token() {
+        let m = Machine {
+            url: "https://m2.ts.net".into(),
+            token: "a b".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            window_url(&m).unwrap().as_str(),
+            "https://m2.ts.net/?token=a+b"
+        );
+    }
+}

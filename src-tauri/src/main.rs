@@ -6,6 +6,7 @@ mod appicon;
 mod chat;
 mod client_api;
 mod client_store;
+mod machines;
 mod mcp;
 mod notifier;
 mod pty;
@@ -369,6 +370,7 @@ fn app_info() -> serde_json::Value {
     serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
         "description": env!("CARGO_PKG_DESCRIPTION"),
+        "host": machines::self_host(),
     })
 }
 
@@ -926,6 +928,7 @@ fn main() {
     ensure_tools_on_path();
 
     let relaunched = std::env::var_os(RELAUNCH_ENV).is_some();
+    let hidden_arg = std::env::args().any(|a| a == "--hidden");
     std::env::remove_var(RELAUNCH_ENV); // keep it out of session PTYs
 
     // Clear any incognito config dirs left by a previous crash (clean exits delete
@@ -1053,7 +1056,11 @@ fn main() {
                         | StateFlags::FULLSCREEN,
                 );
                 let _ = win.show();
-                if !relaunched && launched_by_gnome_autostart() {
+                // A machine with no one at its screen (a headless Mac) starts
+                // in the tray, by setting or with --hidden (for a LaunchAgent).
+                let start_hidden = hidden_arg
+                    || store::read(&app.state(), "")["settings"]["startHidden"] == true;
+                if !relaunched && (start_hidden || launched_by_gnome_autostart()) {
                     // Let the webview map and run its JS (sessions reconnect
                     // there) once, then hide back to tray without ever
                     // stealing focus — same end state as a user opening and
@@ -1122,6 +1129,11 @@ fn main() {
             session_mtimes,
             open_session_window,
             open_profile_window,
+            machines::machines_list,
+            machines::machine_save,
+            machines::machine_delete,
+            machines::machine_check,
+            machines::open_machine_window,
             show_main_window,
             create_profile,
             delete_profile,
