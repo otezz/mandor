@@ -6,7 +6,11 @@
 import { ChatView, imageTypeForPath, quotePaths } from "./chat.js";
 import { mergeSessions } from "./store.js";
 
-const IS_REMOTE = !window.__TAURI__;
+// Another machine's web UI opened in a Mandor window (machines.rs) may still
+// see the injected `__TAURI__`, so it counts only on Tauri's own origin.
+const IS_REMOTE =
+  !window.__TAURI__ ||
+  !(location.protocol === "tauri:" || location.hostname === "tauri.localhost");
 let invoke, listen, appWindow, uploadFile;
 let reconnectEvents = () => {};
 
@@ -254,6 +258,7 @@ let settings = {
   bellSound: true, // audible beep when a session rings the terminal bell
   bellSoundFile: "", // custom sound file path; "" = built-in synth beep
   resumeOnStart: false, // after a full restart, resume all sessions (staggered)
+  startHidden: false, // start in the tray with no window (read by the backend)
   remoteByDefault: false,
   chatByDefault: true, // new sessions open in chat view; terminal is the fallback
   closeWithoutApproval: false, // close_session from an agent skips the approval dialog
@@ -2364,6 +2369,14 @@ function openContextMenu(e, kind, id) {
                 () => {},
               ),
       });
+    }
+    if (!IS_REMOTE && machines.length) {
+      items.push({ sep: true });
+      for (const m of machines)
+        items.push({
+          label: `${m.name} (machine)`,
+          run: () => openMachineWindow(m),
+        });
     }
     if (!IS_REMOTE) {
       items.push({ sep: true });
@@ -4984,6 +4997,7 @@ document
     e.stopPropagation(); // the document click handler would close the menu at once
     const r = e.currentTarget.getBoundingClientRect();
     await loadProfiles(); // pick up profiles added or renamed in another window
+    if (!IS_REMOTE) await loadMachines();
     openContextMenu({ clientX: r.left, clientY: r.top }, "profiles", null);
   });
 
@@ -6236,6 +6250,144 @@ function renderSettingsProfiles() {
   }
 }
 
+// --- machines: other Mandor instances, each opened in its own window ---
+// The backend keeps their tokens; this window only ever sees `hasToken`.
+let machines = [];
+let editingMachine = null;
+
+async function loadMachines() {
+  try {
+    machines = await invoke("machines_list");
+  } catch {
+    machines = [];
+  }
+}
+
+function openMachineWindow(m) {
+  invoke("open_machine_window", { id: m.id }).catch((e) => alert(String(e)));
+}
+
+async function loadMachineSettings() {
+  if (IS_REMOTE) return;
+  invoke("app_info")
+    .then((info) => {
+      document.getElementById("set-machines-self").textContent = info.host;
+    })
+    .catch(() => {});
+  closeMachineForm();
+  await loadMachines();
+  renderSettingsMachines();
+}
+
+function renderSettingsMachines() {
+  const box = document.getElementById("set-machines");
+  box.replaceChildren();
+  if (!machines.length) {
+    box.append(
+      Object.assign(document.createElement("div"), {
+        className: "set-hint",
+        textContent: "No machines yet.",
+      }),
+    );
+    return;
+  }
+  for (const m of machines) {
+    const row = document.createElement("div");
+    row.className = "set-group-row";
+    const text = document.createElement("span");
+    text.className = "set-row-text";
+    const name = Object.assign(document.createElement("span"), {
+      className: "set-label",
+      textContent: m.name,
+    });
+    const status = Object.assign(document.createElement("span"), {
+      className: "set-hint",
+      textContent: m.url + (m.hasToken ? "" : " (no token)"),
+    });
+    text.append(name, status);
+    const check = ghostBtn("Check", async () => {
+      status.textContent = "Checking…";
+      try {
+        const info = await invoke("machine_check", { id: m.id });
+        status.textContent = `Reachable: ${info.host}, Mandor ${info.version}`;
+      } catch (e) {
+        status.textContent = String(e);
+      }
+    });
+    let armed = false;
+    const del = ghostBtn("Remove", async () => {
+      if (!armed) {
+        armed = true;
+        del.textContent = "Remove, sure?";
+        setTimeout(() => {
+          armed = false;
+          del.textContent = "Remove";
+        }, 3000);
+        return;
+      }
+      await invoke("machine_delete", { id: m.id }).catch(() => {});
+      loadMachineSettings();
+    });
+    row.append(
+      text,
+      ghostBtn("Open window", () => openMachineWindow(m)),
+      check,
+      ghostBtn("Edit", () => openMachineForm(m)),
+      del,
+    );
+    box.append(row);
+  }
+}
+
+function openMachineForm(m) {
+  editingMachine = m || null;
+  document.getElementById("set-machine-name").value = m?.name || "";
+  document.getElementById("set-machine-url").value = m?.url || "";
+  const token = document.getElementById("set-machine-token");
+  token.value = "";
+  token.placeholder = m?.hasToken
+    ? "Access token (leave blank to keep the saved one)"
+    : "Access token";
+  document.getElementById("set-machine-err").hidden = true;
+  document.getElementById("set-machine-form").hidden = false;
+  document.getElementById("set-machine-name").focus();
+}
+
+function closeMachineForm() {
+  editingMachine = null;
+  document.getElementById("set-machine-token").value = "";
+  document.getElementById("set-machine-form").hidden = true;
+}
+
+async function saveMachineForm() {
+  const err = document.getElementById("set-machine-err");
+  try {
+    await invoke("machine_save", {
+      machine: {
+        id: editingMachine?.id ?? null,
+        name: document.getElementById("set-machine-name").value,
+        url: document.getElementById("set-machine-url").value,
+        token: document.getElementById("set-machine-token").value || null,
+      },
+    });
+  } catch (e) {
+    err.textContent = String(e);
+    err.hidden = false;
+    return;
+  }
+  loadMachineSettings();
+}
+
+document
+  .getElementById("set-add-machine")
+  .addEventListener("click", () => openMachineForm(null));
+document
+  .getElementById("set-machine-cancel")
+  .addEventListener("click", closeMachineForm);
+document
+  .getElementById("set-machine-save")
+  .addEventListener("click", saveMachineForm);
+
 function deleteProfile(id) {
   profiles = profiles.filter((p) => p.id !== id);
   saveProfiles();
@@ -6310,6 +6462,7 @@ function openSettings() {
     settings.bellSound !== false;
   document.getElementById("set-resume-on-start").checked =
     !!settings.resumeOnStart;
+  document.getElementById("set-start-hidden").checked = !!settings.startHidden;
   document.getElementById("set-suspend-idle").checked = !!settings.suspendIdle;
   document.getElementById("set-suspend-hours").value =
     settings.suspendIdleHours || 3;
@@ -6329,6 +6482,7 @@ function openSettings() {
   renderSettingsGroups();
   renderSettingsProfiles();
   document.getElementById("set-profile-form").hidden = true;
+  loadMachineSettings();
   clearProfileForm();
   renderCustomThemes();
   document.getElementById("set-theme-form").hidden = true;
@@ -6522,6 +6676,10 @@ document
     copyOnSelect = e.target.checked;
     persistClient();
   });
+document.getElementById("set-start-hidden").addEventListener("change", (e) => {
+  settings.startHidden = e.target.checked;
+  persist();
+});
 document.getElementById("set-suspend-idle").addEventListener("change", (e) => {
   settings.suspendIdle = e.target.checked;
   persist();

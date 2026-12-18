@@ -6,7 +6,7 @@ Turn it on under Settings, Remote access. It listens on `127.0.0.1:7420` by defa
 
 ## Auth
 
-Every request carries the remote token as a query parameter: `?token=<token>`. A wrong or missing token gets `401`. The token is in Settings, Remote access.
+Every request carries the remote token, as a header `Authorization: Bearer <token>` (preferred: it stays out of URLs and logs) or as a query parameter `?token=<token>`. A wrong or missing token gets `401`. The token is in Settings, Remote access. A page loaded with `?token=` also gets an HttpOnly cookie (`mandor_token_<port>`), so its scripts and styles load without the token in their URLs. No token set means no check at all: then the tunnel in front is the only lock.
 
 ## Calling commands
 
@@ -165,6 +165,7 @@ Each is one small change, saved at once and sent to every client as `store-updat
 - `list_sessions { profileId? }`: resumable transcripts on disk (the Resume picker).
 - `browse_dir { path? }`: subfolders of `path` (default home), for picking a `cwd`.
 - `POST /api/upload?token=&name=<file>` with the raw bytes: saves a file on the Mandor machine and returns `{ path }`, to reference in a message.
-- `app_info`, `get_profiles`.
+- `app_info`: `{ version, description, host }`; `host` is the machine's name for itself.
+- `get_profiles`.
 
 The full command list is the `dispatch` match in `src-tauri/src/webserver.rs`.

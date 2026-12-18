@@ -2510,6 +2510,8 @@ label.set-row {
    share the exact same attribute value. */
 body.remote .titlebar-controls,
 body.remote #set-run-on-startup-row,
+body.remote #set-start-hidden-row,
+body.remote [data-section="machines"],
 body.remote #set-editor-row,
 body.remote [data-section="profiles"],
 body.remote #sidebar-quit,
@@ -2519,6 +2521,11 @@ body.remote #set-terminal-row,
 body.remote #set-bell-file-btn,
 body.remote [data-section="remote"] {
   display: none !important;
+}
+
+/* Read from the default profile's settings at launch only. */
+body.profile-window #set-start-hidden-row {
+  display: none;
 }
 
 /* macOS desktop: the native frame supplies window buttons, resizing and edges;
