@@ -900,6 +900,15 @@ fn show_main(app: &tauri::AppHandle) {
 }
 
 fn main() {
+    // glibc gives each thread that allocates its own 64 MB malloc arena, and the
+    // many runtime and session threads left about 200 MB of mostly empty arenas
+    // after a day. Two arenas cut that to about 80 MB. Runs before any thread
+    // starts; MALLOC_ARENA_MAX in the environment still wins.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
+    }
+
     // WebKitGTK's Wayland DMA-BUF renderer can attach a stale SHM buffer to a
     // surface already bound to wp_linux_drm_syncobj_surface_v1 (explicit sync),
     // which is a protocol violation — the compositor kills the connection with
