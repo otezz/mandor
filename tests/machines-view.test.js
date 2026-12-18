@@ -165,4 +165,31 @@ describe("machine sections", () => {
     view.onLink({ machine: "gone", connected: true });
     expect(renders).toBe(before);
   });
+
+  test("the shown session is highlighted until cleared", async () => {
+    view.onLink({ machine: "m1", connected: true });
+    await Bun.sleep(0);
+    view.select("m1", "s1");
+    const active = () =>
+      [...rendered().box.querySelectorAll(".machine-row.active")].map(
+        (r) => r.dataset.id,
+      );
+    expect(active()).toEqual(["s1"]);
+    view.select("m2", "s1");
+    expect(active()).toEqual([]);
+    view.select(null);
+    expect(active()).toEqual([]);
+  });
+
+  test("a session is looked up with its machine's name", async () => {
+    view.onLink({ machine: "m1", connected: true });
+    await Bun.sleep(0);
+    expect(view.session("m1", "s2")).toMatchObject({
+      id: "s2",
+      cwd: "/home/x/notes",
+      machineName: "studio-mac",
+    });
+    expect(view.session("m1", "nope")).toBeNull();
+    expect(view.session("gone", "s1")).toBeNull();
+  });
 });

@@ -1138,6 +1138,7 @@ fn main() {
             machines::open_machine_window,
             machine_link::machine_watch,
             machine_link::machine_invoke,
+            machine_link::machine_show,
             show_main_window,
             create_profile,
             delete_profile,

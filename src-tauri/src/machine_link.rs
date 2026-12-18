@@ -3,7 +3,7 @@
 //! `machine_invoke`. Tokens stay here; the window only names a machine.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -23,8 +23,17 @@ const MAX_RETRY: Duration = Duration::from_secs(15);
 const PING_EVERY: Duration = Duration::from_secs(30);
 const SILENT_LIMIT: Duration = Duration::from_secs(75);
 
+/// A session's live output is relayed only while the window shows it: every
+/// event crosses into the webview, and a busy peer streams a lot.
+const STREAMS: [&str; 2] = ["chat-event", "pty-output"];
+
+type Shown = Arc<Mutex<Option<(String, String)>>>;
+
 #[derive(Default)]
-pub struct Links(Mutex<HashMap<String, JoinHandle<()>>>);
+pub struct Links {
+    tasks: Mutex<HashMap<String, JoinHandle<()>>>,
+    shown: Shown,
+}
 
 fn ws_url(m: &Machine) -> Result<String, String> {
     let rest = m
@@ -46,15 +55,20 @@ fn emit_link(app: &AppHandle, id: &str, connected: bool, error: Option<String>) 
 }
 
 /// What one socket message from a peer becomes in this window, if anything.
-fn relayed(id: &str, text: &str) -> Option<Value> {
+fn relayed(id: &str, text: &str, shown: Option<&(String, String)>) -> Option<Value> {
     let msg: Value = serde_json::from_str(text).ok()?;
     let event = msg.get("event")?.as_str()?;
-    Some(
-        json!({ "machine": id, "event": event, "payload": msg.get("payload").cloned().unwrap_or(Value::Null) }),
-    )
+    let payload = msg.get("payload").cloned().unwrap_or(Value::Null);
+    if STREAMS.contains(&event) {
+        let session = payload.get("id").and_then(Value::as_str);
+        if shown.is_none_or(|(m, s)| m != id || Some(s.as_str()) != session) {
+            return None;
+        }
+    }
+    Some(json!({ "machine": id, "event": event, "payload": payload }))
 }
 
-async fn session(app: &AppHandle, m: &Machine) -> Result<(), String> {
+async fn session(app: &AppHandle, m: &Machine, shown: &Shown) -> Result<(), String> {
     let mut req = ws_url(m)?
         .into_client_request()
         .map_err(|e| e.to_string())?;
@@ -75,7 +89,8 @@ async fn session(app: &AppHandle, m: &Machine) -> Result<(), String> {
             msg = rx.next() => match msg {
                 Some(Ok(Message::Text(text))) => {
                     heard = tokio::time::Instant::now();
-                    if let Some(ev) = relayed(&m.id, &text) {
+                    let ev = relayed(&m.id, &text, shown.lock().unwrap().as_ref());
+                    if let Some(ev) = ev {
                         let _ = app.emit_to("main", "machine-event", ev);
                     }
                 }
@@ -108,7 +123,7 @@ fn link_error(name: &str, e: &tokio_tungstenite::tungstenite::Error) -> String {
 /// Keeps one machine's socket up until its task is aborted or the machine is
 /// removed. Its record is read again on every attempt, so an edited address
 /// or token applies on the next reconnect.
-async fn run(app: AppHandle, id: String) {
+async fn run(app: AppHandle, id: String, shown: Shown) {
     let mut delay = FIRST_RETRY;
     loop {
         let Some(m) = machines::load().into_iter().find(|m| m.id == id) else {
@@ -116,7 +131,7 @@ async fn run(app: AppHandle, id: String) {
             return;
         };
         let started = tokio::time::Instant::now();
-        let error = session(&app, &m).await.err();
+        let error = session(&app, &m, &shown).await.err();
         emit_link(&app, &id, false, error);
         if started.elapsed() > MAX_RETRY {
             delay = FIRST_RETRY;
@@ -129,7 +144,7 @@ async fn run(app: AppHandle, id: String) {
 /// The machines whose events the main window wants; others stop.
 #[tauri::command]
 pub fn machine_watch(app: AppHandle, links: State<Links>, ids: Vec<String>) {
-    let mut tasks = links.0.lock().unwrap();
+    let mut tasks = links.tasks.lock().unwrap();
     tasks.retain(|id, task| {
         let keep = ids.contains(id);
         if !keep {
@@ -138,10 +153,16 @@ pub fn machine_watch(app: AppHandle, links: State<Links>, ids: Vec<String>) {
         keep
     });
     for id in ids {
-        tasks
-            .entry(id.clone())
-            .or_insert_with(|| tauri::async_runtime::spawn(run(app.clone(), id)));
+        tasks.entry(id.clone()).or_insert_with(|| {
+            tauri::async_runtime::spawn(run(app.clone(), id, links.shown.clone()))
+        });
     }
+}
+
+/// The other machine's session the main window shows, if any.
+#[tauri::command]
+pub fn machine_show(links: State<Links>, machine: Option<String>, session: Option<String>) {
+    *links.shown.lock().unwrap() = machine.zip(session);
 }
 
 /// Runs one of a machine's remote API commands and returns its result.
@@ -199,6 +220,7 @@ mod tests {
         let ev = relayed(
             "m1",
             r#"{"event":"session-status","payload":{"id":"s","status":"idle"}}"#,
+            None,
         );
         assert_eq!(
             ev,
@@ -206,7 +228,22 @@ mod tests {
                 json!({"machine": "m1", "event": "session-status", "payload": {"id": "s", "status": "idle"}})
             )
         );
-        assert_eq!(relayed("m1", "not json"), None);
-        assert_eq!(relayed("m1", r#"{"payload":{}}"#), None);
+        assert_eq!(relayed("m1", "not json", None), None);
+        assert_eq!(relayed("m1", r#"{"payload":{}}"#, None), None);
+    }
+
+    #[test]
+    fn only_the_shown_session_streams() {
+        let chat = r#"{"event":"chat-event","payload":{"id":"s1","events":[]}}"#;
+        let pty = r#"{"event":"pty-output","payload":{"id":"s1","data":""}}"#;
+        let shown = ("m1".to_string(), "s1".to_string());
+        assert!(relayed("m1", chat, Some(&shown)).is_some());
+        assert!(relayed("m1", pty, Some(&shown)).is_some());
+        assert_eq!(relayed("m1", chat, None), None);
+        assert_eq!(relayed("m2", chat, Some(&shown)), None);
+        let other = ("m1".to_string(), "s2".to_string());
+        assert_eq!(relayed("m1", chat, Some(&other)), None);
+        let exit = r#"{"event":"chat-exit","payload":{"id":"s1"}}"#;
+        assert!(relayed("m1", exit, None).is_some());
     }
 }

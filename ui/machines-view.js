@@ -32,6 +32,7 @@ export class MachineSections {
     this.storage = storage;
     this.machines = new Map();
     this.timers = new Map();
+    this.active = null;
     this.collapsed = new Set(this.readCollapsed());
   }
 
@@ -61,6 +62,19 @@ export class MachineSections {
     }
     this.machines = next;
     this.invoke("machine_watch", { ids: [...next.keys()] }).catch(() => {});
+    this.changed();
+  }
+
+  // What session_list said about one session, plus its machine's name.
+  session(machineId, id) {
+    const m = this.machines.get(machineId);
+    const s = m?.sessions.find((x) => x.id === id);
+    return s ? { ...s, machineName: m.name } : null;
+  }
+
+  // The row shown in the main area, highlighted; null for none.
+  select(machineId, id) {
+    this.active = machineId ? { machine: machineId, id } : null;
     this.changed();
   }
 
@@ -196,6 +210,8 @@ export class MachineSections {
     row.className = "session-row machine-row";
     row.dataset.machine = m.id;
     row.dataset.id = s.id;
+    if (this.active?.machine === m.id && this.active.id === s.id)
+      row.classList.add("active");
     if (!s.live) row.classList.add("cold");
     if (s.waiting) row.classList.add("asking");
     else if (s.status === "needs-attention") row.classList.add("has-attention");

@@ -227,6 +227,8 @@ let savedActiveId = null; // the session that was active last, restored on launc
 let recentDirs = []; // recently-used session directories, most recent first
 let sidebarCollapsed = false;
 let machineSections = null; // other machines' sessions in the sidebar (main window)
+let remoteView = null; // one of those shown in the main area
+let remoteViewingTimer = null;
 let sessionFilter = "all"; // sidebar filter: "all" | "live" | "recent"
 // Per-client (like activeId/viewMode above): a remote browser tab and the
 // desktop app may each want this on/off independently.
@@ -306,7 +308,11 @@ function appLabel() {
 function updateTitle() {
   const s = sessions.get(activeId);
   document.getElementById("titlebar-app").textContent = appLabel();
-  titleEl.textContent = s ? s.name : "";
+  titleEl.textContent = s
+    ? s.name
+    : remoteView
+      ? `${remoteView.name} · ${remoteView.machineName}`
+      : "";
   document.getElementById("open-editor-btn").disabled = !s;
   document.getElementById("editor-pick-btn").disabled = !s;
   document.getElementById("open-terminal-btn").disabled = !s;
@@ -2735,14 +2741,23 @@ function addPaneChrome(s, el) {
   });
 }
 
+// A session on another machine (the remote view) runs its commands there.
+function callFor(s, command, args) {
+  return s.machine
+    ? invoke("machine_invoke", { machine: s.machine, command, args })
+    : invoke(command, args);
+}
+
+const profileOf = (s) => (s.machine ? null : PROFILE_ID);
+
 function chatControl(s, request) {
-  return invoke("chat_control", { id: s.id, request });
+  return callFor(s, "chat_control", { id: s.id, request });
 }
 
 function chatSend(s, text, images) {
   if (!s.live) return s.term?.note("Session isn't running.", "error");
   s.lastActivityMs = Date.now();
-  invoke("chat_send", { id: s.id, text, images }).catch((e) =>
+  callFor(s, "chat_send", { id: s.id, text, images }).catch((e) =>
     s.term?.note(`Couldn't send: ${e}`, "error"),
   );
 }
@@ -2762,42 +2777,50 @@ function attachChat(s) {
       send: (text, images) => chatSend(s, text, images),
       bash: (command) => {
         if (!s.live) return s.term?.note("Session isn't running.", "error");
-        invoke("chat_bash", { id: s.id, command }).catch(report);
+        callFor(s, "chat_bash", { id: s.id, command }).catch(report);
       },
       interrupt: () => chatControl(s, { subtype: "interrupt" }).catch(report),
       control: (request) => chatControl(s, request).catch(report),
-      queuedImages: (uuid) => invoke("chat_queued_images", { id: s.id, uuid }),
+      queuedImages: (uuid) =>
+        callFor(s, "chat_queued_images", { id: s.id, uuid }),
       copy: (text) => copyWithFeedback(text),
       selected: (text) => {
         if (copyOnSelect) copyWithFeedback(text);
       },
-      location: () => invoke("chat_location", { id: s.id, cwd: s.cwd }),
+      location: () => callFor(s, "chat_location", { id: s.id, cwd: s.cwd }),
       answer: (requestId, response) =>
-        invoke("chat_permission", { id: s.id, requestId, response }).catch(
+        callFor(s, "chat_permission", { id: s.id, requestId, response }).catch(
           report,
         ),
       openUrl: (url) =>
         IS_REMOTE
           ? window.open(url, "_blank", "noopener")
           : invoke("open_url", { url }).catch(report),
-      pickFiles: IS_REMOTE
-        ? undefined
-        : async () => {
-            try {
-              const paths = await invoke("plugin:dialog|open", {
-                options: { title: "Attach files", multiple: true },
-              });
-              if (paths?.length) await attachDroppedFiles(s, paths);
-            } catch (e) {
-              report(e);
-            }
-          },
+      // A path on this machine means nothing on another one.
+      pickFiles:
+        IS_REMOTE || s.machine
+          ? undefined
+          : async () => {
+              try {
+                const paths = await invoke("plugin:dialog|open", {
+                  options: { title: "Attach files", multiple: true },
+                });
+                if (paths?.length) await attachDroppedFiles(s, paths);
+              } catch (e) {
+                report(e);
+              }
+            },
       // The desktop attaches by path instead (pickFiles, drop).
-      uploadFiles: IS_REMOTE
-        ? (files) => uploadAndInsert(files, s.id)
-        : undefined,
+      uploadFiles:
+        IS_REMOTE && !s.machine
+          ? (files) => uploadAndInsert(files, s.id)
+          : undefined,
       image: (query) =>
-        invoke("chat_image", { id: s.id, profileId: PROFILE_ID, ...query }),
+        callFor(s, "chat_image", {
+          id: s.id,
+          profileId: profileOf(s),
+          ...query,
+        }),
     },
   });
   s.fit = { fit() {} };
@@ -2805,7 +2828,7 @@ function attachChat(s) {
   s.search.onDidChangeResults((r) => showFindResults(s, r));
   s.el = el;
   s.ligatureJoinerId = null;
-  addPaneChrome(s, el);
+  if (!s.machine) addPaneChrome(s, el);
 }
 
 // Rebuild a chat view from the transcript (before this process) plus the
@@ -2818,13 +2841,13 @@ async function syncChat(s) {
   const view = s.term;
   if (s.kind !== "chat" || !view) return;
   const ended = view.ended;
-  const dormant = !ended && !visibleIds().includes(s.id);
+  const dormant = !ended && !isShown(s);
   s.chatBuffer = [];
   try {
     if (dormant) {
-      const status = await invoke("chat_status", {
+      const status = await callFor(s, "chat_status", {
         id: s.id,
-        profileId: PROFILE_ID,
+        profileId: profileOf(s),
       });
       if (s.term !== view) return;
       view.reset();
@@ -2832,8 +2855,8 @@ async function syncChat(s) {
       view.setStatus(status);
     } else {
       const [history, snap] = await Promise.all([
-        invoke("chat_history", { id: s.id, profileId: PROFILE_ID }),
-        ended ? null : invoke("chat_snapshot", { id: s.id }),
+        callFor(s, "chat_history", { id: s.id, profileId: profileOf(s) }),
+        ended ? null : callFor(s, "chat_snapshot", { id: s.id }),
       ]);
       if (s.term !== view) return;
       view.reset();
@@ -2848,11 +2871,14 @@ async function syncChat(s) {
   } finally {
     s.chatBuffer = null;
   }
-  refreshBadge(s);
+  if (!s.machine) refreshBadge(s);
   // Shown while its status loaded (on reload, the active session is picked
   // after the syncs start).
-  if (view.dormant && s.term === view && visibleIds().includes(s.id))
-    syncChat(s);
+  if (view.dormant && s.term === view && isShown(s)) syncChat(s);
+}
+
+function isShown(s) {
+  return s.machine ? remoteView === s : visibleIds().includes(s.id);
 }
 
 // A browser (often a phone) keeps only the most recently shown hidden chats
@@ -3429,12 +3455,14 @@ function visibleIds() {
 // Shows/hides each terminal-host, marks the focused pane, and fits every visible
 // terminal (fit() → term.onResize → resize_pty, so the PTY tracks its pane size).
 function renderView() {
+  if (activeId && remoteView) hideRemote();
   document.body.classList.toggle(
     "active-chat",
-    sessions.get(activeId)?.kind === "chat",
+    !!remoteView || sessions.get(activeId)?.kind === "chat",
   );
-  document.body.classList.toggle("no-active", !activeId);
-  if (!activeId) document.body.classList.add("mobile-list");
+  document.body.classList.toggle("no-active", !activeId && !remoteView);
+  if (!activeId && !remoteView) document.body.classList.add("mobile-list");
+  if (remoteView) remoteView.el.style.display = "block";
   const visible = visibleIds();
   const split = viewMode === "split" && visible.length > 1;
   termsEl.classList.toggle("split", split);
@@ -3479,6 +3507,104 @@ function reportViewing(again = false) {
   invoke("set_viewing", { clientId: VIEWING_KEY, ids }).catch(() => {
     viewingSent = null;
   });
+}
+
+// --- another machine's chat session in the main area (machine_link.rs) ---
+// One at a time, and only while shown: leaving it drops the view, and the
+// backend relays its live events only while it is the one shown.
+function openRemote(machine, id) {
+  const info = machineSections.session(machine, id);
+  if (!info || info.kind !== "chat") {
+    invoke("open_machine_window", { id: machine, session: id }).catch((e) =>
+      alert(String(e)),
+    );
+    return;
+  }
+  // Clicking the shown session again starts it if it ended.
+  const shown = remoteView?.machine === machine && remoteView.id === id;
+  if (shown && (remoteView.live || remoteView.resuming)) return;
+  showRemote(machine, { ...info, live: shown ? false : info.live });
+}
+
+async function showRemote(machine, info) {
+  hideRemote();
+  if (viewMode === "split") {
+    viewMode = "single";
+    splitIds = [];
+  }
+  activeId = null;
+  const s = {
+    id: info.id,
+    machine,
+    machineName: info.machineName,
+    kind: "chat",
+    cwd: info.cwd,
+    name: info.name,
+    live: info.live,
+  };
+  remoteView = s;
+  attachChat(s);
+  emptyEl.style.display = "none";
+  renderView();
+  machineSections.select(machine, s.id);
+  updateTitle();
+  persist();
+  s.term.focus();
+  const remoteViewing = (ids) =>
+    callFor(s, "set_viewing", { clientId: VIEWING_KEY, ids }).catch(() => {});
+  remoteViewing([s.id]);
+  remoteViewingTimer = setInterval(() => remoteViewing([s.id]), 60_000);
+  s.unview = () => remoteViewing([]);
+  await invoke("machine_show", { machine, session: s.id }).catch(() => {});
+  if (!s.live) {
+    s.resuming = true;
+    try {
+      await callFor(s, "session_resume", { id: s.id });
+      s.live = true;
+    } catch (e) {
+      s.term.markEnded();
+      s.term.note(`Couldn't start it: ${e}`, "error");
+    }
+    s.resuming = false;
+  }
+  if (remoteView !== s) return;
+  if (s.live) callFor(s, "ack_attention", { id: s.id }).catch(() => {});
+  syncChat(s);
+}
+
+function hideRemote() {
+  const s = remoteView;
+  if (!s) return;
+  remoteView = null;
+  clearInterval(remoteViewingTimer);
+  s.unview?.();
+  s.term.dispose();
+  s.el.remove();
+  invoke("machine_show", { machine: null, session: null }).catch(() => {});
+  machineSections.select(null);
+  emptyEl.style.display = sessions.size ? "none" : "flex";
+}
+
+function onRemoteEvent({ machine, event, payload }) {
+  const s = remoteView;
+  if (!s || machine !== s.machine || payload?.id !== s.id) return;
+  if (event === "chat-event") {
+    if (s.chatBuffer) s.chatBuffer.push(...payload.events);
+    else s.term.applyEvents(payload.events);
+  } else if (event === "chat-exit") {
+    s.live = false;
+    s.term.markEnded();
+  } else if (event === "session-status") {
+    // Only live sessions report a status: started again from elsewhere.
+    if (!s.live && !s.resuming) {
+      s.live = true;
+      syncChat(s);
+    } else if (
+      payload.status === "needs-attention" &&
+      document.visibilityState !== "hidden"
+    )
+      callFor(s, "ack_attention", { id: s.id }).catch(() => {});
+  }
 }
 
 // Add a session as a split pane (entering split mode), materializing/resuming it.
@@ -6294,15 +6420,15 @@ function openMachineWindow(m) {
 if (!IS_REMOTE && !POPOUT && PROFILE_ID === null) {
   machineSections = new MachineSections({
     invoke,
-    open: (id, session) =>
-      invoke("open_machine_window", { id, session }).catch((e) =>
-        alert(String(e)),
-      ),
+    open: openRemote,
     changed: () => renderSessionList(),
     storage: localStorage,
   });
   listen("machine-link", ({ payload }) => machineSections.onLink(payload));
-  listen("machine-event", ({ payload }) => machineSections.onEvent(payload));
+  listen("machine-event", ({ payload }) => {
+    machineSections.onEvent(payload);
+    onRemoteEvent(payload);
+  });
 }
 
 async function loadMachineSettings() {
