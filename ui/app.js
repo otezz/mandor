@@ -5,6 +5,7 @@
 // every line below this point — the whole app — is unaware which one it's on.
 import { ChatView, imageTypeForPath, quotePaths } from "./chat.js";
 import { mergeSessions } from "./store.js";
+import { MachineSections } from "./machines-view.js";
 
 // Another machine's web UI opened in a Mandor window (machines.rs) may still
 // see the injected `__TAURI__`, so it counts only on Tauri's own origin.
@@ -225,6 +226,7 @@ let savedSessions = []; // persisted session records, restored on launch
 let savedActiveId = null; // the session that was active last, restored on launch
 let recentDirs = []; // recently-used session directories, most recent first
 let sidebarCollapsed = false;
+let machineSections = null; // other machines' sessions in the sidebar (main window)
 let sessionFilter = "all"; // sidebar filter: "all" | "live" | "recent"
 // Per-client (like activeId/viewMode above): a remote browser tab and the
 // desktop app may each want this on/off independently.
@@ -1265,6 +1267,15 @@ function renderSessionList() {
   if (!grouped || !ungroupedCollapsed) {
     for (const id of visUngrouped)
       listEl.appendChild(buildRow(sessions.get(id)));
+  }
+
+  if (machineSections) {
+    const remote = machineSections.render({
+      search: sessionSearch,
+      liveOnly: sessionFilter === "live",
+    });
+    totalMatches += remote.matches;
+    listEl.appendChild(remote.el);
   }
 
   if (filtering && totalMatches === 0) {
@@ -6280,6 +6291,20 @@ function openMachineWindow(m) {
   invoke("open_machine_window", { id: m.id }).catch((e) => alert(String(e)));
 }
 
+if (!IS_REMOTE && !POPOUT && PROFILE_ID === null) {
+  machineSections = new MachineSections({
+    invoke,
+    open: (id, session) =>
+      invoke("open_machine_window", { id, session }).catch((e) =>
+        alert(String(e)),
+      ),
+    changed: () => renderSessionList(),
+    storage: localStorage,
+  });
+  listen("machine-link", ({ payload }) => machineSections.onLink(payload));
+  listen("machine-event", ({ payload }) => machineSections.onEvent(payload));
+}
+
 async function loadMachineSettings() {
   if (IS_REMOTE) return;
   invoke("app_info")
@@ -6289,6 +6314,7 @@ async function loadMachineSettings() {
     .catch(() => {});
   closeMachineForm();
   await loadMachines();
+  machineSections?.setMachines(machines);
   renderSettingsMachines();
 }
 
@@ -6906,9 +6932,18 @@ async function prepareTerminalEngine() {
 prepareTerminalEngine()
   .then(() => (POPOUT ? runPopout() : restore()))
   .then(() => {
-    // Opened by tapping a push notification with no Mandor window open (sw.js).
-    const m = location.hash.match(/^#session=(.+)$/);
-    if (!m) return;
-    history.replaceState(null, "", location.pathname + location.search);
-    openSessionFromPush(decodeURIComponent(m[1]));
+    if (machineSections)
+      loadMachines().then(() => machineSections.setMachines(machines));
+    openSessionFromHash();
+    // Another Mandor's main window points an open one at a session this way.
+    window.addEventListener("hashchange", openSessionFromHash);
   });
+
+// Opened by tapping a push notification with no Mandor window open (sw.js), or
+// from another machine's sidebar (machines.rs).
+function openSessionFromHash() {
+  const m = location.hash.match(/^#session=(.+)$/);
+  if (!m) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  openSessionFromPush(decodeURIComponent(m[1]));
+}

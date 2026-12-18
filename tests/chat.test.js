@@ -8,7 +8,7 @@ import {
   test,
 } from "bun:test";
 
-GlobalRegistrator.register();
+if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
 globalThis.marked = (await import("marked")).marked;
 globalThis.DOMPurify = (await import("dompurify")).default;
 const {

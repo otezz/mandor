@@ -6,6 +6,7 @@ mod appicon;
 mod chat;
 mod client_api;
 mod client_store;
+mod machine_link;
 mod machines;
 mod mcp;
 mod notifier;
@@ -974,6 +975,7 @@ fn main() {
         .manage(webeditor::WebEditor::default())
         .manage(store::StoreState::default())
         .manage(runtime::Published::default())
+        .manage(machine_link::Links::default())
         .manage(AppStartup {
             exe: std::env::current_exe().ok(),
             start_mtime: std::env::current_exe()
@@ -1134,6 +1136,8 @@ fn main() {
             machines::machine_delete,
             machines::machine_check,
             machines::open_machine_window,
+            machine_link::machine_watch,
+            machine_link::machine_invoke,
             show_main_window,
             create_profile,
             delete_profile,

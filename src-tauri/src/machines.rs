@@ -1,6 +1,7 @@
 //! Other Mandor instances ("machines"), each reached through its remote server
-//! (webserver.rs) with that server's token. A machine opens in its own window,
-//! which loads that machine's web UI, and session tools can act on it
+//! (webserver.rs) with that server's token. Their sessions show in the main
+//! window's sidebar (machine_link.rs), a machine opens in its own window, which
+//! loads that machine's web UI, and session tools can act on it
 //! (session_tools.rs forwards a call that names one).
 //!
 //! A token gives full control of its machine, so it is handled like an SSH
@@ -354,22 +355,42 @@ fn window_label(id: &str) -> String {
     format!("machine-{id}")
 }
 
-/// The machine's web UI, with the token it needs to sign in.
-fn window_url(m: &Machine) -> Result<tauri::Url, String> {
+/// The machine's web UI, with the token it needs to sign in, opening `session`
+/// when one is given.
+fn window_url(m: &Machine, session: Option<&str>) -> Result<tauri::Url, String> {
     let mut url = tauri::Url::parse(&m.url).map_err(|e| e.to_string())?;
     if !m.token.is_empty() {
         url.query_pairs_mut().append_pair("token", &m.token);
     }
+    if let Some(s) = session {
+        url.set_fragment(Some(&session_fragment(s)?));
+    }
     Ok(url)
 }
 
-/// Opens (or focuses) a window showing another machine's web UI. It is a plain
-/// web page there: no window label matches a capability, so it gets no access
-/// to this machine's commands.
+/// Session ids are claude's UUIDs; anything else isn't put in a URL.
+fn session_fragment(id: &str) -> Result<String, String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("that isn't a session id".into());
+    }
+    Ok(format!("session={id}"))
+}
+
+/// Opens (or focuses) a window showing another machine's web UI, at `session`
+/// when one is given. It is a plain web page there: no window label matches a
+/// capability, so it gets no access to this machine's commands.
 #[tauri::command]
-pub fn open_machine_window(app: AppHandle, id: String) -> Result<(), String> {
+pub fn open_machine_window(
+    app: AppHandle,
+    id: String,
+    session: Option<String>,
+) -> Result<(), String> {
     let label = window_label(&id);
     if let Some(w) = app.get_webview_window(&label) {
+        if let Some(s) = &session {
+            let hash = serde_json::to_string(&session_fragment(s)?).map_err(|e| e.to_string())?;
+            let _ = w.eval(format!("location.hash = {hash}"));
+        }
         let _ = w.set_focus();
         return Ok(());
     }
@@ -377,7 +398,8 @@ pub fn open_machine_window(app: AppHandle, id: String) -> Result<(), String> {
         .into_iter()
         .find(|m| m.id == id)
         .ok_or("that machine was removed")?;
-    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(window_url(&m)?))
+    let url = window_url(&m, session.as_deref())?;
+    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(url))
         .title(format!("Mandor: {}", m.name))
         .inner_size(1200.0, 800.0)
         .min_inner_size(600.0, 400.0)
@@ -526,8 +548,13 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            window_url(&m).unwrap().as_str(),
+            window_url(&m, None).unwrap().as_str(),
             "https://m2.ts.net/?token=a+b"
         );
+        assert_eq!(
+            window_url(&m, Some("6f1c-42ab")).unwrap().as_str(),
+            "https://m2.ts.net/?token=a+b#session=6f1c-42ab"
+        );
+        assert!(window_url(&m, Some("x\";alert(1)//")).is_err());
     }
 }

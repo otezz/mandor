@@ -21,10 +21,12 @@ groups, drag-to-reorder). A session can switch between the two views.
 
 ## Hard constraints
 
-- **Frontend is vanilla JS/CSS, no bundler, no framework.** `ui/` is served
-  directly. Do not add a bundler or framework. Vendored libraries live in
-  `ui/vendor/` as local files (no CDNs); everything must be CSP-safe
-  (local/inline only — a strict CSP blocks external hosts).
+- **Performance comes first.** The UI is vanilla JS/CSS today, served from
+  `ui/` without a build step, but the old no-framework rule is gone: a toolkit,
+  a build step or a native UI is fine when it measurably helps (a native UI
+  spike is under way). Vendored libraries live in `ui/vendor/` as local files
+  (no CDNs); everything must stay CSP-safe (local/inline only: a strict CSP
+  blocks external hosts).
 - **Prefer `bun`** over npm for JS deps/scripts.
 - Reuse existing patterns/helpers before adding new ones; make minimal, focused
   changes; keep comments minimal and self-explanatory.

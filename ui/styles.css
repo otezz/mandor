@@ -707,6 +707,33 @@ body.unfocused *::after {
   text-align: center;
 }
 
+/* Another machine's sessions (machines-view.js) */
+.machine-header {
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 6px 6px;
+}
+
+.machine-header .group-name::before {
+  content: "⌂ ";
+}
+
+.machine-header.offline .group-name {
+  opacity: 0.6;
+}
+
+.machine-state {
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.machine-group {
+  padding: 4px 8px 2px 22px;
+  font-size: 11px;
+  color: var(--fg-dim);
+  user-select: none;
+}
+
 .recent-section {
   display: flex;
   align-items: center;
