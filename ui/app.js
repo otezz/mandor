@@ -2757,6 +2757,9 @@ function attachChat(s) {
       control: (request) => chatControl(s, request).catch(report),
       queuedImages: (uuid) => invoke("chat_queued_images", { id: s.id, uuid }),
       copy: (text) => copyWithFeedback(text),
+      selected: (text) => {
+        if (copyOnSelect) copyWithFeedback(text);
+      },
       location: () => invoke("chat_location", { id: s.id, cwd: s.cwd }),
       answer: (requestId, response) =>
         invoke("chat_permission", { id: s.id, requestId, response }).catch(

@@ -727,7 +727,8 @@ class ChatPicker {
 export class ChatView {
   // hooks: { send(text, images), interrupt(), answer(requestId, response),
   //          control(request), queuedImages(uuid), openUrl(url),
-  //          pickFiles(), uploadFiles(files), image({ toolUseId } | { path }) }
+  //          pickFiles(), uploadFiles(files), image({ toolUseId } | { path }),
+  //          selected(text) }
   constructor(el, { cwd = "", model = "", hooks }) {
     this.cwd = cwd;
     this.hooks = hooks;
@@ -959,6 +960,16 @@ export class ChatView {
       e.preventDefault();
       const rest = this.addImages(files);
       if (rest.length) upload?.(rest);
+    });
+    // A selection made with the mouse in the conversation, for copy on select.
+    this.log.addEventListener("mouseup", () => {
+      const sel = document.getSelection();
+      if (!sel || sel.isCollapsed) return;
+      const { anchorNode, focusNode } = sel;
+      if (!this.log.contains(anchorNode) || !this.log.contains(focusNode))
+        return;
+      const text = sel.toString();
+      if (text.trim()) this.hooks.selected?.(text);
     });
     this.log.addEventListener("click", (e) => {
       const a = e.target.closest("a[href]");

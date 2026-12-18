@@ -114,6 +114,21 @@ Repeat after installing each new build; macOS re-applies quarantine to every
 download. The old right-click → **Open** trick is unreliable here: macOS 15
 (Sequoia) removed that bypass for ad-hoc-signed apps.
 
+**Privacy prompts on macOS.** Mandor itself never reads your photos, contacts
+or folders. But macOS attributes everything the shells and programs inside a
+terminal app do to that app, so when a command run in Mandor (`find ~`,
+`du ~`, an editor indexing your home folder) reaches the Photos library or your
+Documents folder, the prompt asks about Mandor. Answering it once should be
+enough, but macOS remembers the answer for a particular signature of the app:
+an ad-hoc-signed build (as released, unless signed in CI) looks like a new app
+after every update, so the prompts come back. A build signed with a stable
+identity keeps its answers (see Build from source). To clear the answers and
+be asked again:
+
+```bash
+tccutil reset Photos com.otezz.mandor   # or All, to reset every kind
+```
+
 **Windows** (x86_64, experimental): run `Mandor_*_x64-setup.exe`. The installer
 is **unsigned**, so SmartScreen will warn you (More info → Run anyway). This
 build is untested — it compiles and installs, but I don't run Windows; if
@@ -133,6 +148,23 @@ bun install
 bun run tauri build --bundles deb
 # → src-tauri/target/release/bundle/deb/
 ```
+
+On macOS, sign the build with a stable identity, so macOS remembers the privacy
+answers given to Mandor across rebuilds (ad-hoc signing, `-`, doesn't: macOS
+then identifies the app by a fingerprint of its program file, which every build
+changes). Either an Apple Development certificate (a free Apple ID works) or a
+self-signed one will do. For a self-signed one: Keychain Access, Certificate
+Assistant, Create a Certificate, named for example "Mandor Local Signing", with
+Identity Type "Self Signed Root" and Certificate Type "Code Signing". Then:
+
+```bash
+APPLE_SIGNING_IDENTITY="Mandor Local Signing" bun run tauri build --bundles app
+codesign -dv src-tauri/target/release/bundle/macos/Mandor.app   # Identifier=com.otezz.mandor
+```
+
+A signed build runs with the hardened runtime; `src-tauri/Entitlements.plist`
+lets it still ask for the camera, microphone, photos and so on, and
+`src-tauri/Info.plist` holds the text of each prompt.
 
 ## Develop
 
