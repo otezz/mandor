@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
+// A forwarded tool call: resuming a session there waits up to 15 s for it to load.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -197,6 +199,48 @@ pub(crate) fn apply_input(
             Ok(m)
         }
     }
+}
+
+/// The machine a tool call's `machine` argument means: another one by name,
+/// this one by its own name, then another by the name it gives itself. None
+/// is this machine.
+pub fn resolve(machines: &[Machine], r: &str, self_name: &str) -> Result<Option<Machine>, String> {
+    let r = r.trim();
+    if r.is_empty() {
+        return Ok(None);
+    }
+    if let Some(m) = machines.iter().find(|m| m.name.eq_ignore_ascii_case(r)) {
+        return Ok(Some(m.clone()));
+    }
+    if r.eq_ignore_ascii_case(self_name) {
+        return Ok(None);
+    }
+    if let Some(m) = machines
+        .iter()
+        .find(|m| m.host.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(r)))
+    {
+        return Ok(Some(m.clone()));
+    }
+    let names: Vec<&str> = machines.iter().map(|m| m.name.as_str()).collect();
+    Err(if names.is_empty() {
+        format!("no machine \"{r}\"; none are set up (Settings, Machines)")
+    } else {
+        format!("no machine \"{r}\"; machines: {}", names.join(", "))
+    })
+}
+
+/// How a call from another machine names it here: the machine set up with
+/// that name for itself, if any (true), else its own name (false).
+pub fn name_for_host(machines: &[Machine], host: &str) -> (String, bool) {
+    machines
+        .iter()
+        .find(|m| {
+            m.host
+                .as_deref()
+                .is_some_and(|h| h.eq_ignore_ascii_case(host))
+        })
+        .or_else(|| machines.iter().find(|m| m.name.eq_ignore_ascii_case(host)))
+        .map_or((host.to_string(), false), |m| (m.name.clone(), true))
 }
 
 /// Calls a command on a machine's remote API. Blocking: run it off the async
@@ -430,6 +474,48 @@ mod tests {
         let v = serde_json::to_string(&MachineView::from(&m)).unwrap();
         assert!(!v.contains("secret"));
         assert!(v.contains("\"hasToken\":true"));
+    }
+
+    fn two() -> Vec<Machine> {
+        vec![
+            Machine {
+                id: "1".into(),
+                name: "PC".into(),
+                host: Some("office-pc".into()),
+                ..Default::default()
+            },
+            Machine {
+                id: "2".into(),
+                name: "M2".into(),
+                host: Some("studio-mac".into()),
+                ..Default::default()
+            },
+        ]
+    }
+
+    #[test]
+    fn a_machine_is_found_by_name_then_as_this_one_then_by_host() {
+        let ms = two();
+        let id = |r: &str, me: &str| resolve(&ms, r, me).map(|m| m.map(|m| m.id));
+        assert_eq!(id("", "laptop"), Ok(None));
+        assert_eq!(id("pc", "laptop"), Ok(Some("1".into())));
+        assert_eq!(id("Studio-Mac", "laptop"), Ok(Some("2".into())));
+        assert_eq!(id("LAPTOP", "laptop"), Ok(None));
+        // A peer that learned this machine's own name doesn't shadow it.
+        assert_eq!(id("office-pc", "office-pc"), Ok(None));
+        let e = id("m3", "laptop").unwrap_err();
+        assert!(e.contains("machines: PC, M2"), "{e}");
+        assert!(resolve(&[], "m3", "laptop")
+            .unwrap_err()
+            .contains("none are set up"));
+    }
+
+    #[test]
+    fn a_calling_machine_is_named_as_it_is_set_up_here() {
+        let ms = two();
+        assert_eq!(name_for_host(&ms, "STUDIO-MAC"), ("M2".into(), true));
+        assert_eq!(name_for_host(&ms, "pc"), ("PC".into(), true));
+        assert_eq!(name_for_host(&ms, "laptop"), ("laptop".into(), false));
     }
 
     #[test]

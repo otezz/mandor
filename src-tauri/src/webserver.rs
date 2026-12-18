@@ -520,6 +520,10 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
         "session_list" => {
             crate::client_api::session_list(app.clone(), opt_str(&args, "profileId")).await
         }
+        // A session tool call from a session on another Mandor (machines.rs).
+        "peer_tool" => {
+            crate::session_tools::peer_call(app, &args, opt_str(&args, "profileId")).await
+        }
         "session_create" => to_value(
             crate::client_api::session_create(
                 app.clone(),

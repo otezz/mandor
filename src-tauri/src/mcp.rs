@@ -29,12 +29,13 @@ use tauri::{AppHandle, Manager};
 use crate::chat::ChatState;
 use crate::pty::PtyState;
 use crate::runtime::RuntimeHandle;
+use crate::session_tools::Caller;
 use crate::store::{GroupRecord, SessionRecord, StoreState, StoreView};
 
 static PORT: OnceLock<u16> = OnceLock::new();
 
 const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
-const READ_TOOLS: &[&str] = &["list_sessions", "read_session"];
+pub(crate) const READ_TOOLS: &[&str] = &["list_sessions", "read_session"];
 
 const INSTRUCTIONS: &str = "You are running inside Mandor, a desktop app that hosts several \
 claude sessions side by side, organised into groups (usually one per repository). Use \
@@ -46,7 +47,8 @@ session ...]; answer them with send_message, not in your own reply. send_message
 a running session: start a suspended or not-running one first with resume_session. \
 suspend_session stops an idle session to free its memory, keeping it resumable. \
 close_session removes idle or stopped sessions, once the user approves it (unless they \
-turned approval off).";
+turned approval off). Every tool also takes machine, to act on another computer running \
+Mandor (list_sessions names them); creating or closing sessions there asks the user first.";
 
 /// A fresh per-PTY key: 32 random bytes, hex.
 pub fn new_key() -> String {
@@ -119,7 +121,8 @@ async fn handle(State(app): State<AppHandle>, headers: HeaderMap, body: Bytes) -
     let caller = app
         .state::<PtyState>()
         .session_for_key(key)
-        .or_else(|| app.state::<crate::chat::ChatState>().session_for_key(key));
+        .or_else(|| app.state::<crate::chat::ChatState>().session_for_key(key))
+        .map(Caller::local);
     let Some(caller) = caller else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
@@ -139,24 +142,41 @@ async fn handle(State(app): State<AppHandle>, headers: HeaderMap, body: Bytes) -
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            let outcome = if READ_TOOLS.contains(&name) {
-                let (app, caller, name) = (app.clone(), caller.clone(), name.to_string());
-                tauri::async_runtime::spawn_blocking(move || {
-                    call_local(&app, &caller, &name, &args)
-                })
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(|r| r)
-            } else if crate::session_tools::TOOLS.contains(&name) {
-                crate::session_tools::call(&app, &caller, name, args).await
+            let machine = ref_arg(&args["machine"]);
+            let target = if machine.trim().is_empty() {
+                Ok(None)
             } else {
-                Err(format!("unknown tool {name}"))
+                let machines = crate::machines::load();
+                crate::machines::resolve(&machines, &machine, crate::machines::self_host())
+            };
+            let outcome = match target {
+                Err(e) => Err(e),
+                Ok(Some(m)) if is_tool(name) => {
+                    crate::session_tools::forward(&app, &caller, m, name, args).await
+                }
+                Ok(_) if READ_TOOLS.contains(&name) => {
+                    let (app, caller, name) = (app.clone(), caller.clone(), name.to_string());
+                    tauri::async_runtime::spawn_blocking(move || {
+                        call_local(&app, &caller, &name, &args)
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+                }
+                Ok(_) if crate::session_tools::TOOLS.contains(&name) => {
+                    crate::session_tools::call(&app, &caller, name, args).await
+                }
+                Ok(_) => Err(format!("unknown tool {name}")),
             };
             rpc_result(id, tool_result(outcome))
         }
         _ => rpc_error(id, -32601, "method not found"),
     };
     Json(reply).into_response()
+}
+
+fn is_tool(name: &str) -> bool {
+    READ_TOOLS.contains(&name) || crate::session_tools::TOOLS.contains(&name)
 }
 
 fn initialize_result(params: &Value) -> Value {
@@ -177,7 +197,7 @@ fn initialize_result(params: &Value) -> Value {
 }
 
 fn tools() -> Value {
-    json!([
+    let mut tools = json!([
         {
             "name": "create_session",
             "description": "Start a new claude session in Mandor. It appears in Mandor's sidebar \
@@ -281,7 +301,14 @@ fn tools() -> Value {
     has quit.",
             "inputSchema": { "type": "object", "properties": {} }
         }
-    ])
+    ]);
+    for t in tools.as_array_mut().into_iter().flatten() {
+        t["inputSchema"]["properties"]["machine"] = json!({
+            "type": "string",
+            "description": "Another computer running Mandor, by name (list_sessions shows them under machines). Omit for this one."
+        });
+    }
+    tools
 }
 
 /// A session as the session tools see it: its saved record (or, for a live
@@ -376,16 +403,26 @@ pub(crate) fn gather(app: &AppHandle, profile: Option<&str>) -> (Vec<GroupRecord
     (view.groups, entries)
 }
 
-fn call_local(
+pub(crate) fn call_local(
     app: &AppHandle,
-    caller: &(String, Option<String>),
+    caller: &Caller,
     tool: &str,
     args: &Value,
 ) -> Result<String, String> {
-    let profile = caller.1.as_deref();
+    let profile = caller.profile.as_deref();
     let (groups, entries) = gather(app, profile);
     match tool {
-        "list_sessions" => list_json(&caller.0, &groups, &entries),
+        "list_sessions" => {
+            // A caller on another machine reached this one through its own list.
+            let machines: Vec<String> = match caller.from {
+                Some(_) => Vec::new(),
+                None => crate::machines::load()
+                    .into_iter()
+                    .map(|m| m.name)
+                    .collect(),
+            };
+            list_json(&caller.id, &machines, &groups, &entries)
+        }
         "read_session" => {
             let target = find_ref(&entries, &ref_arg(&args["session"]))?;
             let lines = clamp_lines(&args["lines"]);
@@ -407,6 +444,9 @@ fn call_local(
 #[derive(Serialize)]
 struct ListOut<'a> {
     you: &'a str,
+    /// Other machines the tools can act on (`machine`), when any are set up.
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    machines: &'a [String],
     groups: Vec<GroupOut<'a>>,
     sessions: Vec<SessionOut<'a>>,
 }
@@ -430,13 +470,19 @@ struct SessionOut<'a> {
 }
 
 /// The same JSON the window's list_sessions returns: `JSON.stringify(v, null, 1)`.
-fn list_json(you: &str, groups: &[GroupRecord], entries: &[Entry]) -> Result<String, String> {
+fn list_json(
+    you: &str,
+    machines: &[String],
+    groups: &[GroupRecord],
+    entries: &[Entry],
+) -> Result<String, String> {
     let group_name = |id: Option<&str>| {
         let id = id?;
         groups.iter().find(|g| g.id == id)?.name.as_deref()
     };
     let out = ListOut {
         you,
+        machines,
         groups: groups
             .iter()
             .map(|g| GroupOut {
@@ -589,7 +635,7 @@ mod tests {
         let mut a = entry("s1", "one", Some("g1"), "idle");
         a.created_by = Some("s0".into());
         let b = entry("s2", "two", Some("gone"), "suspended");
-        let out = list_json("s0", &groups, &[a, b]).unwrap();
+        let out = list_json("s0", &[], &groups, &[a, b]).unwrap();
         // What JSON.stringify(value, null, 1) prints for the same value.
         let expected = [
             "{",
@@ -629,8 +675,12 @@ mod tests {
         .join("\n");
         assert_eq!(out, expected);
         assert_eq!(
-            list_json("s0", &[], &[]).unwrap(),
+            list_json("s0", &[], &[], &[]).unwrap(),
             "{\n \"you\": \"s0\",\n \"groups\": [],\n \"sessions\": []\n}"
+        );
+        assert_eq!(
+            list_json("s0", &["M2".into()], &[], &[]).unwrap(),
+            "{\n \"you\": \"s0\",\n \"machines\": [\n  \"M2\"\n ],\n \"groups\": [],\n \"sessions\": []\n}"
         );
     }
 
@@ -721,6 +771,17 @@ mod tests {
         names.sort();
         handled.sort();
         assert_eq!(names, handled);
+    }
+
+    #[test]
+    fn every_tool_takes_a_machine() {
+        for t in tools().as_array().unwrap() {
+            assert_eq!(
+                t["inputSchema"]["properties"]["machine"]["type"], "string",
+                "{}",
+                t["name"]
+            );
+        }
     }
 
     #[test]

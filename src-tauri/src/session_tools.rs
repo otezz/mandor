@@ -18,7 +18,35 @@ use crate::mcp::{find_ref, gather, ref_arg, Entry};
 use crate::pty::PtyState;
 use crate::store::{GroupRecord, SessionRecord, StoreView};
 
-type Caller = (String, Option<String>);
+/// The session a tool call comes from.
+#[derive(Clone)]
+pub(crate) struct Caller {
+    pub id: String,
+    pub profile: Option<String>,
+    /// Set when it is a session on another machine (see forward and peer_call).
+    pub from: Option<PeerFrom>,
+}
+
+#[derive(Clone)]
+pub(crate) struct PeerFrom {
+    /// The calling machine as it is named here, or its own name for itself
+    /// when it isn't set up here.
+    pub machine: String,
+    /// Whether this machine has it set up, so a reply can reach it.
+    pub routable: bool,
+    pub name: String,
+    pub yolo: bool,
+}
+
+impl Caller {
+    pub(crate) fn local((id, profile): (String, Option<String>)) -> Self {
+        Caller {
+            id,
+            profile,
+            from: None,
+        }
+    }
+}
 
 const MAX_CLOSE: usize = 20;
 const RECENT_DIRS: usize = 12;
@@ -188,13 +216,38 @@ pub(crate) fn with_prefix(prefix: &str, name: &str) -> String {
     }
 }
 
+/// Who a tool call comes from, for the session it reaches.
+fn caller_label(caller: &Caller, entry: Option<&Entry>) -> String {
+    match (&caller.from, entry) {
+        (Some(f), _) => format!(
+            "\"{}\" (id {}) on machine \"{}\"",
+            f.name, caller.id, f.machine
+        ),
+        (None, Some(e)) => format!("\"{}\" (id {})", e.name, e.id),
+        (None, None) => format!("id {}", caller.id),
+    }
+}
+
+/// The send_message arguments that reach the caller.
+fn reply_to(caller: &Caller) -> String {
+    match &caller.from {
+        None => format!("session \"{}\"", caller.id),
+        Some(f) if f.routable => format!("session \"{}\" and machine \"{}\"", caller.id, f.machine),
+        Some(f) => format!(
+            "session \"{}\" and machine \"{}\" (this machine doesn't have \"{}\" set up yet; \
+             ask the user to add it under Settings, Machines)",
+            caller.id, f.machine, f.machine
+        ),
+    }
+}
+
 /// The first message of a created session: the brief, plus who to report to.
 /// claude only runs a slash command that starts the message, so one keeps the
 /// front.
-fn first_message(prompt: &str, from: &str, caller: &str) -> String {
+fn first_message(prompt: &str, from: &str, reply: &str) -> String {
     let header = format!(
         "[Mandor: this session was created by session {from}. To report back or ask it \
-         something, use the mandor send_message tool with session \"{caller}\".]"
+         something, use the mandor send_message tool with {reply}.]"
     );
     let trimmed = prompt.trim_start();
     if trimmed.starts_with('/') {
@@ -329,7 +382,7 @@ pub(crate) fn spawn(
 }
 
 fn create(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String> {
-    let profile = caller.1.as_deref();
+    let profile = caller.profile.as_deref();
     let name = ref_arg(&a["name"]).trim().to_string();
     let prompt = ref_arg(&a["prompt"]).trim().to_string();
     if name.is_empty() || prompt.is_empty() {
@@ -385,12 +438,15 @@ fn create(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String>
                 .map(|x| extra_str(x, "model").to_string())
                 .filter(|m| !m.is_empty())
         });
-    let parent = snap.entries.iter().find(|e| e.id == caller.0);
-    let from = match parent {
-        Some(p) => format!("\"{}\" (id {})", p.name, p.id),
-        None => format!("id {}", caller.0),
+    let parent = snap
+        .entries
+        .iter()
+        .find(|e| caller.from.is_none() && e.id == caller.id);
+    let from = caller_label(caller, parent);
+    let yolo = match &caller.from {
+        Some(f) => f.yolo,
+        None => parent.is_some_and(|p| record_flag(p, "wantYolo")),
     };
-    let yolo = parent.is_some_and(|p| record_flag(p, "wantYolo"));
     let muted = a.get("notify") == Some(&Value::Bool(false));
     let group_id = g
         .map(|g| g.id.clone())
@@ -398,7 +454,7 @@ fn create(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String>
     let chat = snap.settings.chat_by_default;
     let remote = snap.settings.remote_by_default;
     let id = crate::chat::new_uuid();
-    let message = first_message(&prompt, &from, &caller.0);
+    let message = first_message(&prompt, &from, &reply_to(caller));
 
     // Started before it is saved, so every client shows it live from the first.
     spawn(
@@ -423,7 +479,7 @@ fn create(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String>
         &cwd,
         chat,
         group_id,
-        Some(&caller.0),
+        Some(&caller.id),
         remote,
         muted,
         yolo,
@@ -488,9 +544,17 @@ pub(crate) fn new_record(
     }
 }
 
-/// A message as claude should see one from another session.
-fn peer_text(from: &str, caller: &str, message: &str) -> String {
-    format!("[Mandor: message from session \"{from}\" (id {caller}); reply with send_message]\n{message}")
+/// A message as claude should see one from another session. A reply to one
+/// on another machine needs that machine named.
+fn peer_text(from: &str, reply: Option<&str>, message: &str) -> String {
+    match reply {
+        None => {
+            format!("[Mandor: message from session {from}; reply with send_message]\n{message}")
+        }
+        Some(r) => format!(
+            "[Mandor: message from session {from}; reply with send_message, {r}]\n{message}"
+        ),
+    }
 }
 
 /// Text typed into a terminal as one paste, so its newlines don't submit early.
@@ -504,13 +568,13 @@ fn paste(text: &str, bracketed: bool) -> String {
 }
 
 async fn send_message(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String> {
-    let snap = snapshot(app, caller.1.clone()).await?;
+    let snap = snapshot(app, caller.profile.clone()).await?;
     let target = find_ref(&snap.entries, &ref_arg(&a["session"]))?;
     let message = ref_arg(&a["message"]).trim().to_string();
     if message.is_empty() {
         return Err("message is empty".into());
     }
-    if target.id == caller.0 {
+    if target.id == caller.id {
         return Err("that is your own session".into());
     }
     if target.live.is_none() {
@@ -519,12 +583,19 @@ async fn send_message(app: &AppHandle, caller: &Caller, a: &Value) -> Result<Str
             target.name, target.status
         ));
     }
-    let from = snap
-        .entries
-        .iter()
-        .find(|e| e.id == caller.0)
-        .map_or(caller.0.as_str(), |e| e.name.as_str());
-    let text = peer_text(from, &caller.0, &message);
+    let from = match &caller.from {
+        Some(_) => caller_label(caller, None),
+        None => {
+            let name = snap
+                .entries
+                .iter()
+                .find(|e| e.id == caller.id)
+                .map_or(caller.id.as_str(), |e| e.name.as_str());
+            format!("\"{name}\" (id {})", caller.id)
+        }
+    };
+    let reply = caller.from.as_ref().map(|_| reply_to(caller));
+    let text = peer_text(&from, reply.as_deref(), &message);
     let id = target.id.clone();
     if app.state::<ChatState>().is_running(&id) {
         crate::chat::chat_send(app.clone(), id, text, None).await?;
@@ -566,7 +637,7 @@ fn live_status(app: &AppHandle, id: &str) -> &'static str {
 /// Waits for the resumed claude to finish replaying, so a message sent next
 /// lands in a ready prompt.
 async fn resume(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String> {
-    let snap = snapshot(app, caller.1.clone()).await?;
+    let snap = snapshot(app, caller.profile.clone()).await?;
     let target = find_ref(&snap.entries, &ref_arg(&a["session"]))?;
     let name = target.name.clone();
     if target.live.is_some() {
@@ -584,7 +655,7 @@ async fn resume(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, S
         return Err(format!("session \"{name}\" has no history to resume"));
     };
     let id = record.id.clone();
-    start_saved(app, caller.1.clone(), record)
+    start_saved(app, caller.profile.clone(), record)
         .await
         .map_err(|e| format!("claude failed to resume \"{name}\": {e}"))?;
     let deadline = Instant::now() + RESUME_SETTLE_MAX;
@@ -645,10 +716,10 @@ pub(crate) fn running(app: &AppHandle, id: &str) -> bool {
 }
 
 async fn suspend(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String> {
-    let snap = snapshot(app, caller.1.clone()).await?;
+    let snap = snapshot(app, caller.profile.clone()).await?;
     let target = find_ref(&snap.entries, &ref_arg(&a["session"]))?;
     let name = target.name.clone();
-    if target.id == caller.0 {
+    if target.id == caller.id {
         return Err("that is your own session".into());
     }
     if target.live.is_none() {
@@ -667,7 +738,7 @@ async fn suspend(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, 
             "session \"{name}\" isn't saved yet; try again shortly"
         ));
     }
-    suspend_now(app, caller.1.clone(), target.id.clone()).await?;
+    suspend_now(app, caller.profile.clone(), target.id.clone()).await?;
     Ok(format!(
         "Suspended \"{name}\"; resume_session starts it again with its history."
     ))
@@ -737,7 +808,7 @@ async fn close(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, St
     if refs.len() > MAX_CLOSE {
         return Err(format!("at most {MAX_CLOSE} sessions at a time"));
     }
-    let snap = snapshot(app, caller.1.clone()).await?;
+    let snap = snapshot(app, caller.profile.clone()).await?;
     let mut targets: Vec<&Entry> = Vec::new();
     for r in &refs {
         let t = find_ref(&snap.entries, r)?;
@@ -745,7 +816,7 @@ async fn close(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, St
             targets.push(t);
         }
     }
-    if targets.iter().any(|t| t.id == caller.0) {
+    if targets.iter().any(|t| t.id == caller.id) {
         return Err("that includes your own session".into());
     }
     let running_count = targets.iter().filter(|t| t.live.is_some()).count();
@@ -758,12 +829,13 @@ async fn close(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, St
         return Err(refusals.join("; "));
     }
     let ids: Vec<String> = targets.iter().map(|t| t.id.clone()).collect();
-    if !snap.settings.close_without_approval {
+    // A call from another machine was approved there, before it was sent.
+    if !snap.settings.close_without_approval && caller.from.is_none() {
         let from = snap
             .entries
             .iter()
-            .find(|e| e.id == caller.0)
-            .map_or(caller.0.clone(), |e| e.name.clone());
+            .find(|e| e.id == caller.id)
+            .map_or(caller.id.clone(), |e| e.name.clone());
         let request = ApprovalRequest {
             title: if targets.len() > 1 {
                 format!("Close {} sessions?", targets.len())
@@ -795,13 +867,20 @@ async fn close(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, St
             ok_label: "Close".into(),
             deny_label: "Keep".into(),
         };
-        if !ask_approval(app, caller.1.clone(), snap.settings.notifications, request).await {
+        if !ask_approval(
+            app,
+            caller.profile.clone(),
+            snap.settings.notifications,
+            request,
+        )
+        .await
+        {
             return Err("the user declined or didn't answer; nothing was closed".into());
         }
     }
     drop(snap);
     // Re-checked: one may have been closed or got busy while the user decided.
-    let now = snapshot(app, caller.1.clone()).await?;
+    let now = snapshot(app, caller.profile.clone()).await?;
     let mut closed = Vec::new();
     let mut skipped = Vec::new();
     for id in &ids {
@@ -815,7 +894,7 @@ async fn close(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, St
     }
     drop(now);
     let gone: Vec<String> = closed.iter().map(|(id, _)| id.clone()).collect();
-    close_now(app, caller.1.clone(), gone).await?;
+    close_now(app, caller.profile.clone(), gone).await?;
     let names: Vec<String> = closed.into_iter().map(|(_, n)| n).collect();
     let mut out = format!(
         "Closed {}.",
@@ -849,6 +928,140 @@ pub(crate) async fn close_now(
         })
     })
     .await
+}
+
+// --- other machines ---
+
+/// The approval a call to another machine needs here, where the user is, before
+/// it goes: creating a session there, and closing sessions unless approval is
+/// off. The other machine then doesn't ask.
+fn remote_approval(
+    tool: &str,
+    args: &Value,
+    from: &str,
+    machine: &str,
+    settings: &Settings,
+) -> Option<ApprovalRequest> {
+    match tool {
+        "create_session" => {
+            let name = ref_arg(&args["name"]);
+            let place = [ref_arg(&args["group"]), ref_arg(&args["cwd"])]
+                .into_iter()
+                .filter(|p| !p.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some(ApprovalRequest {
+                title: format!("Start \"{name}\" on {machine}?"),
+                text: format!(
+                    "Session \"{from}\" wants to start a new session on machine \"{machine}\", \
+                     with this session's permission mode."
+                ),
+                items: vec![if place.is_empty() {
+                    name
+                } else {
+                    format!("{name} ({place})")
+                }],
+                ok_label: "Start".into(),
+                deny_label: "Don't start".into(),
+            })
+        }
+        "close_session" if !settings.close_without_approval => Some(ApprovalRequest {
+            title: format!("Close sessions on {machine}?"),
+            text: format!(
+                "Session \"{from}\" wants to remove these from the sidebar on machine \
+                 \"{machine}\", stopping the running ones. Their conversations stay on disk \
+                 there and can be reopened from Resume."
+            ),
+            items: refs_arg(&args["sessions"]),
+            ok_label: "Close".into(),
+            deny_label: "Keep".into(),
+        }),
+        _ => None,
+    }
+}
+
+/// Runs a tool call that names another machine on that machine, through its
+/// remote server (`peer_tool`), as the calling session.
+pub async fn forward(
+    app: &AppHandle,
+    caller: &Caller,
+    machine: crate::machines::Machine,
+    tool: &str,
+    mut args: Value,
+) -> Result<String, String> {
+    if let Some(a) = args.as_object_mut() {
+        a.remove("machine");
+    }
+    let snap = snapshot(app, caller.profile.clone()).await?;
+    let me = snap.entries.iter().find(|e| e.id == caller.id);
+    let name = me.map_or_else(|| caller.id.clone(), |e| e.name.clone());
+    let yolo = me.is_some_and(|e| record_flag(e, "wantYolo"));
+    if let Some(req) = remote_approval(tool, &args, &name, &machine.name, &snap.settings) {
+        let notifications = snap.settings.notifications;
+        drop(snap);
+        if !ask_approval(app, caller.profile.clone(), notifications, req).await {
+            return Err("the user declined or didn't answer; nothing was sent".into());
+        }
+    }
+    let body = json!({
+        "tool": tool,
+        "args": args,
+        "from": {
+            "host": crate::machines::self_host(),
+            "session": caller.id,
+            "name": name,
+            "yolo": yolo,
+        },
+    });
+    let reply = blocking(move || {
+        crate::machines::call(&machine, "peer_tool", &body, crate::machines::CALL_TIMEOUT)
+    })
+    .await?;
+    reply["text"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| "the other machine sent no answer".into())
+}
+
+/// A tool call forwarded from a session on another machine. It runs here as
+/// that session would locally, except that nothing is forwarded on again and
+/// the approval it needed was asked there.
+pub async fn peer_call(
+    app: &AppHandle,
+    a: &Value,
+    profile: Option<String>,
+) -> Result<Value, String> {
+    let tool = ref_arg(&a["tool"]);
+    let from = &a["from"];
+    let host = ref_arg(&from["host"]);
+    let session = ref_arg(&from["session"]);
+    if host.is_empty() || session.is_empty() {
+        return Err("a forwarded call must say which machine and session it is from".into());
+    }
+    let (machine, routable) = crate::machines::name_for_host(&crate::machines::load(), &host);
+    let caller = Caller {
+        id: session,
+        profile,
+        from: Some(PeerFrom {
+            machine,
+            routable,
+            name: ref_arg(&from["name"]),
+            yolo: from["yolo"] == Value::Bool(true),
+        }),
+    };
+    let mut args = a["args"].clone();
+    if let Some(o) = args.as_object_mut() {
+        o.remove("machine");
+    }
+    let text = if crate::mcp::READ_TOOLS.contains(&tool.as_str()) {
+        let app = app.clone();
+        blocking(move || crate::mcp::call_local(&app, &caller, &tool, &args)).await?
+    } else if TOOLS.contains(&tool.as_str()) {
+        call(app, &caller, &tool, args).await?
+    } else {
+        return Err(format!("unknown tool {tool}"));
+    };
+    Ok(json!({ "text": text }))
 }
 
 // --- approval ---
@@ -993,11 +1206,11 @@ mod tests {
 
     #[test]
     fn the_first_message_keeps_a_slash_command_in_front() {
-        let m = first_message("do the thing", "\"lead\" (id a)", "a");
+        let m = first_message("do the thing", "\"lead\" (id a)", "session \"a\"");
         assert!(m.starts_with("[Mandor: this session was created by session \"lead\" (id a)."));
         assert!(m.ends_with("\n\ndo the thing"));
         assert!(m.contains("with session \"a\".]"));
-        let m = first_message("  /review now", "id a", "a");
+        let m = first_message("  /review now", "id a", "session \"a\"");
         assert!(m.starts_with("/review now\n\n[Mandor:"));
     }
 
@@ -1155,8 +1368,71 @@ mod tests {
     #[test]
     fn peer_messages_carry_the_sender() {
         assert_eq!(
-            peer_text("lead", "a1", "hi"),
+            peer_text("\"lead\" (id a1)", None, "hi"),
             "[Mandor: message from session \"lead\" (id a1); reply with send_message]\nhi"
+        );
+    }
+
+    fn remote(routable: bool) -> Caller {
+        Caller {
+            id: "a1".into(),
+            profile: None,
+            from: Some(PeerFrom {
+                machine: "Office PC".into(),
+                routable,
+                name: "lead".into(),
+                yolo: false,
+            }),
+        }
+    }
+
+    #[test]
+    fn creating_or_closing_on_another_machine_is_approved_here() {
+        let mut settings = Settings::from_store(&json!({}));
+        let create = remote_approval(
+            "create_session",
+            &json!({ "name": "FE-1", "group": "Web" }),
+            "lead",
+            "M2",
+            &settings,
+        )
+        .unwrap();
+        assert_eq!(create.title, "Start \"FE-1\" on M2?");
+        assert_eq!(create.items, ["FE-1 (Web)"]);
+        let args = json!({ "sessions": ["a", "b"] });
+        let close = remote_approval("close_session", &args, "lead", "M2", &settings).unwrap();
+        assert_eq!(close.items, ["a", "b"]);
+        settings.close_without_approval = true;
+        assert!(remote_approval("close_session", &args, "lead", "M2", &settings).is_none());
+        for tool in [
+            "send_message",
+            "read_session",
+            "list_sessions",
+            "resume_session",
+        ] {
+            assert!(remote_approval(tool, &json!({}), "lead", "M2", &settings).is_none());
+        }
+    }
+
+    #[test]
+    fn a_caller_on_another_machine_is_told_apart_and_reachable() {
+        let c = remote(true);
+        let from = caller_label(&c, None);
+        assert_eq!(from, "\"lead\" (id a1) on machine \"Office PC\"");
+        assert_eq!(
+            peer_text(&from, Some(&reply_to(&c)), "hi"),
+            "[Mandor: message from session \"lead\" (id a1) on machine \"Office PC\"; reply with \
+             send_message, session \"a1\" and machine \"Office PC\"]\nhi"
+        );
+        let m = first_message("brief", &from, &reply_to(&c));
+        assert!(
+            m.contains("with session \"a1\" and machine \"Office PC\".]"),
+            "{m}"
+        );
+        assert!(reply_to(&remote(false)).contains("add it under Settings, Machines"));
+        assert_eq!(
+            reply_to(&Caller::local(("a1".into(), None))),
+            "session \"a1\""
         );
     }
 }
