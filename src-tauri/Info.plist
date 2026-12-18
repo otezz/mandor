@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Merged into the bundle's Info.plist by the Tauri CLI. Mandor itself never
+  touches these resources, but macOS attributes what the shells and programs
+  run inside it do to Mandor (as it does for any terminal app), so the prompts
+  name Mandor and need a reason to show.
+-->
+<plist version="1.0">
+<dict>
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>A program running in Mandor wants to access your photo library.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>A program running in Mandor wants to access files in your Desktop folder.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>A program running in Mandor wants to access files in your Documents folder.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>A program running in Mandor wants to access files in your Downloads folder.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>A program running in Mandor wants to access files on a removable volume.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>A program running in Mandor wants to access files on a network volume.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>A program running in Mandor wants to control another app.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>A program running in Mandor wants to use the camera.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>A program running in Mandor wants to use the microphone.</string>
+  <key>NSContactsUsageDescription</key>
+  <string>A program running in Mandor wants to access your contacts.</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>A program running in Mandor wants to access your calendars.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>A program running in Mandor wants to access your calendars.</string>
+  <key>NSRemindersUsageDescription</key>
+  <string>A program running in Mandor wants to access your reminders.</string>
+  <key>NSRemindersFullAccessUsageDescription</key>
+  <string>A program running in Mandor wants to access your reminders.</string>
+  <key>NSLocationUsageDescription</key>
+  <string>A program running in Mandor wants to use your location.</string>
+</dict>
+</plist>

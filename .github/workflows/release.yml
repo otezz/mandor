@@ -2,7 +2,8 @@ name: Release
 
 # Build the desktop bundles and attach them to the release for a pushed v* tag:
 #   Linux   → .deb, .rpm, AppImage, for x86_64 and arm64
-#   macOS   → universal .dmg (Apple Silicon + Intel), unsigned
+#   macOS   → universal .dmg (Apple Silicon + Intel), signed when the signing
+#             secrets below are set, else only ad-hoc signed
 #   Windows → NSIS .exe installer, unsigned (experimental — untested platform)
 # Also runnable manually (workflow_dispatch) to produce a test build whose
 # artifacts are saved to the run (no release touched).
@@ -103,8 +104,50 @@ jobs:
       - name: Install JS dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build universal .dmg (unsigned)
+      # Optional: with a stable signing identity macOS keeps the user's privacy
+      # answers (Photos, Documents, ...) across updates; an ad-hoc signed build
+      # is a new app to it every time. Set these repository secrets to sign:
+      #   APPLE_CERTIFICATE           base64 of the .p12 (certificate + key)
+      #   APPLE_CERTIFICATE_PASSWORD  the .p12's password
+      #   APPLE_SIGNING_IDENTITY      its name, e.g. "Apple Development: ..."
+      # The certificate must chain to Apple (Apple Development or Developer ID);
+      # a self-signed one isn't trusted on the runner. Without the secrets this
+      # step does nothing and the build stays ad-hoc signed.
+      - name: Import the signing certificate
+        env:
+          CERT_P12: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          if [ -z "$CERT_P12" ] || [ -z "$IDENTITY" ]; then
+            echo "No signing secrets: the app stays ad-hoc signed."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -hex 16)"
+          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" \
+            -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+            -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" \
+            $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          # Read by the Tauri CLI in the build step.
+          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Build universal .dmg
         run: bun run tauri build --bundles dmg --target universal-apple-darwin
+
+      - name: Check the privacy descriptions and the signature
+        run: |
+          app=src-tauri/target/universal-apple-darwin/release/bundle/macos/Mandor.app
+          plutil -p "$app/Contents/Info.plist" | grep UsageDescription
+          plutil -p "$app/Contents/Info.plist" | grep -q NSPhotoLibraryUsageDescription
+          codesign -dv "$app" 2>&1 | grep -E "^(Identifier|Authority|TeamIdentifier|Signature)"
 
       - name: Attach .dmg to the release
         if: startsWith(github.ref, 'refs/tags/')
