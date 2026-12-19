@@ -19,10 +19,22 @@ struct Inner {
     base: String,
     token: String,
     client_id: String,
+    readonly: bool,
     agent: ureq::Agent,
     input: mpsc::UnboundedSender<String>,
     input_rx: std::sync::Mutex<Option<mpsc::UnboundedReceiver<String>>>,
 }
+
+/// The commands a read-only client may call: they never change the server's state.
+const READ_COMMANDS: &[&str] = &[
+    "session_list",
+    "chat_snapshot",
+    "chat_history",
+    "chat_image",
+    "chat_status",
+    "running_ptys",
+    "pending_approvals",
+];
 
 pub struct Event {
     pub name: String,
@@ -30,7 +42,9 @@ pub struct Event {
 }
 
 impl Api {
-    pub fn new(base: String, token: String) -> Self {
+    /// `readonly` (MANDOR_READONLY=1) refuses every command that writes and drops
+    /// terminal input, for pointing the client at a Mandor that must not be touched.
+    pub fn new(base: String, token: String, readonly: bool) -> Self {
         let (input, input_rx) = mpsc::unbounded_channel();
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -42,11 +56,16 @@ impl Api {
                 base: base.trim_end_matches('/').to_owned(),
                 token,
                 client_id: format!("mandor-native-{}", uuid::Uuid::new_v4()),
+                readonly,
                 agent,
                 input,
                 input_rx: std::sync::Mutex::new(Some(input_rx)),
             }),
         }
+    }
+
+    pub fn readonly(&self) -> bool {
+        self.inner.readonly
     }
 
     pub fn client_id(&self) -> &str {
@@ -55,6 +74,9 @@ impl Api {
 
     /// Blocking; call it off the UI thread.
     pub fn invoke(&self, command: &str, args: Value) -> Result<Value> {
+        if self.inner.readonly && !READ_COMMANDS.contains(&command) {
+            return Err(anyhow!("{command}: refused, read-only client"));
+        }
         let url = format!("{}/api/invoke/{command}", self.inner.base);
         let mut res = self
             .inner
@@ -78,6 +100,9 @@ impl Api {
 
     /// Terminal input over the socket: ordered and cheap per keystroke.
     pub fn send_input(&self, id: &str, data: &str) {
+        if self.inner.readonly {
+            return;
+        }
         let msg = json!({ "input": { "id": id, "data": data } }).to_string();
         let _ = self.inner.input.send(msg);
     }

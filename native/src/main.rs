@@ -1,7 +1,7 @@
 //! mandor-native: a trial GPUI client of a running Mandor's remote API.
 //!
 //! MANDOR_URL (default http://127.0.0.1:7431), MANDOR_TOKEN or MANDOR_TOKEN_FILE,
-//! MANDOR_SESSION (default: the first live terminal session),
+//! MANDOR_SESSION (a session to open at start), MANDOR_READONLY=1 (never write),
 //! MANDOR_TERM_CORE=alacritty|ghostty when both are built.
 //! `mandor-native --bench-core <file>` times the emulator core alone on a capture.
 
@@ -9,34 +9,18 @@ mod api;
 mod keys;
 mod term;
 mod term_view;
+mod workspace;
 
 use std::time::Instant;
 
-use anyhow::{Context as _, Result, bail};
-use base64::Engine as _;
+use anyhow::{Result, bail};
 use gpui::{
     App, AppContext as _, Bounds, Focusable as _, TaskExt as _, WindowBounds, WindowOptions, px,
     size,
 };
-use serde_json::json;
 
 use api::Api;
-use term_view::{Shared, TermView};
-
-fn pick_session(api: &Api) -> Result<String> {
-    if let Ok(id) = std::env::var("MANDOR_SESSION") {
-        return Ok(id);
-    }
-    let list = api.invoke("session_list", json!({}))?;
-    list["sessions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|s| s["kind"] == "terminal" && s["live"] == true)
-        .and_then(|s| s["id"].as_str())
-        .map(str::to_owned)
-        .context("no live terminal session; set MANDOR_SESSION")
-}
+use workspace::{Router, UiMsg, Workspace};
 
 fn bench_core(path: &str) -> Result<()> {
     let data = std::fs::read(path)?;
@@ -109,52 +93,40 @@ fn main() -> Result<()> {
         return bench_core(path);
     }
     let base = std::env::var("MANDOR_URL").unwrap_or("http://127.0.0.1:7431".into());
-    let api = Api::new(base, api::token_from_env()?);
-    let id = pick_session(&api)?;
-    println!("SESSION {id}");
+    let readonly = std::env::var("MANDOR_READONLY").is_ok_and(|v| v == "1");
+    let api = Api::new(base, api::token_from_env()?, readonly);
+    let initial = std::env::var("MANDOR_SESSION").ok();
 
-    let (wake_tx, wake_rx) = futures::channel::mpsc::unbounded();
-    let shared = Shared::new(term::new_emulator(80, 24), wake_tx);
+    let router = Router::default();
+    let (ui_tx, ui_rx) = futures::channel::mpsc::unbounded();
     {
-        let (shared, api2, id) = (shared.clone(), api.clone(), id.clone());
-        let on_connect = shared.clone();
+        let (api2, router, router2, ui2) = (api.clone(), router.clone(), router.clone(), ui_tx);
+        let ui = ui2.clone();
         let capture = std::sync::Mutex::new(
             std::env::var("MANDOR_CAPTURE")
                 .ok()
                 .and_then(|path| std::fs::File::create(path).ok()),
         );
         api.start_events(
-            move |ev| {
-                if ev.name == "pty-output" && ev.payload["id"] == id.as_str() {
-                    let b64 = ev.payload["b64"].as_str().unwrap_or_default();
-                    match base64::engine::general_purpose::STANDARD.decode(b64) {
-                        Ok(bytes) => {
-                            if let Some(f) = capture.lock().unwrap().as_mut() {
-                                let _ = std::io::Write::write_all(f, &bytes);
-                            }
-                            shared.feed(&bytes, &api2, &id)
-                        }
-                        Err(e) => log::warn!("bad pty-output: {e}"),
-                    }
-                }
-            },
+            move |ev| workspace::route_event(&ev.name, &ev.payload, &api2, &router, &ui, &capture),
             move || {
                 log::info!("socket connected");
-                on_connect.connected();
+                router2.connected();
+                let _ = ui2.unbounded_send(UiMsg::Reload);
             },
         );
     }
 
     let started = Instant::now();
     gpui_platform::application().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
+        let bounds = Bounds::centered(None, size(px(1340.), px(760.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
             |window, cx| {
-                let view = cx.new(|cx| TermView::new(api, id, shared, wake_rx, window, cx));
+                let view = cx.new(|cx| Workspace::new(api, router, initial, ui_rx, cx));
                 window.focus(&view.read(cx).focus_handle(cx), cx);
                 view
             },

@@ -101,7 +101,6 @@ impl TermView {
         id: String,
         shared: Arc<Shared>,
         mut wake: futures::channel::mpsc::UnboundedReceiver<()>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let family = std::env::var("MANDOR_TERM_FONT").unwrap_or("JetBrains Mono".into());
@@ -115,7 +114,7 @@ impl TermView {
         ]));
         // 11 pt, as Mandor's xterm default.
         let font_size = px(11.0 * 96.0 / 72.0);
-        let ts = window.text_system();
+        let ts = cx.text_system();
         let font_id = ts.resolve_font(&f);
         let cell_w = ts
             .advance(font_id, font_size, 'M')
@@ -178,6 +177,9 @@ impl TermView {
         }
         self.grid = (cols, rows);
         self.shared.emu.lock().unwrap().resize(cols, rows);
+        if self.api.readonly() {
+            return;
+        }
         let (api, id, claim) = (self.api.clone(), self.id.clone(), !self.claimed);
         self.claimed = true;
         cx.background_spawn(async move {
