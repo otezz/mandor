@@ -328,6 +328,36 @@ pub fn set_viewing(state: State<Viewing>, client_id: String, ids: Vec<String>) {
     state.set(client_id, ids, Instant::now());
 }
 
+/// "Resume sessions on start" for a Mandor with no window (--headless), where
+/// no page runs to do it: starts each saved session that isn't running or
+/// suspended, in sidebar order and spaced out, like the window does.
+pub async fn resume_on_start(app: AppHandle) {
+    let store = crate::store::read(&app.state(), "");
+    if store["settings"]["resumeOnStart"] != true {
+        return;
+    }
+    let Ok(snap) = snapshot(&app, None).await else {
+        return;
+    };
+    let records: Vec<SessionRecord> = snap.entries.into_iter().filter_map(|e| e.record).collect();
+    for record in to_resume(records, |id| running(&app, id)) {
+        let id = record.id.clone();
+        if let Err(e) = start_saved(&app, None, record).await {
+            eprintln!("[mandor] couldn't resume {id} on start: {e}");
+        }
+        tokio::time::sleep(RESUME_GAP).await;
+    }
+}
+
+const RESUME_GAP: Duration = Duration::from_millis(400);
+
+fn to_resume(records: Vec<SessionRecord>, running: impl Fn(&str) -> bool) -> Vec<SessionRecord> {
+    records
+        .into_iter()
+        .filter(|r| r.suspended != Some(true) && !running(&r.id))
+        .collect()
+}
+
 /// Suspends sessions idle longer than their profile's auto-suspend setting,
 /// skipping any a client shows, one the user exempted, and one that is
 /// working or waiting on a prompt.
@@ -379,6 +409,24 @@ fn idle_due(app: &AppHandle, profile: Option<&str>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_on_start_skips_suspended_and_running_sessions() {
+        let rec = |id: &str, suspended: Option<bool>| -> SessionRecord {
+            serde_json::from_value(json!({ "id": id, "suspended": suspended })).unwrap()
+        };
+        let picked = to_resume(
+            vec![
+                rec("a", None),
+                rec("b", Some(true)),
+                rec("c", Some(false)),
+                rec("d", None),
+            ],
+            |id| id == "d",
+        );
+        let ids: Vec<&str> = picked.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["a", "c"]);
+    }
 
     #[test]
     fn last_active_at_prefers_live_idle_then_transcript() {

@@ -174,7 +174,21 @@ fn write_shell_path_cache(path: &std::path::Path, shell_path: &str) {
 #[tauri::command]
 fn hide_to_tray(window: tauri::WebviewWindow) {
     save_window_geometry(window.app_handle()); // capture position before hiding
-    let _ = window.hide();
+    put_away(&window);
+}
+
+/// Started with --headless: the main window exists only while it is open, so
+/// its WebKit processes don't run for a backend that clients reach remotely.
+static HEADLESS: AtomicBool = AtomicBool::new(false);
+
+/// Closing the main window hides it to the tray, or in headless mode closes
+/// it for real, freeing its webview.
+fn put_away(window: &tauri::WebviewWindow) {
+    if window.label() == "main" && HEADLESS.load(Ordering::Relaxed) {
+        let _ = window.destroy();
+    } else {
+        let _ = window.hide();
+    }
 }
 
 /// Really quit (kills sessions via the ExitRequested handler) — from the app menu.
@@ -894,12 +908,73 @@ fn window_state_flags() -> StateFlags {
 }
 
 /// Reveal and focus the main window (from the tray or a second-instance launch).
+/// Callable from any thread (the single-instance callback runs on a D-Bus
+/// thread): building the window off the main thread deadlocks on the
+/// window-state plugin's lock.
 fn show_main(app: &tauri::AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || show_main_now(&handle));
+}
+
+fn show_main_now(app: &tauri::AppHandle) {
+    let w = match app.get_webview_window("main") {
+        Some(w) => w,
+        None => match create_main(app) {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("[mandor] couldn't open the main window: {e}");
+                return;
+            }
+        },
+    };
+    let _ = w.show();
+    let _ = w.unminimize();
+    let _ = w.set_focus();
+}
+
+/// Builds the main window from its config entry (created hidden, `create:
+/// false`), applies its saved size while still hidden, and hides it to the
+/// tray (or closes it, headless) on an OS-level close.
+fn create_main(app: &tauri::AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+        .expect("the main window is declared in tauri.conf.json");
+    let win = tauri::WebviewWindowBuilder::from_config(app, &config)?.build()?;
+    // Sized while hidden: a resize after mapping doesn't stick on WebKitGTK.
+    // VISIBLE is left out on purpose: the plugin re-reads live visibility on
+    // exit, and quitting from the tray while hidden would otherwise persist
+    // visible:false and relaunch the app invisible.
+    let _ = win.restore_state(
+        StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED | StateFlags::FULLSCREEN,
+    );
+    let win_close = win.clone();
+    let notified = Arc::new(AtomicBool::new(false));
+    win.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            // Fallback for OS-level close (e.g. Alt+F4): keep the app alive
+            // and hide to tray. The primary close path is the custom
+            // titlebar button (hide_to_tray command). Deferred so hide()
+            // takes effect on GTK.
+            api.prevent_close();
+            save_window_geometry(win_close.app_handle()); // before hiding
+            let w = win_close.clone();
+            let _ = win_close
+                .app_handle()
+                .run_on_main_thread(move || put_away(&w));
+            if !HEADLESS.load(Ordering::Relaxed) && !notified.swap(true, Ordering::Relaxed) {
+                let _ = show_notification(
+                    "Mandor is still running",
+                    "Your sessions keep running in the background. Reopen or quit from the tray icon.",
+                );
+            }
+        }
+    });
+    Ok(win)
 }
 
 fn main() {
@@ -930,6 +1005,8 @@ fn main() {
 
     let relaunched = std::env::var_os(RELAUNCH_ENV).is_some();
     let hidden_arg = std::env::args().any(|a| a == "--hidden");
+    let headless = std::env::args().any(|a| a == "--headless");
+    HEADLESS.store(headless, Ordering::Relaxed);
     std::env::remove_var(RELAUNCH_ENV); // keep it out of session PTYs
 
     // Clear any incognito config dirs left by a previous crash (clean exits delete
@@ -945,8 +1022,11 @@ fn main() {
 
     tauri::Builder::default()
         // Must be first: focus the existing window instead of launching a duplicate.
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            show_main(app);
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            // Another headless launch (a login item, say) has nothing to show.
+            if !argv.iter().any(|a| a == "--headless") {
+                show_main(app);
+            }
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -1040,67 +1120,34 @@ fn main() {
                 })
                 .build(app)?;
 
-            // Intercept the window close button: hide to tray instead of quitting,
-            // with a one-time notification so it's clear the app is still alive.
-            if let Some(win) = app.get_webview_window("main") {
-                // The window is created hidden (config) so its saved size is applied
-                // before it's mapped — a resize after mapping doesn't stick on
-                // WebKitGTK. Size it here, while still hidden, then show it: the
-                // webview (and its JS) only initializes once the window is mapped, so
-                // the frontend can't reveal itself and Rust must. VISIBLE is left out
-                // of the flags on purpose — the plugin re-reads live visibility on
-                // exit, and quitting from the tray while hidden would otherwise
-                // persist visible:false and relaunch the app invisible.
-                let _ = win.restore_state(
-                    StateFlags::SIZE
-                        | StateFlags::POSITION
-                        | StateFlags::MAXIMIZED
-                        | StateFlags::FULLSCREEN,
-                );
-                let _ = win.show();
-                // A machine with no one at its screen (a headless Mac) starts
-                // in the tray, by setting or with --hidden (for a LaunchAgent).
-                let start_hidden = hidden_arg
-                    || store::read(&app.state(), "")["settings"]["startHidden"] == true;
-                if !relaunched && (start_hidden || launched_by_gnome_autostart()) {
-                    // Let the webview map and run its JS (sessions reconnect
-                    // there) once, then hide back to tray without ever
-                    // stealing focus — same end state as a user opening and
-                    // immediately hiding the window themselves.
-                    let w = win.clone();
-                    let handle = win.app_handle().clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(300));
-                        let _ = handle.run_on_main_thread(move || {
-                            let _ = w.hide();
-                        });
+            if headless {
+                // No page runs to resume sessions on start, so the backend does.
+                tauri::async_runtime::spawn(client_api::resume_on_start(app.handle().clone()));
+                return Ok(());
+            }
+            let win = create_main(app.handle())?;
+            // The webview (and its JS) only initializes once the window is
+            // mapped, so the frontend can't reveal itself and Rust must.
+            let _ = win.show();
+            // A machine with no one at its screen (a headless Mac) starts
+            // in the tray, by setting or with --hidden (for a LaunchAgent).
+            let start_hidden =
+                hidden_arg || store::read(&app.state(), "")["settings"]["startHidden"] == true;
+            if !relaunched && (start_hidden || launched_by_gnome_autostart()) {
+                // Let the webview map and run its JS (sessions reconnect
+                // there) once, then hide back to tray without ever
+                // stealing focus: the same end state as a user opening and
+                // immediately hiding the window themselves.
+                let w = win.clone();
+                let handle = win.app_handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    let _ = handle.run_on_main_thread(move || {
+                        let _ = w.hide();
                     });
-                } else {
-                    let _ = win.set_focus();
-                }
-
-                let win_hide = win.clone();
-                let notified = Arc::new(AtomicBool::new(false));
-                win.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { api, .. } = event {
-                        // Fallback for OS-level close (e.g. Alt+F4): keep the app alive
-                        // and hide to tray. The primary close path is the custom
-                        // titlebar button (hide_to_tray command). Deferred so hide()
-                        // takes effect on GTK.
-                        api.prevent_close();
-                        save_window_geometry(win_hide.app_handle()); // before hiding
-                        let w = win_hide.clone();
-                        let _ = win_hide.app_handle().run_on_main_thread(move || {
-                            let _ = w.hide();
-                        });
-                        if !notified.swap(true, Ordering::Relaxed) {
-                            let _ = show_notification(
-                                "Mandor is still running",
-                                "Your sessions keep running in the background. Reopen or quit from the tray icon.",
-                            );
-                        }
-                    }
                 });
+            } else {
+                let _ = win.set_focus();
             }
             Ok(())
         })
@@ -1196,6 +1243,14 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building Mandor")
         .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
+                // Headless, the last window closing isn't a quit: only Quit
+                // (app.exit, which carries a code) is.
+                if code.is_none() && HEADLESS.load(Ordering::Relaxed) {
+                    api.prevent_exit();
+                    return;
+                }
+            }
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 if let Some(state) = app.try_state::<PtyState>() {
                     state.kill_all();

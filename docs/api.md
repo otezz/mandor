@@ -162,6 +162,10 @@ Another Mandor reaches this one through this API with this machine's token (set 
 
 - `peer_tool { tool, args, from: { host, session, name, yolo }, profileId? }`: runs the session tool `tool` (`create_session`, `send_message`, `read_session`, `list_sessions`, `resume_session`, `suspend_session`, `close_session`) with `args`, as session `from.session` on machine `from.host` (its own name for itself). Returns `{ text }`, what the tool returns. Messages and new sessions say which machine the caller is on, named as it is set up here, so a reply can be routed back. The approval for creating or closing sessions was asked on the calling machine, so none is asked here. A `machine` in `args` is ignored: a call isn't forwarded again.
 
+## Running without a window
+
+`mandor --headless` starts the backend with no desktop window, for a machine reached only through this API (another Mandor, a phone, a native client): WebKit doesn't run, which saves its memory. "Resume sessions on start" still applies, done by the backend. Opening Mandor again (the tray, or launching `mandor` without the flag) opens the window; closing it then closes the page, though WebKit keeps part of its memory until a restart. Quit stops the backend.
+
 ## Store
 
 `get_store { profileId? }` returns the profile's saved state: `sessions`, `groups`, `settings`, `rev` and more. Change it with the `session_*`, `group_*` and `settings_update` commands. `save_store { profileId?, value, baseRev }` replaces the whole value and is what the desktop window uses; a client that calls it must keep fields it doesn't know and pass `baseRev`, the `rev` it read. If another client saved in between, it fails with `stale store`: reload and reapply.
