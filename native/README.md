@@ -36,3 +36,20 @@ screens cell for cell. Parse speed: libghostty-vt 180 MB/s against 125 MB/s
 (claude output) and 340 against 92 MB/s (coloured `ls`); frame snapshot 0.6 against
 0.5 ms. libghostty-vt needs Zig 0.17 and a source build on Linux, so
 `alacritty_terminal` is the default.
+
+## Results on the Mac (Apple silicon, 60 Hz display)
+
+The native client ran on the Mac against the PC's test peer through an SSH reverse
+tunnel (about 4.7 ms per round trip, against 0.9 ms locally). The WebKit side is the
+Mac's running Mandor, measured read-only, so its content differs.
+
+| | mandor-native | WebKit window |
+| --- | --- | --- |
+| Chat scroll, 30 px/frame, 10 s | 60 fps, p95 17.0 ms, 1 frame > 20 ms | (spike: 60 fps) |
+| Terminal typing, key to screen | p50 27.1 ms with the tunnel, about 22 ms without | not measured |
+| Memory (footprint) | 111 MB with the chat, 78 MB on a terminal | 167 MB web content + 21 MB GPU + 7 MB networking |
+| Idle CPU | 0.2% | about 0.2% in total |
+| Startup | first frame 140 to 210 ms, sidebar about 200 ms | not measured |
+
+Typing latency is bound by the display's frame: a little over one frame at both
+120 Hz (PC) and 60 Hz (Mac).
