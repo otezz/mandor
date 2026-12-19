@@ -36,6 +36,17 @@ pub struct ChatView {
     pending: Option<Vec<Value>>,
     error: Option<String>,
     _input_events: Subscription,
+    bench: Option<Bench>,
+}
+
+/// MANDOR_CHAT_BENCH=<secs>: once loaded, scroll 30 px a frame between the ends
+/// and print frame-interval stats, as the WebKit probe does.
+struct Bench {
+    secs: f32,
+    start: Option<Instant>,
+    last: Option<Instant>,
+    dir: f32,
+    frames: Vec<f32>,
 }
 
 impl ChatView {
@@ -62,6 +73,16 @@ impl ChatView {
             pending: Some(Vec::new()),
             error: None,
             _input_events: sub,
+            bench: std::env::var("MANDOR_CHAT_BENCH")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .map(|secs| Bench {
+                    secs,
+                    start: None,
+                    last: None,
+                    dir: -30.,
+                    frames: Vec::new(),
+                }),
         };
         view.load(cx);
         if let Some(secs) = std::env::var("MANDOR_CHAT_STOP_SECS")
@@ -391,6 +412,58 @@ impl ChatView {
     }
 }
 
+impl ChatView {
+    fn tick_bench(&mut self, window: &mut Window) {
+        if self.pending.is_some() {
+            return;
+        }
+        let Some(b) = self.bench.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        let start = *b
+            .start
+            .get_or_insert(now + std::time::Duration::from_secs(1));
+        window.request_animation_frame();
+        if now < start {
+            return;
+        }
+        if let Some(last) = b.last {
+            b.frames.push((now - last).as_secs_f32() * 1000.);
+        }
+        b.last = Some(now);
+        let top = self.list.logical_scroll_top();
+        if top.item_ix == 0 && top.offset_in_item <= px(0.) {
+            b.dir = 30.;
+        } else if self.list.is_scrolled_to_end() == Some(true) {
+            b.dir = -30.;
+        }
+        self.list.scroll_by(px(b.dir));
+        if (now - start).as_secs_f32() < b.secs {
+            return;
+        }
+        let mut f = std::mem::take(&mut b.frames);
+        self.bench = None;
+        f.sort_by(|a, b| a.total_cmp(b));
+        let n = f.len();
+        let mean = f.iter().sum::<f32>() / n as f32;
+        let pct = |p: f32| f[((n - 1) as f32 * p) as usize];
+        let over = |ms: f32| f.iter().filter(|&&x| x > ms).count();
+        println!(
+            "BENCH items {} frames {n} mean {mean:.2} ms ({:.0} fps) p50 {:.2} p95 {:.2} p99 {:.2} max {:.2} | >12ms {} >20ms {} >34ms {}",
+            self.model.items.len(),
+            1000. / mean,
+            pct(0.5),
+            pct(0.95),
+            pct(0.99),
+            f[n - 1],
+            over(12.),
+            over(20.),
+            over(34.)
+        );
+    }
+}
+
 fn first_lines(text: &str, n: usize) -> String {
     let mut lines = text.lines();
     let mut out: Vec<&str> = lines.by_ref().take(n).collect();
@@ -407,7 +480,8 @@ impl Focusable for ChatView {
 }
 
 impl Render for ChatView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.tick_bench(window);
         let entity = cx.entity();
         let messages = list(self.list.clone(), move |ix, _, cx| {
             entity.read(cx).render_item(ix, &entity)

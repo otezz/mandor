@@ -85,7 +85,10 @@ fn bench_core(path: &str) -> Result<()> {
     Ok(())
 }
 
+pub static STARTED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
 fn main() -> Result<()> {
+    STARTED.get_or_init(Instant::now);
     env_logger::init();
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--bench-core") {
@@ -123,7 +126,14 @@ fn main() -> Result<()> {
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_component::init(cx);
         gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
-        let bounds = Bounds::centered(None, size(px(1340.), px(760.)), cx);
+        let (w, h) = std::env::var("MANDOR_WINDOW")
+            .ok()
+            .and_then(|s| {
+                let (w, h) = s.split_once('x')?;
+                Some((w.parse().ok()?, h.parse().ok()?))
+            })
+            .unwrap_or((1340., 760.));
+        let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

@@ -233,10 +233,11 @@ impl Workspace {
                 match result {
                     Ok(list) => {
                         println!(
-                            "SIDEBAR {} groups {} sessions in {} ms",
+                            "SIDEBAR {} groups {} sessions in {} ms ({} ms since launch)",
                             list.groups.len(),
                             list.sessions.len(),
-                            started.elapsed().as_millis()
+                            started.elapsed().as_millis(),
+                            crate::STARTED.get().map_or(0, |t| t.elapsed().as_millis())
                         );
                         ws.groups = list.groups;
                         ws.sessions = list.sessions;
@@ -441,6 +442,13 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        static FIRST: std::sync::Once = std::sync::Once::new();
+        FIRST.call_once(|| {
+            println!(
+                "FIRST_FRAME {} ms since launch",
+                crate::STARTED.get().map_or(0, |t| t.elapsed().as_millis())
+            )
+        });
         let pane = self.pane(window, cx);
         div()
             .size_full()
