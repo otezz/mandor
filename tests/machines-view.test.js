@@ -37,11 +37,12 @@ function memoryStorage() {
   };
 }
 
-let calls, opened, renders, view;
+let calls, opened, menus, renders, view;
 
 beforeEach(() => {
   calls = [];
   opened = [];
+  menus = [];
   renders = 0;
   view = new MachineSections({
     invoke: async (cmd, args) => {
@@ -50,6 +51,7 @@ beforeEach(() => {
       return null;
     },
     open: (machine, session) => opened.push([machine, session]),
+    menu: (e, machine, session) => menus.push([machine, session]),
     changed: () => renders++,
     storage: memoryStorage(),
   });
@@ -159,6 +161,20 @@ describe("machine sections", () => {
     expect(opened).toEqual([["m1", "s2"]]);
   });
 
+  test("right-clicking a row asks for its menu, not to open it", async () => {
+    view.onLink({ machine: "m1", connected: true });
+    await Bun.sleep(0);
+    const row = rendered().box.querySelector('[data-id="s1"]');
+    const e = new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+    });
+    row.dispatchEvent(e);
+    expect(menus).toEqual([["m1", "s1"]]);
+    expect(opened).toEqual([]);
+    expect(e.defaultPrevented).toBe(true);
+  });
+
   test("events from an unknown machine are ignored", () => {
     const before = renders;
     view.onEvent({ machine: "gone", event: "session-started", payload: {} });
@@ -187,6 +203,7 @@ describe("machine sections", () => {
     expect(view.session("m1", "s2")).toMatchObject({
       id: "s2",
       cwd: "/home/x/notes",
+      machine: "m1",
       machineName: "studio-mac",
     });
     expect(view.session("m1", "nope")).toBeNull();

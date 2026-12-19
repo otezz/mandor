@@ -1,6 +1,7 @@
 //! Other machines inside the main window: one event socket per machine it
 //! shows, relayed as `machine-event`, and commands forwarded with
-//! `machine_invoke`. Tokens stay here; the window only names a machine.
+//! `machine_invoke`. Terminal input goes over the socket, in order. Tokens
+//! stay here; the window only names a machine.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -10,6 +11,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, State};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
@@ -29,10 +31,21 @@ const STREAMS: [&str; 2] = ["chat-event", "pty-output"];
 
 type Shown = Arc<Mutex<Option<(String, String)>>>;
 
+struct Link {
+    task: JoinHandle<()>,
+    input: UnboundedSender<String>,
+}
+
 #[derive(Default)]
 pub struct Links {
-    tasks: Mutex<HashMap<String, JoinHandle<()>>>,
+    links: Mutex<HashMap<String, Link>>,
     shown: Shown,
+}
+
+/// How this Mandor names itself to a peer. The peer drops the terminal sizes
+/// it reported when the socket closes (pty::client_disconnected).
+fn client_id() -> String {
+    format!("machine-link-{}", machines::self_host())
 }
 
 fn ws_url(m: &Machine) -> Result<String, String> {
@@ -42,8 +55,7 @@ fn ws_url(m: &Machine) -> Result<String, String> {
         .map(|r| format!("wss://{r}"))
         .or_else(|| m.url.strip_prefix("http://").map(|r| format!("ws://{r}")))
         .ok_or_else(|| format!("machine \"{}\" has an address Mandor can't use", m.name))?;
-    let client = format!("machine-link-{}", machines::self_host());
-    Ok(format!("{rest}/ws?clientId={client}"))
+    Ok(format!("{rest}/ws?clientId={}", client_id()))
 }
 
 fn emit_link(app: &AppHandle, id: &str, connected: bool, error: Option<String>) {
@@ -68,7 +80,12 @@ fn relayed(id: &str, text: &str, shown: Option<&(String, String)>) -> Option<Val
     Some(json!({ "machine": id, "event": event, "payload": payload }))
 }
 
-async fn session(app: &AppHandle, m: &Machine, shown: &Shown) -> Result<(), String> {
+async fn session(
+    app: &AppHandle,
+    m: &Machine,
+    shown: &Shown,
+    input: &mut UnboundedReceiver<String>,
+) -> Result<(), String> {
     let mut req = ws_url(m)?
         .into_client_request()
         .map_err(|e| e.to_string())?;
@@ -97,6 +114,11 @@ async fn session(app: &AppHandle, m: &Machine, shown: &Shown) -> Result<(), Stri
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                 Some(Ok(_)) => heard = tokio::time::Instant::now(),
             },
+            Some(text) = input.recv() => {
+                if tx.send(Message::Text(text.into())).await.is_err() {
+                    break;
+                }
+            }
             _ = ping.tick() => {
                 if heard.elapsed() > SILENT_LIMIT || tx.send(Message::Ping(Vec::new().into())).await.is_err() {
                     break;
@@ -123,15 +145,17 @@ fn link_error(name: &str, e: &tokio_tungstenite::tungstenite::Error) -> String {
 /// Keeps one machine's socket up until its task is aborted or the machine is
 /// removed. Its record is read again on every attempt, so an edited address
 /// or token applies on the next reconnect.
-async fn run(app: AppHandle, id: String, shown: Shown) {
+async fn run(app: AppHandle, id: String, shown: Shown, mut input: UnboundedReceiver<String>) {
     let mut delay = FIRST_RETRY;
     loop {
+        // Keys typed while it was down would land late and out of context.
+        while input.try_recv().is_ok() {}
         let Some(m) = machines::load().into_iter().find(|m| m.id == id) else {
             emit_link(&app, &id, false, Some("that machine was removed".into()));
             return;
         };
         let started = tokio::time::Instant::now();
-        let error = session(&app, &m, &shown).await.err();
+        let error = session(&app, &m, &shown, &mut input).await.err();
         emit_link(&app, &id, false, error);
         if started.elapsed() > MAX_RETRY {
             delay = FIRST_RETRY;
@@ -144,19 +168,81 @@ async fn run(app: AppHandle, id: String, shown: Shown) {
 /// The machines whose events the main window wants; others stop.
 #[tauri::command]
 pub fn machine_watch(app: AppHandle, links: State<Links>, ids: Vec<String>) {
-    let mut tasks = links.tasks.lock().unwrap();
-    tasks.retain(|id, task| {
+    let mut map = links.links.lock().unwrap();
+    map.retain(|id, link| {
         let keep = ids.contains(id);
         if !keep {
-            task.abort();
+            link.task.abort();
         }
         keep
     });
     for id in ids {
-        tasks.entry(id.clone()).or_insert_with(|| {
-            tauri::async_runtime::spawn(run(app.clone(), id, links.shown.clone()))
+        map.entry(id.clone()).or_insert_with(|| {
+            let (input, rx) = unbounded_channel();
+            let task = tauri::async_runtime::spawn(run(app.clone(), id, links.shown.clone(), rx));
+            Link { task, input }
         });
     }
+}
+
+/// Types into a terminal session on a machine, over its socket so keys keep
+/// their order.
+#[tauri::command]
+pub fn machine_input(
+    links: State<Links>,
+    machine: String,
+    id: String,
+    data: String,
+) -> Result<(), String> {
+    let map = links.links.lock().unwrap();
+    let link = map.get(&machine).ok_or("that machine isn't connected")?;
+    link.input
+        .send(json!({ "input": { "id": id, "data": data } }).to_string())
+        .map_err(|_| "that machine isn't connected".to_string())
+}
+
+/// This window's size for a terminal session on a machine, reported under the
+/// link's own client id so the peer forgets it when the link closes.
+#[tauri::command]
+pub async fn machine_resize(
+    machine: String,
+    id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    let args = json!({ "id": id, "cols": cols, "rows": rows, "clientId": client_id() });
+    machine_invoke(machine, "resize_pty".into(), Some(args)).await?;
+    Ok(())
+}
+
+/// Copies a local file to a machine and returns its path there.
+#[tauri::command]
+pub async fn machine_upload(machine: String, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let m = find(&machine)?;
+        let file = std::path::Path::new(&path);
+        let name = file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let size = std::fs::metadata(file)
+            .map_err(|e| format!("{name}: {e}"))?
+            .len();
+        if size > machines::MAX_UPLOAD_BYTES {
+            return Err(format!("{name} is over 50 MB"));
+        }
+        let bytes = std::fs::read(file).map_err(|e| format!("{name}: {e}"))?;
+        machines::upload(&m, &name, &bytes)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn find(machine: &str) -> Result<Machine, String> {
+    machines::load()
+        .into_iter()
+        .find(|m| m.id == machine)
+        .ok_or_else(|| "that machine was removed".to_string())
 }
 
 /// The other machine's session the main window shows, if any.
@@ -173,10 +259,7 @@ pub async fn machine_invoke(
     args: Option<Value>,
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let m = machines::load()
-            .into_iter()
-            .find(|m| m.id == machine)
-            .ok_or("that machine was removed")?;
+        let m = find(&machine)?;
         machines::call(
             &m,
             &command,

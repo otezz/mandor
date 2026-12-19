@@ -19,6 +19,9 @@ use tauri::{AppHandle, Manager};
 // A forwarded tool call: resuming a session there waits up to 15 s for it to load.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+/// The remote server's own limit (webserver.rs), checked before sending.
+pub const MAX_UPLOAD_BYTES: u64 = 50 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -247,19 +250,64 @@ pub fn name_for_host(machines: &[Machine], host: &str) -> (String, bool) {
 /// Calls a command on a machine's remote API. Blocking: run it off the async
 /// runtime. Errors name the machine, never its address's token.
 pub fn call(m: &Machine, command: &str, args: &Value, timeout: Duration) -> Result<Value, String> {
+    post(
+        m,
+        &format!("/api/invoke/{command}"),
+        "application/json",
+        args.to_string().as_bytes(),
+        timeout,
+        command,
+    )
+}
+
+/// Saves a file on a machine (its /api/upload) and returns its path there.
+/// Blocking, like `call`.
+pub fn upload(m: &Machine, name: &str, bytes: &[u8]) -> Result<String, String> {
+    let path = format!("/api/upload?name={}", query_escape(name));
+    let saved = post(
+        m,
+        &path,
+        "application/octet-stream",
+        bytes,
+        UPLOAD_TIMEOUT,
+        "upload",
+    )?;
+    saved["path"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("machine \"{}\" didn't say where it saved the file", m.name))
+}
+
+fn query_escape(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn post(
+    m: &Machine,
+    path: &str,
+    content_type: &str,
+    body: &[u8],
+    timeout: Duration,
+    command: &str,
+) -> Result<Value, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(timeout))
         .build()
         .into();
-    let url = format!("{}/api/invoke/{command}", m.url);
-    let mut req = agent.post(&url).header("Content-Type", "application/json");
+    let url = format!("{}{path}", m.url);
+    let mut req = agent.post(&url).header("Content-Type", content_type);
     if !m.token.is_empty() {
         req = req.header("Authorization", &format!("Bearer {}", m.token));
     }
-    let mut res = req
-        .send(args.to_string())
-        .map_err(|e| offline_error(&m.name, &e))?;
+    let mut res = req.send(body).map_err(|e| offline_error(&m.name, &e))?;
     let status = res.status().as_u16();
     let body = res.body_mut().read_to_string().unwrap_or_default();
     match status {
@@ -419,6 +467,13 @@ mod tests {
             url: url.into(),
             token: token.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn upload_names_are_escaped_for_the_query() {
+        assert_eq!(query_escape("shot.png"), "shot.png");
+        assert_eq!(query_escape("a b&c=d#e.txt"), "a%20b%26c%3Dd%23e.txt");
+        assert_eq!(query_escape("é"), "%C3%A9");
     }
 
     #[test]

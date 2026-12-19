@@ -2335,6 +2335,32 @@ function openContextMenu(e, kind, id) {
       danger: true,
       run: () => requestClose(id),
     });
+  } else if (kind === "machine-session") {
+    const info = id;
+    if (info.live)
+      items.push({
+        label: "Suspend (free memory)",
+        run: () => remoteAction(info, "session_suspend"),
+      });
+    else
+      items.push({
+        label: "Start session",
+        run: () => remoteAction(info, "session_resume"),
+      });
+    items.push({
+      label: "Open in its machine's window",
+      run: () => openRemoteWindow(info.machine, info.id),
+    });
+    items.push({
+      label: "Copy session ID",
+      run: () => copyWithFeedback(info.id),
+    });
+    items.push({ sep: true });
+    items.push({
+      label: "Close session",
+      danger: true,
+      run: () => requestRemoteClose(info),
+    });
   } else if (kind === "group") {
     const g = groups.find((x) => x.id === id);
     if (!g) return;
@@ -2750,6 +2776,18 @@ function callFor(s, command, args) {
 
 const profileOf = (s) => (s.machine ? null : PROFILE_ID);
 
+function ptyWrite(s, data) {
+  return s.machine
+    ? invoke("machine_input", { machine: s.machine, id: s.id, data })
+    : invoke("write_pty", { id: s.id, data });
+}
+
+function ptyResize(s, cols, rows) {
+  return s.machine
+    ? invoke("machine_resize", { machine: s.machine, id: s.id, cols, rows })
+    : invoke("resize_pty", { id: s.id, cols, rows, clientId: CLIENT_ID });
+}
+
 function chatControl(s, request) {
   return callFor(s, "chat_control", { id: s.id, request });
 }
@@ -2796,20 +2834,18 @@ function attachChat(s) {
         IS_REMOTE
           ? window.open(url, "_blank", "noopener")
           : invoke("open_url", { url }).catch(report),
-      // A path on this machine means nothing on another one.
-      pickFiles:
-        IS_REMOTE || s.machine
-          ? undefined
-          : async () => {
-              try {
-                const paths = await invoke("plugin:dialog|open", {
-                  options: { title: "Attach files", multiple: true },
-                });
-                if (paths?.length) await attachDroppedFiles(s, paths);
-              } catch (e) {
-                report(e);
-              }
-            },
+      pickFiles: IS_REMOTE
+        ? undefined
+        : async () => {
+            try {
+              const paths = await invoke("plugin:dialog|open", {
+                options: { title: "Attach files", multiple: true },
+              });
+              if (paths?.length) await attachDroppedFiles(s, paths);
+            } catch (e) {
+              report(e);
+            }
+          },
       // The desktop attaches by path instead (pickFiles, drop).
       uploadFiles:
         IS_REMOTE && !s.machine
@@ -2960,7 +2996,7 @@ function attachTerminal(s) {
       term.selectLines(row, row);
     });
   }
-  addPaneChrome(s, el);
+  if (!s.machine) addPaneChrome(s, el);
   // Let app shortcuts reach the document handler instead of the PTY:
   // Ctrl/Cmd + , = - _  and  Ctrl/Cmd+Shift+F (find in session).
   // Written to xterm's contract (false = don't handle); ghostty-web's is the
@@ -2981,8 +3017,7 @@ function attachTerminal(s) {
       !ev.metaKey &&
       !ev.altKey
     ) {
-      if (ev.type === "keydown")
-        invoke("write_pty", { id: s.id, data: "\n" }).catch(() => {});
+      if (ev.type === "keydown") ptyWrite(s, "\n").catch(() => {});
       if (ev.type === "keydown" || ev.type === "keypress") return false;
       return true;
     }
@@ -3018,13 +3053,9 @@ function attachTerminal(s) {
   setupLongPressCopy(term, el);
   term.onData((data) => {
     s.lastActivityMs = Date.now(); // typing counts as activity
-    invoke("write_pty", { id: s.id, data }).catch(() => {});
+    ptyWrite(s, data).catch(() => {});
   });
-  term.onResize(({ cols, rows }) =>
-    invoke("resize_pty", { id: s.id, cols, rows, clientId: CLIENT_ID }).catch(
-      () => {},
-    ),
-  );
+  term.onResize(({ cols, rows }) => ptyResize(s, cols, rows).catch(() => {}));
   // ghostty-web exposes no parser hooks, so OSC 52 is xterm-only.
   term.parser?.registerOscHandler(52, handleOsc52);
   // Opt-in, per-client (Settings → Behavior): copy a selection to the clipboard
@@ -3462,7 +3493,10 @@ function renderView() {
   );
   document.body.classList.toggle("no-active", !activeId && !remoteView);
   if (!activeId && !remoteView) document.body.classList.add("mobile-list");
-  if (remoteView) remoteView.el.style.display = "block";
+  if (remoteView) {
+    remoteView.el.style.display = "block";
+    fitRemote();
+  }
   const visible = visibleIds();
   const split = viewMode === "split" && visible.length > 1;
   termsEl.classList.toggle("split", split);
@@ -3509,15 +3543,13 @@ function reportViewing(again = false) {
   });
 }
 
-// --- another machine's chat session in the main area (machine_link.rs) ---
+// --- another machine's session in the main area (machine_link.rs) ---
 // One at a time, and only while shown: leaving it drops the view, and the
-// backend relays its live events only while it is the one shown.
+// backend relays its live output only while it is the one shown.
 function openRemote(machine, id) {
   const info = machineSections.session(machine, id);
-  if (!info || info.kind !== "chat") {
-    invoke("open_machine_window", { id: machine, session: id }).catch((e) =>
-      alert(String(e)),
-    );
+  if (!info) {
+    openRemoteWindow(machine, id);
     return;
   }
   // Clicking the shown session again starts it if it ended.
@@ -3537,13 +3569,13 @@ async function showRemote(machine, info) {
     id: info.id,
     machine,
     machineName: info.machineName,
-    kind: "chat",
+    kind: info.kind === "terminal" ? "terminal" : "chat",
     cwd: info.cwd,
     name: info.name,
     live: info.live,
   };
   remoteView = s;
-  attachChat(s);
+  attachTerminal(s);
   emptyEl.style.display = "none";
   renderView();
   machineSections.select(machine, s.id);
@@ -3562,14 +3594,91 @@ async function showRemote(machine, info) {
       await callFor(s, "session_resume", { id: s.id });
       s.live = true;
     } catch (e) {
-      s.term.markEnded();
-      s.term.note(`Couldn't start it: ${e}`, "error");
+      remoteEnded(s, `Couldn't start it: ${e}`);
     }
     s.resuming = false;
   }
   if (remoteView !== s) return;
   if (s.live) callFor(s, "ack_attention", { id: s.id }).catch(() => {});
-  syncChat(s);
+  remoteRedraw(s);
+}
+
+// Fills a remote view: a chat from its history and log, a terminal by making
+// claude redraw the screen at this window's size.
+function remoteRedraw(s) {
+  if (s.kind === "chat") return syncChat(s);
+  if (!s.live) return;
+  fitRemote();
+  ptyResize(s, s.term.cols, s.term.rows).catch(() => {});
+  nudgeRepaint(s);
+}
+
+function remoteEnded(s, why) {
+  s.live = false;
+  if (s.kind === "chat") {
+    s.term.markEnded();
+    if (why) s.term.note(why, "error");
+  } else {
+    s.term.write(
+      why
+        ? `\r\n\x1b[31m${why}\x1b[0m\r\n`
+        : "\r\n\x1b[90m[claude exited]\x1b[0m\r\n",
+    );
+  }
+}
+
+function fitRemote() {
+  if (!remoteView?.term) return;
+  try {
+    remoteView.fit.fit();
+  } catch {
+    /* ignore */
+  }
+}
+
+function openRemoteWindow(machine, id) {
+  invoke("open_machine_window", { id: machine, session: id }).catch((e) =>
+    alert(String(e)),
+  );
+}
+
+// Copies local files to the session's machine; returns their paths there.
+async function uploadToMachine(s, paths) {
+  const saved = [];
+  const failures = [];
+  for (const [i, path] of paths.entries()) {
+    const name = path.split(/[\\/]/).pop();
+    showToast(
+      `Copying ${name} to ${s.machineName} (${i + 1}/${paths.length})…`,
+      false,
+      600000,
+    );
+    try {
+      saved.push(await invoke("machine_upload", { machine: s.machine, path }));
+    } catch (e) {
+      failures.push(`${name}: ${e?.message || e}`);
+    }
+  }
+  if (failures.length) showToast(failures.join("; "), true, 6000);
+  else showToast(`Copied ${saved.length} file${saved.length > 1 ? "s" : ""}`);
+  return saved;
+}
+
+function remoteSessionMenu(e, machine, id) {
+  const info = machineSections.session(machine, id);
+  if (info) openContextMenu(e, "machine-session", info);
+}
+
+async function remoteAction(info, command) {
+  try {
+    await invoke("machine_invoke", {
+      machine: info.machine,
+      command,
+      args: { id: info.id },
+    });
+  } catch (e) {
+    showToast(String(e?.message || e), true, 6000);
+  }
 }
 
 function hideRemote() {
@@ -3588,17 +3697,18 @@ function hideRemote() {
 function onRemoteEvent({ machine, event, payload }) {
   const s = remoteView;
   if (!s || machine !== s.machine || payload?.id !== s.id) return;
-  if (event === "chat-event") {
+  if (event === "chat-event" && s.kind === "chat") {
     if (s.chatBuffer) s.chatBuffer.push(...payload.events);
     else s.term.applyEvents(payload.events);
-  } else if (event === "chat-exit") {
-    s.live = false;
-    s.term.markEnded();
+  } else if (event === "pty-output" && s.kind === "terminal") {
+    s.term.write(base64ToBytes(payload.b64));
+  } else if (event === "chat-exit" || event === "pty-exit") {
+    if (s.live) remoteEnded(s);
   } else if (event === "session-status") {
     // Only live sessions report a status: started again from elsewhere.
     if (!s.live && !s.resuming) {
       s.live = true;
-      syncChat(s);
+      remoteRedraw(s);
     } else if (
       payload.status === "needs-attention" &&
       document.visibilityState !== "hidden"
@@ -3792,15 +3902,10 @@ function nudgeRepaint(s) {
     if (!s.live || !s.term) return;
     const { cols, rows } = s.term;
     if (rows < 2) return;
-    invoke("resize_pty", {
-      id: s.id,
-      cols,
-      rows: rows - 1,
-      clientId: CLIENT_ID,
-    })
+    ptyResize(s, cols, rows - 1)
       .then(() =>
         new Promise((r) => setTimeout(r, 40)).then(() =>
-          invoke("resize_pty", { id: s.id, cols, rows, clientId: CLIENT_ID }),
+          ptyResize(s, cols, rows),
         ),
       )
       .catch(() => {});
@@ -4578,6 +4683,7 @@ function applyStore(data) {
 }
 
 const resizeObserver = new ResizeObserver(() => {
+  fitRemote();
   for (const sid of visibleIds()) {
     const s = sessions.get(sid);
     if (s && s.fit && s.term) {
@@ -5324,21 +5430,22 @@ const dropOverlay = document.getElementById("drop-overlay");
 appWindow.onDragDropEvent((event) => {
   const p = event.payload;
   if (p.type === "enter" || p.type === "over") {
-    dropOverlay.hidden = !activeId; // only when there's a terminal to drop into
+    dropOverlay.hidden = !activeId && !remoteView; // only with a session to drop into
     return;
   }
   dropOverlay.hidden = true; // drop / leave / cancel
   if (p.type !== "drop" || !Array.isArray(p.paths) || !p.paths.length) return;
-  if (!activeId) return;
-  const s = sessions.get(activeId);
-  if (s?.kind === "chat") {
+  const s = remoteView ?? sessions.get(activeId);
+  if (!s) return;
+  if (s.kind === "chat") {
     attachDroppedFiles(s, p.paths);
     return;
   }
-  invoke("write_pty", {
-    id: activeId,
-    data: pathsToTerminalText(p.paths),
-  }).catch(() => {});
+  (s.machine ? uploadToMachine(s, p.paths) : Promise.resolve(p.paths))
+    .then((paths) => {
+      if (paths.length) ptyWrite(s, pathsToTerminalText(paths)).catch(() => {});
+    })
+    .catch(() => {});
 });
 
 // A drag cancelled over the window doesn't always deliver a leave event on
@@ -5380,7 +5487,9 @@ async function attachDroppedFiles(s, paths) {
   const images = files.filter((f) => typeof f !== "string");
   const rest = files.filter((f) => typeof f === "string");
   if (images.length) s.term?.addImages(images);
-  if (rest.length) s.term?.addFiles(rest);
+  const named =
+    s.machine && rest.length ? await uploadToMachine(s, rest) : rest;
+  if (named.length) s.term?.addFiles(named);
 }
 
 function pathsToTerminalText(paths) {
@@ -5727,6 +5836,7 @@ const closeWorktreeBox = document.getElementById("close-worktree-box");
 const closeWorktreeText = document.getElementById("close-worktree-text");
 let pendingCloseId = null;
 let pendingCloseWorktree = null;
+let pendingCloseRemote = null;
 let closeRequestSeq = 0;
 
 async function requestClose(id) {
@@ -5765,10 +5875,23 @@ async function requestClose(id) {
   closeModal.hidden = false;
 }
 
+// Always confirmed: it's on another machine, so nobody here may be watching it.
+function requestRemoteClose(info) {
+  closeCloseModal();
+  pendingCloseRemote = info;
+  closeWorktree.hidden = true;
+  closeMsg.textContent = info.live
+    ? `“${info.name}” on ${info.machineName}: its claude process will be stopped.`
+    : `“${info.name}” on ${info.machineName} isn’t running.`;
+  closeMsg.classList.remove("close-warn");
+  closeModal.hidden = false;
+}
+
 function closeCloseModal() {
   closeModal.hidden = true;
   pendingCloseId = null;
   pendingCloseWorktree = null;
+  pendingCloseRemote = null;
 }
 
 // Confirm before resuming a suspended session — resuming re-spawns claude (the
@@ -5815,7 +5938,17 @@ document
 document.getElementById("close-confirm").addEventListener("click", async () => {
   const id = pendingCloseId;
   const wt = closeWorktreeBox.checked ? pendingCloseWorktree : null;
+  const remote = pendingCloseRemote;
   closeCloseModal();
+  if (remote) {
+    if (remoteView?.machine === remote.machine && remoteView.id === remote.id) {
+      hideRemote();
+      renderView();
+      updateTitle();
+    }
+    remoteAction(remote, "session_close");
+    return;
+  }
   if (!id) return;
   await closeSession(id);
   if (wt)
@@ -6421,6 +6554,7 @@ if (!IS_REMOTE && !POPOUT && PROFILE_ID === null) {
   machineSections = new MachineSections({
     invoke,
     open: openRemote,
+    menu: remoteSessionMenu,
     changed: () => renderSessionList(),
     storage: localStorage,
   });

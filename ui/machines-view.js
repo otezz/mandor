@@ -23,11 +23,13 @@ const STATUS_LABEL = {
 };
 
 export class MachineSections {
-  // invoke(cmd, args), open(machineId, sessionId), changed() re-renders, and a
-  // Storage for which machines are collapsed.
-  constructor({ invoke, open, changed, storage }) {
+  // invoke(cmd, args), open(machineId, sessionId), menu(event, machineId,
+  // sessionId) for a row's context menu, changed() re-renders, and a Storage
+  // for which machines are collapsed.
+  constructor({ invoke, open, menu, changed, storage }) {
     this.invoke = invoke;
     this.open = open;
+    this.menu = menu;
     this.changed = changed;
     this.storage = storage;
     this.machines = new Map();
@@ -65,11 +67,11 @@ export class MachineSections {
     this.changed();
   }
 
-  // What session_list said about one session, plus its machine's name.
+  // What session_list said about one session, plus its machine's id and name.
   session(machineId, id) {
     const m = this.machines.get(machineId);
     const s = m?.sessions.find((x) => x.id === id);
-    return s ? { ...s, machineName: m.name } : null;
+    return s ? { ...s, machine: machineId, machineName: m.name } : null;
   }
 
   // The row shown in the main area, highlighted; null for none.
@@ -240,6 +242,11 @@ export class MachineSections {
     text.append(name, sub);
     row.append(badge, text);
     row.addEventListener("click", () => this.open(m.id, s.id));
+    row.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.menu?.(e, m.id, s.id);
+    });
     return row;
   }
 }
