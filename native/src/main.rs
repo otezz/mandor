@@ -6,6 +6,8 @@
 //! `mandor-native --bench-core <file>` times the emulator core alone on a capture.
 
 mod api;
+mod chat_model;
+mod chat_view;
 mod keys;
 mod term;
 mod term_view;
@@ -119,6 +121,8 @@ fn main() -> Result<()> {
 
     let started = Instant::now();
     gpui_platform::application().run(move |cx: &mut App| {
+        gpui_component::init(cx);
+        gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
         let bounds = Bounds::centered(None, size(px(1340.), px(760.)), cx);
         cx.open_window(
             WindowOptions {
@@ -128,7 +132,7 @@ fn main() -> Result<()> {
             |window, cx| {
                 let view = cx.new(|cx| Workspace::new(api, router, initial, ui_rx, cx));
                 window.focus(&view.read(cx).focus_handle(cx), cx);
-                view
+                cx.new(|cx| gpui_component::Root::new(view, window, cx))
             },
         )
         .detach_and_log_err(cx);

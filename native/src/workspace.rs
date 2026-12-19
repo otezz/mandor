@@ -17,6 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::api::Api;
+use crate::chat_view::ChatView;
 use crate::term;
 use crate::term_view::{Shared, TermView};
 
@@ -27,6 +28,10 @@ pub enum UiMsg {
     Status {
         id: String,
         status: String,
+    },
+    Chat {
+        id: String,
+        events: Vec<Value>,
     },
 }
 
@@ -120,6 +125,7 @@ pub struct Workspace {
     sessions: Vec<Session>,
     active: Option<String>,
     terms: HashMap<String, Entity<TermView>>,
+    chats: HashMap<String, Entity<ChatView>>,
     focus: FocusHandle,
     reloading: bool,
     reload_again: bool,
@@ -137,6 +143,11 @@ impl Workspace {
             while let Some(msg) = msgs.next().await {
                 let alive = this.update(cx, |ws, cx| match msg {
                     UiMsg::Reload => ws.reload(cx),
+                    UiMsg::Chat { id, events } => {
+                        if let Some(view) = ws.chats.get(&id) {
+                            view.update(cx, |v, cx| v.apply(&events, cx));
+                        }
+                    }
                     UiMsg::Status { id, status } => {
                         if let Some(s) = ws.sessions.iter_mut().find(|s| s.id == id) {
                             println!("STATUS {} {status}", s.label());
@@ -192,6 +203,7 @@ impl Workspace {
             sessions: Vec::new(),
             active: initial,
             terms: HashMap::new(),
+            chats: HashMap::new(),
             focus: cx.focus_handle(),
             reloading: false,
             reload_again: false,
@@ -258,8 +270,12 @@ impl Workspace {
             let view = cx.new(|cx| TermView::new(api, id2, shared, wake_rx, cx));
             self.terms.insert(id.clone(), view);
         }
-        if let (Some(window), Some(view)) = (window, self.terms.get(&id)) {
-            window.focus(&view.read(cx).focus_handle(cx), cx);
+        if let Some(window) = window {
+            if let Some(view) = self.terms.get(&id) {
+                window.focus(&view.read(cx).focus_handle(cx), cx);
+            } else if let Some(view) = self.chats.get(&id) {
+                window.focus(&view.read(cx).focus_handle(cx), cx);
+            }
         }
         if session.status == "needs-attention" {
             let (api, id) = (self.api.clone(), id.clone());
@@ -381,16 +397,26 @@ impl Workspace {
             .children(rows)
     }
 
-    fn pane(&self) -> AnyElement {
-        let Some(id) = self.active.as_deref() else {
+    /// A chat view needs the window for its text field, so it is made here, on
+    /// first show, rather than in `open`.
+    fn pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(id) = self.active.clone() else {
             return placeholder("Pick a session");
         };
-        if let Some(view) = self.terms.get(id) {
+        if let Some(view) = self.terms.get(&id) {
             return view.clone().into_any_element();
         }
-        match self.sessions.iter().find(|s| s.id == id) {
-            Some(s) if s.kind == "chat" => placeholder("Chat view: next step of the trial"),
-            Some(_) => placeholder("Opening..."),
+        if !self.chats.contains_key(&id)
+            && self.sessions.iter().any(|s| s.id == id && s.kind == "chat")
+        {
+            let api = self.api.clone();
+            let view = cx.new(|cx| ChatView::new(api, id.clone(), window, cx));
+            window.focus(&view.read(cx).focus_handle(cx), cx);
+            self.chats.insert(id.clone(), view);
+        }
+        match self.chats.get(&id) {
+            Some(view) => view.clone().into_any_element(),
+            None if self.sessions.iter().any(|s| s.id == id) => placeholder("Opening..."),
             None => placeholder("Session not found"),
         }
     }
@@ -414,7 +440,8 @@ impl Focusable for Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pane = self.pane(window, cx);
         div()
             .size_full()
             .flex()
@@ -422,7 +449,7 @@ impl Render for Workspace {
             .text_color(rgb(FG))
             .track_focus(&self.focus)
             .child(self.sidebar(cx))
-            .child(div().flex_1().min_w_0().h_full().child(self.pane()))
+            .child(div().flex_1().min_w_0().h_full().child(pane))
     }
 }
 
@@ -453,6 +480,15 @@ pub fn route_event(
                     shared.feed(&bytes, api, id);
                 }
                 Err(e) => log::warn!("bad pty-output: {e}"),
+            }
+        }
+        "chat-event" => {
+            if let (Some(id), Some(events)) = (payload["id"].as_str(), payload["events"].as_array())
+            {
+                let _ = ui.unbounded_send(UiMsg::Chat {
+                    id: id.to_owned(),
+                    events: events.clone(),
+                });
             }
         }
         "session-status" => {
