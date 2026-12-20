@@ -5,7 +5,7 @@
 // every line below this point — the whole app — is unaware which one it's on.
 import { ChatView, imageTypeForPath, quotePaths } from "./chat.js";
 import { mergeSessions } from "./store.js";
-import { MachineSections } from "./machines-view.js";
+import { LOCAL, MachineSections } from "./machines-view.js";
 
 // Another machine's web UI opened in a Mandor window (machines.rs) may still
 // see the injected `__TAURI__`, so it counts only on Tauri's own origin.
@@ -311,7 +311,7 @@ function updateTitle() {
   titleEl.textContent = s
     ? s.name
     : remoteView
-      ? `${remoteView.name} · ${remoteView.machineName}`
+      ? `${remoteView.name} · ${remoteView.place}`
       : "";
   document.getElementById("open-editor-btn").disabled = !s;
   document.getElementById("editor-pick-btn").disabled = !s;
@@ -696,9 +696,11 @@ async function loadProfiles() {
   } catch (e) {
     console.error(e);
   }
+  machineSections?.setLocalProfiles(profiles);
 }
 function saveProfiles() {
   invoke("save_profiles", { profiles }).catch((e) => console.error(e));
+  machineSections?.setLocalProfiles(profiles);
 }
 
 // Per-client fields only — see the CLIENT_KEY comment above.
@@ -2347,10 +2349,21 @@ function openContextMenu(e, kind, id) {
         label: "Start session",
         run: () => remoteAction(info, "session_resume"),
       });
-    items.push({
-      label: "Open in its machine's window",
-      run: () => openRemoteWindow(info.machine, info.id),
-    });
+    items.push(
+      info.machine
+        ? {
+            label: "Open in its machine's window",
+            run: () => openRemoteWindow(info.machine, info.id),
+          }
+        : {
+            label: "Open in its profile's window",
+            run: () =>
+              invoke("open_profile_window", {
+                id: info.profileId,
+                name: info.profileName,
+              }).catch((e) => showToast(String(e?.message || e), true)),
+          },
+    );
     items.push({
       label: "Copy session ID",
       run: () => copyWithFeedback(info.id),
@@ -2774,7 +2787,7 @@ function callFor(s, command, args) {
     : invoke(command, args);
 }
 
-const profileOf = (s) => (s.machine ? null : PROFILE_ID);
+const profileOf = (s) => (s.foreign ? (s.profileId ?? null) : PROFILE_ID);
 
 function ptyWrite(s, data) {
   return s.machine
@@ -2864,7 +2877,7 @@ function attachChat(s) {
   s.search.onDidChangeResults((r) => showFindResults(s, r));
   s.el = el;
   s.ligatureJoinerId = null;
-  if (!s.machine) addPaneChrome(s, el);
+  if (!s.foreign) addPaneChrome(s, el);
 }
 
 // Rebuild a chat view from the transcript (before this process) plus the
@@ -2907,14 +2920,14 @@ async function syncChat(s) {
   } finally {
     s.chatBuffer = null;
   }
-  if (!s.machine) refreshBadge(s);
+  if (!s.foreign) refreshBadge(s);
   // Shown while its status loaded (on reload, the active session is picked
   // after the syncs start).
   if (view.dormant && s.term === view && isShown(s)) syncChat(s);
 }
 
 function isShown(s) {
-  return s.machine ? remoteView === s : visibleIds().includes(s.id);
+  return s.foreign ? remoteView === s : visibleIds().includes(s.id);
 }
 
 // A browser (often a phone) keeps only the most recently shown hidden chats
@@ -2996,7 +3009,7 @@ function attachTerminal(s) {
       term.selectLines(row, row);
     });
   }
-  if (!s.machine) addPaneChrome(s, el);
+  if (!s.foreign) addPaneChrome(s, el);
   // Let app shortcuts reach the document handler instead of the PTY:
   // Ctrl/Cmd + , = - _  and  Ctrl/Cmd+Shift+F (find in session).
   // Written to xterm's contract (false = don't handle); ghostty-web's is the
@@ -3546,19 +3559,26 @@ function reportViewing(again = false) {
 // --- another machine's session in the main area (machine_link.rs) ---
 // One at a time, and only while shown: leaving it drops the view, and the
 // backend relays its live output only while it is the one shown.
-function openRemote(machine, id) {
-  const info = machineSections.session(machine, id);
+// This computer's other profiles show here the same way, with machine null.
+function openRemote(machine, id, profileId = null) {
+  const info = machineSections.session(machine, id, profileId);
   if (!info) {
-    openRemoteWindow(machine, id);
+    if (machine !== LOCAL) openRemoteWindow(machine, id);
     return;
   }
   // Clicking the shown session again starts it if it ended.
-  const shown = remoteView?.machine === machine && remoteView.id === id;
+  const shown = isRemoteShown(info);
   if (shown && (remoteView.live || remoteView.resuming)) return;
-  showRemote(machine, { ...info, live: shown ? false : info.live });
+  showRemote({ ...info, live: shown ? false : info.live });
 }
 
-async function showRemote(machine, info) {
+const isRemoteShown = (info) =>
+  !!remoteView &&
+  remoteView.machine === info.machine &&
+  remoteView.profileId === info.profileId &&
+  remoteView.id === info.id;
+
+async function showRemote(info) {
   hideRemote();
   if (viewMode === "split") {
     viewMode = "single";
@@ -3567,8 +3587,11 @@ async function showRemote(machine, info) {
   activeId = null;
   const s = {
     id: info.id,
-    machine,
+    foreign: true,
+    machine: info.machine,
     machineName: info.machineName,
+    profileId: info.profileId,
+    place: info.place,
     kind: info.kind === "terminal" ? "terminal" : "chat",
     cwd: info.cwd,
     name: info.name,
@@ -3578,20 +3601,26 @@ async function showRemote(machine, info) {
   attachTerminal(s);
   emptyEl.style.display = "none";
   renderView();
-  machineSections.select(machine, s.id);
+  machineSections.select(s.machine, s.id, s.profileId);
   updateTitle();
   persist();
   s.term.focus();
+  // Its own key: on this computer, the window's own list holds VIEWING_KEY.
   const remoteViewing = (ids) =>
-    callFor(s, "set_viewing", { clientId: VIEWING_KEY, ids }).catch(() => {});
+    callFor(s, "set_viewing", { clientId: `${VIEWING_KEY}:view`, ids }).catch(
+      () => {},
+    );
   remoteViewing([s.id]);
   remoteViewingTimer = setInterval(() => remoteViewing([s.id]), 60_000);
   s.unview = () => remoteViewing([]);
-  await invoke("machine_show", { machine, session: s.id }).catch(() => {});
+  if (s.machine)
+    await invoke("machine_show", { machine: s.machine, session: s.id }).catch(
+      () => {},
+    );
   if (!s.live) {
     s.resuming = true;
     try {
-      await callFor(s, "session_resume", { id: s.id });
+      await callFor(s, "session_resume", { id: s.id, profileId: s.profileId });
       s.live = true;
     } catch (e) {
       remoteEnded(s, `Couldn't start it: ${e}`);
@@ -3664,18 +3693,14 @@ async function uploadToMachine(s, paths) {
   return saved;
 }
 
-function remoteSessionMenu(e, machine, id) {
-  const info = machineSections.session(machine, id);
+function remoteSessionMenu(e, machine, id, profileId = null) {
+  const info = machineSections.session(machine, id, profileId);
   if (info) openContextMenu(e, "machine-session", info);
 }
 
 async function remoteAction(info, command) {
   try {
-    await invoke("machine_invoke", {
-      machine: info.machine,
-      command,
-      args: { id: info.id },
-    });
+    await callFor(info, command, { id: info.id, profileId: info.profileId });
   } catch (e) {
     showToast(String(e?.message || e), true, 6000);
   }
@@ -5881,8 +5906,8 @@ function requestRemoteClose(info) {
   pendingCloseRemote = info;
   closeWorktree.hidden = true;
   closeMsg.textContent = info.live
-    ? `“${info.name}” on ${info.machineName}: its claude process will be stopped.`
-    : `“${info.name}” on ${info.machineName} isn’t running.`;
+    ? `“${info.name}” on ${info.place}: its claude process will be stopped.`
+    : `“${info.name}” on ${info.place} isn’t running.`;
   closeMsg.classList.remove("close-warn");
   closeModal.hidden = false;
 }
@@ -5941,7 +5966,7 @@ document.getElementById("close-confirm").addEventListener("click", async () => {
   const remote = pendingCloseRemote;
   closeCloseModal();
   if (remote) {
-    if (remoteView?.machine === remote.machine && remoteView.id === remote.id) {
+    if (isRemoteShown(remote)) {
       hideRemote();
       renderView();
       updateTitle();
@@ -6563,6 +6588,21 @@ if (!IS_REMOTE && !POPOUT && PROFILE_ID === null) {
     machineSections.onEvent(payload);
     onRemoteEvent(payload);
   });
+  // This computer's other profiles: their events reach every window.
+  for (const event of [
+    "store-update",
+    "session-started",
+    "session-status",
+    "chat-event",
+    "chat-exit",
+    "pty-output",
+    "pty-exit",
+  ])
+    listen(event, ({ payload }) => {
+      machineSections.onEvent({ machine: LOCAL, event, payload });
+      if (remoteView && !remoteView.machine)
+        onRemoteEvent({ machine: null, event, payload });
+    });
 }
 
 async function loadMachineSettings() {

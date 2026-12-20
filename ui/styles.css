@@ -722,6 +722,20 @@ body.unfocused *::after {
   opacity: 0.6;
 }
 
+.profile-header:not(.nested) {
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 6px 6px;
+}
+
+.profile-header .group-name::before {
+  content: "◇ ";
+}
+
+.profile-header.nested {
+  padding-left: 18px;
+}
+
 .machine-state {
   font-size: 11px;
   color: var(--fg-dim);

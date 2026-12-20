@@ -2,7 +2,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { beforeEach, describe, expect, test } from "bun:test";
 
 if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
-const { MachineSections } = await import("../ui/machines-view.js");
+const { LOCAL, MachineSections } = await import("../ui/machines-view.js");
 
 const LIST = {
   rev: 3,
@@ -37,21 +37,48 @@ function memoryStorage() {
   };
 }
 
-let calls, opened, menus, renders, view;
+const WORK_LIST = {
+  rev: 1,
+  groups: [],
+  sessions: [
+    {
+      id: "w1",
+      name: "report",
+      cwd: "/home/x/report",
+      groupId: null,
+      status: "idle",
+      live: true,
+      waiting: false,
+    },
+  ],
+};
+
+let calls, opened, menus, renders, view, remoteProfiles;
+
+// What a machine (or this computer, for LOCAL) answers.
+function answer(cmd, args) {
+  if (cmd === "get_profiles") return structuredClone(remoteProfiles);
+  if (cmd === "session_list")
+    return structuredClone(args?.profileId ? WORK_LIST : LIST);
+  return null;
+}
 
 beforeEach(() => {
   calls = [];
   opened = [];
   menus = [];
   renders = 0;
+  remoteProfiles = [];
   view = new MachineSections({
     invoke: async (cmd, args) => {
       calls.push([cmd, args]);
-      if (cmd === "machine_invoke") return structuredClone(LIST);
-      return null;
+      if (cmd === "machine_invoke") return answer(args.command, args.args);
+      return answer(cmd, args);
     },
-    open: (machine, session) => opened.push([machine, session]),
-    menu: (e, machine, session) => menus.push([machine, session]),
+    open: (machine, session, profile) =>
+      opened.push([machine, session, profile]),
+    menu: (e, machine, session, profile) =>
+      menus.push([machine, session, profile]),
     changed: () => renders++,
     storage: memoryStorage(),
   });
@@ -75,9 +102,9 @@ describe("machine sections", () => {
   test("a connected machine lists its sessions under their groups", async () => {
     view.onLink({ machine: "m1", connected: true });
     await Bun.sleep(0);
-    expect(calls.at(-1)).toEqual([
-      "machine_invoke",
-      { machine: "m1", command: "session_list", args: {} },
+    expect(calls.slice(-2)).toEqual([
+      ["machine_invoke", { machine: "m1", command: "get_profiles", args: {} }],
+      ["machine_invoke", { machine: "m1", command: "session_list", args: {} }],
     ]);
     const { box, matches } = rendered();
     expect(matches).toBe(2);
@@ -132,7 +159,7 @@ describe("machine sections", () => {
       payload: { profileId: "work" },
     });
     await Bun.sleep(250);
-    expect(calls.length).toBe(before + 1);
+    expect(calls.length).toBe(before + 2);
   });
 
   test("search and the active filter apply to remote rows", async () => {
@@ -158,7 +185,7 @@ describe("machine sections", () => {
     view.onLink({ machine: "m1", connected: true });
     await Bun.sleep(0);
     rendered().box.querySelector('[data-id="s2"]').click();
-    expect(opened).toEqual([["m1", "s2"]]);
+    expect(opened).toEqual([["m1", "s2", null]]);
   });
 
   test("right-clicking a row asks for its menu, not to open it", async () => {
@@ -170,7 +197,7 @@ describe("machine sections", () => {
       cancelable: true,
     });
     row.dispatchEvent(e);
-    expect(menus).toEqual([["m1", "s1"]]);
+    expect(menus).toEqual([["m1", "s1", null]]);
     expect(opened).toEqual([]);
     expect(e.defaultPrevented).toBe(true);
   });
@@ -205,8 +232,139 @@ describe("machine sections", () => {
       cwd: "/home/x/notes",
       machine: "m1",
       machineName: "studio-mac",
+      profileId: null,
+      place: "studio-mac",
     });
     expect(view.session("m1", "nope")).toBeNull();
     expect(view.session("gone", "s1")).toBeNull();
+  });
+});
+
+describe("profiles", () => {
+  test("a machine's other profiles get their own sections", async () => {
+    remoteProfiles = [{ id: "work", name: "Work" }];
+    view.onLink({ machine: "m1", connected: true });
+    await Bun.sleep(0);
+    expect(calls.at(-1)).toEqual([
+      "machine_invoke",
+      {
+        machine: "m1",
+        command: "session_list",
+        args: { profileId: "work" },
+      },
+    ]);
+    const { box, matches } = rendered();
+    expect(matches).toBe(3);
+    expect(box.querySelector(".machine-header .group-count").textContent).toBe(
+      "3",
+    );
+    const header = box.querySelector(".profile-header");
+    expect(header.classList.contains("nested")).toBe(true);
+    expect(header.querySelector(".group-name").textContent).toBe("Work");
+    const row = box.querySelector('[data-id="w1"]');
+    expect(row.dataset.profile).toBe("work");
+    row.click();
+    expect(opened).toEqual([["m1", "w1", "work"]]);
+    expect(view.session("m1", "w1", "work")).toMatchObject({
+      machine: "m1",
+      profileId: "work",
+      profileName: "Work",
+      place: "studio-mac · Work",
+    });
+    expect(view.session("m1", "w1")).toBeNull();
+  });
+
+  test("a machine that can't list profiles shows its default one", async () => {
+    remoteProfiles = "not a list";
+    view.onLink({ machine: "m1", connected: true });
+    await Bun.sleep(0);
+    const { box, matches } = rendered();
+    expect(matches).toBe(2);
+    expect(box.querySelector(".profile-header")).toBe(null);
+  });
+
+  test("collapsing a profile hides only its rows", async () => {
+    remoteProfiles = [{ id: "work", name: "Work" }];
+    view.onLink({ machine: "m1", connected: true });
+    await Bun.sleep(0);
+    rendered().box.querySelector(".profile-header").click();
+    const { box } = rendered();
+    expect(box.querySelector('[data-id="w1"]')).toBe(null);
+    expect(box.querySelectorAll(".machine-row").length).toBe(2);
+  });
+
+  test("this computer's other profiles come first, without a machine header", async () => {
+    view.setLocalProfiles([{ id: "work", name: "Things" }, { name: "bad" }]);
+    await Bun.sleep(0);
+    expect(calls.at(-1)).toEqual(["session_list", { profileId: "work" }]);
+    const { box, matches } = rendered();
+    expect(matches).toBe(1);
+    const first = box.firstElementChild;
+    expect(first.classList.contains("profile-header")).toBe(true);
+    expect(first.classList.contains("nested")).toBe(false);
+    box.querySelector('[data-id="w1"]').click();
+    expect(opened).toEqual([[LOCAL, "w1", "work"]]);
+    expect(view.session(LOCAL, "w1", "work")).toMatchObject({
+      machine: null,
+      machineName: null,
+      profileId: "work",
+      place: "Things",
+    });
+  });
+
+  test("no local profiles, no local section and no reads", async () => {
+    view.setLocalProfiles([]);
+    const before = calls.length;
+    view.onEvent({
+      machine: LOCAL,
+      event: "store-update",
+      payload: { profileId: "work" },
+    });
+    await Bun.sleep(250);
+    expect(calls.length).toBe(before);
+    expect(rendered().matches).toBe(0);
+  });
+
+  test("this window's own store saves don't reread the local profiles", async () => {
+    view.setLocalProfiles([{ id: "work", name: "Things" }]);
+    await Bun.sleep(0);
+    const before = calls.length;
+    view.onEvent({
+      machine: LOCAL,
+      event: "store-update",
+      payload: { profileId: null },
+    });
+    await Bun.sleep(250);
+    expect(calls.length).toBe(before);
+    view.onEvent({
+      machine: LOCAL,
+      event: "store-update",
+      payload: { profileId: "work" },
+    });
+    await Bun.sleep(250);
+    expect(calls.length).toBe(before + 1);
+  });
+
+  test("a local status event updates the row in place", async () => {
+    view.setLocalProfiles([{ id: "work", name: "Things" }]);
+    await Bun.sleep(0);
+    view.onEvent({
+      machine: LOCAL,
+      event: "session-status",
+      payload: { id: "w1", status: "needs-attention" },
+    });
+    const row = rendered().box.querySelector('[data-id="w1"]');
+    expect(row.classList.contains("has-attention")).toBe(true);
+  });
+
+  test("the highlight matches the profile too", async () => {
+    view.setLocalProfiles([{ id: "work", name: "Things" }]);
+    await Bun.sleep(0);
+    const active = () =>
+      rendered().box.querySelectorAll(".machine-row.active").length;
+    view.select(null, "w1", "other");
+    expect(active()).toBe(0);
+    view.select(null, "w1", "work");
+    expect(active()).toBe(1);
   });
 });
