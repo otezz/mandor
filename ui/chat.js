@@ -31,7 +31,7 @@ const MCP_SECTIONS = [
     "needs-auth",
     "Needs login",
     "need login",
-    "Log in opens the server's sign-in page in your browser.",
+    "Reconnect tries the saved login again (an expired one may need this); Log in opens the server's sign-in page in your browser.",
   ],
   ["disabled", "Disabled", "disabled"],
 ];
@@ -1235,8 +1235,10 @@ export class ChatView {
     else {
       if (s.status === "failed")
         button("reconnect", "Reconnect", "Try connecting again");
-      if (s.status === "needs-auth")
+      if (s.status === "needs-auth") {
+        button("reconnect", "Reconnect", "Try the saved login again");
         button("login", "Log in", "Open this server's sign-in page");
+      }
       button("disable", "Disable", "Disable in this folder");
     }
     li.append(actions);

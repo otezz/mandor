@@ -2302,8 +2302,8 @@ describe("ChatView", () => {
       ["broken", "spawn ENOENT", ["Reconnect", "Disable"]],
       ["alpha", "3 tools", ["Disable"]],
       ["zeta", "1 tool", ["Disable"]],
-      ["claude.ai Mail", "", ["Log in", "Disable"]],
-      ["local", "", ["Log in", "Disable"]],
+      ["claude.ai Mail", "", ["Reconnect", "Log in", "Disable"]],
+      ["local", "", ["Reconnect", "Log in", "Disable"]],
       ["off", "", ["Enable"]],
     ]);
     expect(log().children.length).toBe(0);
@@ -2554,7 +2554,7 @@ describe("ChatView", () => {
     expect(row()[1]).toBe("Sign in on claude.ai, then use Reload connectors.");
     expect(row()[2]).toEqual(["Open sign-in page", "Cancel"]);
     click("claude.ai Mail", "Cancel");
-    expect(row()[2]).toEqual(["Log in", "Disable"]);
+    expect(row()[2]).toEqual(["Reconnect", "Log in", "Disable"]);
   });
 
   test("a turn's init updates statuses and keeps what it leaves out", () => {
