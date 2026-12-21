@@ -790,6 +790,7 @@ function sharedSessions() {
       noSuspend: !!s.noSuspend, // stays exempt from auto-suspend across restarts
       muted: !!s.muted,
       wantYolo: !!s.wantYolo, // keep skipping permissions when resumed later
+      permissionMode: s.permissionMode ?? null, // saved by the backend (chat.rs)
       pr: s.pr || null,
       createdBy: s.createdBy ?? null,
     }));
@@ -997,6 +998,7 @@ function reconcileSessionsFromStore(remoteList) {
     s.noSuspend = !!rec.noSuspend;
     s.muted = !!rec.muted;
     s.wantYolo = !!rec.wantYolo;
+    s.permissionMode = rec.permissionMode ?? null;
     s.pr = rec.pr || s.pr || null;
     s.createdBy = rec.createdBy ?? s.createdBy ?? null;
     // A session suspended on ANOTHER client has no PTY anywhere — reflect that
@@ -2641,6 +2643,7 @@ function addSession(rec) {
     noSuspend: !!rec.noSuspend, // exempt from idle auto-suspend (shows 📌)
     muted: !!rec.muted, // no bell, desktop or push notification (shows 🔕)
     wantYolo: !!rec.wantYolo, // --dangerously-skip-permissions on every spawn
+    permissionMode: rec.permissionMode ?? null, // restored on respawn (chat.rs)
     createdBy: rec.createdBy ?? null, // the session whose create_session made it
     exited: false,
     term: null,

@@ -101,6 +101,8 @@ struct Shared {
     queued_images: HashMap<String, Vec<ChatImage>>,
     // Pending get_settings requests: their replies keep only `applied`.
     settings_requests: HashSet<String>,
+    // Pending set_permission_mode requests: the mode each asked for.
+    mode_requests: HashMap<String, String>,
     // The user stopped the running turn, so its end is no news to them.
     interrupted: bool,
 }
@@ -233,6 +235,15 @@ struct SpawnOptions<'a> {
     model: Option<&'a str>,
     yolo: bool,
     mcp_config: Option<&'a str>,
+    permission_mode: Option<&'a str>,
+}
+
+/// The permission modes the chat view offers; claude doesn't restore a
+/// session's mode on resume, so Mandor saves it and passes it back.
+const PERMISSION_MODES: [&str; 4] = ["default", "acceptEdits", "plan", "auto"];
+
+fn offered_mode(mode: &str) -> Option<&str> {
+    PERMISSION_MODES.contains(&mode).then_some(mode)
 }
 
 fn build_args<'a>(o: &SpawnOptions<'a>) -> Vec<String> {
@@ -285,6 +296,9 @@ fn build_args<'a>(o: &SpawnOptions<'a>) -> Vec<String> {
     }
     if o.yolo {
         args.push("--dangerously-skip-permissions".to_string());
+    } else if let Some(mode) = o.permission_mode.and_then(offered_mode) {
+        args.push("--permission-mode".to_string());
+        args.push(mode.to_string());
     }
     args
 }
@@ -862,6 +876,62 @@ pub(crate) fn new_uuid() -> String {
     )
 }
 
+/// The permission mode an event says the session is in now: claude's own
+/// report (on start, or as it changes, like leaving plan mode), or its
+/// acceptance of a mode a client set.
+fn mode_change(sh: &mut Shared, ev: &Value) -> Option<String> {
+    let mode = match ev.get("type").and_then(Value::as_str) {
+        Some("system") => match ev.get("subtype").and_then(Value::as_str) {
+            Some("init" | "status") => ev.get("permissionMode").and_then(Value::as_str)?,
+            _ => return None,
+        },
+        Some("control_response") => {
+            let rid = ev.pointer("/response/request_id").and_then(Value::as_str)?;
+            let asked = sh.mode_requests.remove(rid)?;
+            let ok = ev.pointer("/response/subtype").and_then(Value::as_str) == Some("success");
+            return ok
+                .then(|| offered_mode(&asked).map(str::to_string))
+                .flatten();
+        }
+        _ => return None,
+    };
+    offered_mode(mode).map(str::to_string)
+}
+
+/// The mode saved with a session, if any.
+fn saved_mode(app: &AppHandle, profile: Option<&str>, id: &str) -> Option<String> {
+    let store = crate::store::read(&app.state(), profile.unwrap_or(""));
+    store
+        .get("sessions")?
+        .as_array()?
+        .iter()
+        .find(|r| r.get("id").and_then(Value::as_str) == Some(id))?
+        .get("permissionMode")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Saves a session's mode with its record when it changed. "default" is saved
+/// too: without it a resumed session takes the user's defaultMode instead.
+/// A session without a record (incognito) keeps none.
+fn remember_mode(app: &AppHandle, profile: Option<&str>, id: &str, mode: &str) {
+    let _ = crate::store::update(app, profile.unwrap_or(""), |view| {
+        let record = view
+            .sessions
+            .iter_mut()
+            .find(|r| r.id == id)
+            .ok_or("no record")?;
+        let saved = record.extra.get("permissionMode").and_then(Value::as_str);
+        if saved == Some(mode) {
+            return Err("unchanged".to_string());
+        }
+        record
+            .extra
+            .insert("permissionMode".into(), Value::String(mode.to_string()));
+        Ok(())
+    });
+}
+
 fn observe(sh: &mut Shared, ev: &Value) -> bool {
     let kind = ev.get("type").and_then(Value::as_str).unwrap_or("");
     match kind {
@@ -962,6 +1032,7 @@ pub fn open_chat_now(
         crate::sessions::resume_or_fresh(resume, session_id, profile_id.as_deref());
     let mcp_config = crate::mcp::mcp_config();
     let mcp_key = crate::mcp::new_key();
+    let permission_mode = saved_mode(&app, profile_id.as_deref(), &id);
     let args = build_args(&SpawnOptions {
         resume: resume.as_deref(),
         session_id: session_id.as_deref(),
@@ -970,6 +1041,7 @@ pub fn open_chat_now(
         model: model.as_deref(),
         yolo,
         mcp_config: mcp_config.as_deref(),
+        permission_mode: permission_mode.as_deref(),
     });
 
     let transcript = crate::sessions::find_transcript(&id, profile_id.as_deref());
@@ -1067,11 +1139,15 @@ pub fn open_chat_now(
                 .rfind(|ev| ev.get("type").and_then(Value::as_str) == Some("result"))
                 .cloned();
             let mut done = None;
+            let mut mode = None;
             let mut events = Vec::with_capacity(pending.len());
             if let Ok(mut sh) = batch_shared.lock() {
                 sh.last_active = Some(Instant::now());
                 let needs_you = pending.iter().any(needs_you);
                 for ev in pending {
+                    if let Some(m) = mode_change(&mut sh, &ev) {
+                        mode = Some(m);
+                    }
                     let ev = trim_event(ev);
                     forget_withdrawn(&mut sh, &ev);
                     let delivered = take_delivered(&mut sh, &ev);
@@ -1106,6 +1182,9 @@ pub fn open_chat_now(
             }
             if let Some(body) = done {
                 crate::notifier::session_done(&batch_app, &batch_id, batch_profile.clone(), body);
+            }
+            if let Some(mode) = mode {
+                remember_mode(&batch_app, batch_profile.as_deref(), &batch_id, &mode);
             }
             if disconnected {
                 break;
@@ -1586,6 +1665,12 @@ pub fn chat_control_now(state: &ChatState, id: &str, request: Value) -> Result<S
         if settings {
             sh.settings_requests.insert(request_id.clone());
         }
+        if subtype == Some("set_permission_mode") {
+            if let Some(mode) = request.get("mode").and_then(Value::as_str) {
+                sh.mode_requests
+                    .insert(request_id.clone(), mode.to_string());
+            }
+        }
         // Idle, no result follows to clear it.
         if subtype == Some("interrupt") && sh.busy {
             sh.interrupted = true;
@@ -2003,7 +2088,101 @@ mod tests {
             model: None,
             yolo: false,
             mcp_config: None,
+            permission_mode: None,
         }
+    }
+
+    #[test]
+    fn a_saved_permission_mode_comes_back_on_respawn() {
+        let mode = |resume, permission_mode, yolo| {
+            let args = build_args(&SpawnOptions {
+                resume,
+                permission_mode,
+                yolo,
+                ..opts()
+            });
+            let at = args.iter().position(|a| a == "--permission-mode");
+            at.map(|i| args[i + 1].clone())
+        };
+        assert_eq!(
+            mode(Some("s1"), Some("auto"), false).as_deref(),
+            Some("auto")
+        );
+        assert_eq!(
+            mode(Some("s1"), Some("plan"), false).as_deref(),
+            Some("plan")
+        );
+        assert_eq!(
+            mode(None, Some("acceptEdits"), false).as_deref(),
+            Some("acceptEdits")
+        );
+        assert_eq!(
+            mode(Some("s1"), Some("default"), false).as_deref(),
+            Some("default"),
+            "an explicit Ask, not the user's defaultMode"
+        );
+        assert_eq!(
+            mode(Some("s1"), None, false),
+            None,
+            "the user's defaultMode applies"
+        );
+        assert_eq!(
+            mode(Some("s1"), Some("auto"), true),
+            None,
+            "yolo already skips them"
+        );
+        assert_eq!(
+            mode(Some("s1"), Some("bypassPermissions"), false),
+            None,
+            "only the modes the chat view offers"
+        );
+    }
+
+    #[test]
+    fn the_mode_is_read_from_claude_and_from_accepted_requests() {
+        let mut sh = Shared::default();
+        let system = |subtype: &str, mode: &str| json!({"type": "system", "subtype": subtype, "permissionMode": mode});
+        assert_eq!(
+            mode_change(&mut sh, &system("init", "plan")).as_deref(),
+            Some("plan")
+        );
+        assert_eq!(
+            mode_change(&mut sh, &system("status", "acceptEdits")).as_deref(),
+            Some("acceptEdits")
+        );
+        assert_eq!(
+            mode_change(&mut sh, &system("init", "bypassPermissions")),
+            None
+        );
+        assert_eq!(
+            mode_change(&mut sh, &system("compact_boundary", "plan")),
+            None
+        );
+        assert_eq!(
+            mode_change(&mut sh, &json!({"type": "system", "subtype": "init"})),
+            None
+        );
+
+        let response = |rid: &str, subtype: &str| {
+            json!({"type": "control_response",
+                   "response": {"subtype": subtype, "request_id": rid}})
+        };
+        sh.mode_requests.insert("r1".into(), "auto".into());
+        sh.mode_requests.insert("r2".into(), "plan".into());
+        assert_eq!(
+            mode_change(&mut sh, &response("r1", "success")).as_deref(),
+            Some("auto")
+        );
+        assert_eq!(
+            mode_change(&mut sh, &response("r2", "error")),
+            None,
+            "refused"
+        );
+        assert!(
+            sh.mode_requests.is_empty(),
+            "answered requests are forgotten"
+        );
+        assert_eq!(mode_change(&mut sh, &response("other", "success")), None);
     }
 
     fn has_pair(args: &[String], flag: &str, value: &str) -> bool {
