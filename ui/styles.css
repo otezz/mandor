@@ -759,10 +759,10 @@ body.unfocused *::after {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 9px 10px 9px 16px;
+  padding: 7px 10px 7px 16px;
   border-radius: 6px;
   cursor: pointer;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--fg-dim);
 }
 
