@@ -27,14 +27,32 @@ const STATUS_LABEL = {
 // The machine id of this computer.
 export const LOCAL = "";
 
+// Sessions under their groups, in the groups' order, then the ungrouped
+// (null): session_list keeps the saved order, which isn't grouped.
+export function byGroup(groups, sessions) {
+  const buckets = new Map(groups.map((g) => [g.id, []]));
+  const ungrouped = [];
+  for (const s of sessions) (buckets.get(s.groupId) ?? ungrouped).push(s);
+  const out = groups
+    .filter((g) => buckets.get(g.id).length)
+    .map((g) => [g, buckets.get(g.id)]);
+  if (ungrouped.length) out.push([null, ungrouped]);
+  return out;
+}
+
 export class MachineSections {
   // invoke(cmd, args), open(machineId, sessionId, profileId), menu(event,
-  // machineId, sessionId, profileId) for a row's context menu, changed()
-  // re-renders, and a Storage for which sections are collapsed.
-  constructor({ invoke, open, menu, changed, storage }) {
+  // machineId, sessionId, profileId) for a row's context menu,
+  // headerMenu(event, { machine, profileId, groupId }) for a machine's
+  // headers, act(action, machineId, sessionId, profileId) for a row's
+  // "suspend" and "close" buttons, changed() re-renders, and a Storage for
+  // what is collapsed.
+  constructor({ invoke, open, menu, headerMenu, act, changed, storage }) {
     this.invoke = invoke;
     this.open = open;
     this.menu = menu;
+    this.headerMenu = headerMenu;
+    this.act = act;
     this.changed = changed;
     this.storage = storage;
     this.local = {
@@ -245,29 +263,50 @@ export class MachineSections {
           if (filtering && !vis.length) return;
           const key = `p:${m.id}:${p.id}`;
           const collapsed = this.collapsed.has(key);
-          frag.append(
-            this.profileHeader(key, p, vis.length, collapsed, !m.local),
+          const header = this.profileHeader(
+            key,
+            p,
+            vis.length,
+            collapsed,
+            !m.local,
           );
+          this.onHeaderMenu(header, m, p.id, null);
+          frag.append(header);
           if (collapsed) return;
         }
-        const groupName = new Map(p.groups.map((g) => [g.id, g.name]));
-        let lastGroup;
-        for (const s of vis) {
-          const group = groupName.get(s.groupId) ?? null;
-          if (group !== lastGroup) {
-            frag.append(
-              Object.assign(document.createElement("div"), {
-                className: "machine-group",
-                textContent: group ?? "Ungrouped",
-              }),
-            );
-            lastGroup = group;
-          }
-          frag.append(this.row(m, p, s));
+        for (const [group, rows] of byGroup(p.groups, vis)) {
+          const key = `g:${m.id}:${p.id ?? ""}:${group?.id ?? ""}`;
+          const collapsed = this.collapsed.has(key);
+          frag.append(
+            this.groupLabel(m, p, group, key, rows.length, collapsed),
+          );
+          if (!collapsed) for (const s of rows) frag.append(this.row(m, p, s));
         }
       });
     }
     return { el: frag, matches };
+  }
+
+  // A group's header under a machine or profile, marked up like the
+  // window's own group headers; null is "Ungrouped".
+  groupLabel(m, p, group, key, count, collapsed) {
+    const header = document.createElement("div");
+    header.className = "group-header machine-group";
+    header.dataset.group = group?.id ?? "";
+    this.fillHeader(header, group?.name ?? "Ungrouped", count, collapsed);
+    header.addEventListener("click", () => this.toggle(key));
+    this.onHeaderMenu(header, m, p.id ?? null, group?.id ?? null);
+    return header;
+  }
+
+  // A machine's headers offer a new session there.
+  onHeaderMenu(el, m, profileId, groupId) {
+    if (m.local) return;
+    el.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.headerMenu?.(e, { machine: m.id, profileId, groupId });
+    });
   }
 
   header(m, count, collapsed) {
@@ -282,6 +321,7 @@ export class MachineSections {
     if (m.error) header.title = m.error;
     this.fillHeader(header, m.name, count, collapsed, state);
     header.addEventListener("click", () => this.toggle(m.id));
+    this.onHeaderMenu(header, m, null, null);
     return header;
   }
 
@@ -311,6 +351,8 @@ export class MachineSections {
     header.append(caret, label, ...(extra ? [extra] : []), countEl);
   }
 
+  // Marked up like the window's own rows (app.js buildRow): the same marks
+  // and the same suspend and close buttons on hover.
   row(m, p, s) {
     const row = document.createElement("div");
     row.className = "session-row machine-row";
@@ -319,36 +361,68 @@ export class MachineSections {
     row.dataset.id = s.id;
     const profile = p.id ?? null;
     const a = this.active;
-    if (a && a.machine === m.id && a.id === s.id && a.profile === profile)
-      row.classList.add("active");
-    if (!s.live) row.classList.add("cold");
+    const active =
+      a && a.machine === m.id && a.id === s.id && a.profile === profile;
+    if (active) row.classList.add("active");
+    const exited = s.status === "exited";
+    if (exited) row.classList.add("exited");
+    else if (!s.live) row.classList.add("cold");
     if (s.waiting) row.classList.add("asking");
-    else if (s.status === "needs-attention") row.classList.add("has-attention");
-    else if (s.status === "working") row.classList.add("working");
-    const badge = Object.assign(document.createElement("span"), {
-      className: "s-badge",
-    });
-    const text = Object.assign(document.createElement("span"), {
-      className: "s-text",
-    });
+    else if (!active && s.status === "needs-attention")
+      row.classList.add("has-attention");
+    else if (!active && s.status === "working") row.classList.add("working");
+    const span = (className, textContent, title) =>
+      Object.assign(document.createElement("span"), {
+        className,
+        textContent,
+        title: title ?? "",
+      });
+    row.append(span("s-badge", ""));
+    if (s.incognito)
+      row.append(span("s-incognito", "🕶", "Incognito: nothing saved to disk"));
+    if (s.wantYolo)
+      row.append(span("s-yolo", "⚡", "YOLO mode: runs tools without asking"));
+    if (s.noSuspend)
+      row.append(span("s-pinned", "📌", "Exempt from idle auto-suspend"));
+    if (s.muted) row.append(span("s-pinned", "🔕", "Notifications muted"));
+    if (s.status === "suspended")
+      row.append(
+        span("s-suspended", "💤", "Suspended to free memory: click to resume"),
+      );
     const where = m.local ? p.name : m.name;
-    const name = Object.assign(document.createElement("span"), {
-      className: "s-name",
-      textContent: s.name,
-      title: `${s.name}\n${where}: ${s.cwd || ""}\nsession: ${s.id}`,
-    });
+    const name = span(
+      "s-name",
+      s.name + (exited ? " (exited)" : ""),
+      `${s.name}\n${where}: ${s.cwd || ""}\nsession: ${s.id}`,
+    );
     const folder = (s.cwd || "").split("/").filter(Boolean).pop() || s.cwd;
-    const sub = Object.assign(document.createElement("span"), {
-      className: "s-sub",
-      textContent: [
-        s.waiting ? "Waiting for you" : STATUS_LABEL[s.status],
-        folder,
-      ]
+    const sub = span(
+      "s-sub",
+      [s.waiting ? "Waiting for you" : STATUS_LABEL[s.status], folder]
         .filter(Boolean)
         .join(" · "),
-    });
+    );
+    const text = span("s-text", "");
     text.append(name, sub);
-    row.append(badge, text);
+    row.append(text);
+    const button = (className, textContent, title, action) => {
+      const b = span(className, textContent, title);
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.act?.(action, m.id, s.id, profile);
+      });
+      return b;
+    };
+    if (s.live && !s.incognito)
+      row.append(
+        button(
+          "s-suspend",
+          "💤",
+          "Suspend (free memory): resumable later",
+          "suspend",
+        ),
+      );
+    row.append(button("s-close", "✕", "Close session", "close"));
     row.addEventListener("click", () => this.open(m.id, s.id, profile));
     row.addEventListener("contextmenu", (e) => {
       e.preventDefault();

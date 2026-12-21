@@ -741,11 +741,8 @@ body.unfocused *::after {
   color: var(--fg-dim);
 }
 
-.machine-group {
-  padding: 4px 8px 2px 22px;
-  font-size: 11px;
-  color: var(--fg-dim);
-  user-select: none;
+.group-header.machine-group {
+  padding-left: 16px;
 }
 
 .recent-section {
@@ -762,10 +759,10 @@ body.unfocused *::after {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 10px 7px 16px;
+  padding: 9px 10px 9px 16px;
   border-radius: 6px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--fg-dim);
 }
 

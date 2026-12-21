@@ -2,7 +2,8 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { beforeEach, describe, expect, test } from "bun:test";
 
 if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
-const { LOCAL, MachineSections } = await import("../ui/machines-view.js");
+const { LOCAL, MachineSections, byGroup } =
+  await import("../ui/machines-view.js");
 
 const LIST = {
   rev: 3,
@@ -53,7 +54,7 @@ const WORK_LIST = {
   ],
 };
 
-let calls, opened, menus, renders, view, remoteProfiles;
+let calls, opened, menus, headerMenus, acts, renders, view, remoteProfiles;
 
 // What a machine (or this computer, for LOCAL) answers.
 function answer(cmd, args) {
@@ -67,6 +68,8 @@ beforeEach(() => {
   calls = [];
   opened = [];
   menus = [];
+  headerMenus = [];
+  acts = [];
   renders = 0;
   remoteProfiles = [];
   view = new MachineSections({
@@ -79,6 +82,9 @@ beforeEach(() => {
       opened.push([machine, session, profile]),
     menu: (e, machine, session, profile) =>
       menus.push([machine, session, profile]),
+    headerMenu: (e, target) => headerMenus.push(target),
+    act: (action, machine, session, profile) =>
+      acts.push([action, machine, session, profile]),
     changed: () => renders++,
     storage: memoryStorage(),
   });
@@ -112,7 +118,9 @@ describe("machine sections", () => {
       "studio-mac",
     );
     expect(
-      [...box.querySelectorAll(".machine-group")].map((g) => g.textContent),
+      [...box.querySelectorAll(".machine-group .group-name")].map(
+        (g) => g.textContent,
+      ),
     ).toEqual(["Backend", "Ungrouped"]);
     const rows = box.querySelectorAll(".machine-row");
     expect(rows[1].classList.contains("cold")).toBe(true);
@@ -366,5 +374,144 @@ describe("profiles", () => {
     expect(active()).toBe(0);
     view.select(null, "w1", "work");
     expect(active()).toBe(1);
+  });
+});
+
+describe("groups and rows", () => {
+  const session = (id, groupId, extra = {}) => ({
+    id,
+    name: id,
+    cwd: `/home/x/${id}`,
+    groupId,
+    status: "idle",
+    live: true,
+    waiting: false,
+    ...extra,
+  });
+
+  test("sessions are bucketed under their groups in the groups' order", () => {
+    const groups = [
+      { id: "g1", name: "Personal" },
+      { id: "g2", name: "Mandor" },
+      { id: "g3", name: "Empty" },
+    ];
+    const out = byGroup(groups, [
+      session("a", "g2"),
+      session("b", "g1"),
+      session("c", "g2"),
+      session("d", null),
+      session("e", "gone"),
+    ]);
+    expect(
+      out.map(([g, rows]) => [g?.name ?? null, rows.map((s) => s.id)]),
+    ).toEqual([
+      ["Personal", ["b"]],
+      ["Mandor", ["a", "c"]],
+      [null, ["d", "e"]],
+    ]);
+  });
+
+  test("a group split by the saved order shows once", async () => {
+    LIST.sessions.push(session("s3", "g1"));
+    try {
+      view.onLink({ machine: "m1", connected: true });
+      await Bun.sleep(0);
+      const names = [
+        ...rendered().box.querySelectorAll(".machine-group .group-name"),
+      ].map((g) => g.textContent);
+      expect(names).toEqual(["Backend", "Ungrouped"]);
+    } finally {
+      LIST.sessions.pop();
+    }
+  });
+
+  test("a group under a machine collapses on its own and is remembered", async () => {
+    view.onLink({ machine: "m1", connected: true });
+    await Bun.sleep(0);
+    const header = rendered().box.querySelector(
+      '.machine-group[data-group="g1"]',
+    );
+    expect(header.classList.contains("group-header")).toBe(true);
+    header.click();
+    const { box } = rendered();
+    expect(box.querySelector('[data-id="s1"]')).toBe(null);
+    expect(box.querySelector('[data-id="s2"]')).not.toBe(null);
+    expect(
+      box.querySelector('.machine-group[data-group="g1"] .group-caret')
+        .textContent,
+    ).toBe("▸");
+  });
+
+  test("rows have the suspend and close buttons, and they don't open the row", async () => {
+    view.onLink({ machine: "m1", connected: true });
+    await Bun.sleep(0);
+    const { box } = rendered();
+    const live = box.querySelector('[data-id="s1"]');
+    live.querySelector(".s-suspend").click();
+    live.querySelector(".s-close").click();
+    const cold = box.querySelector('[data-id="s2"]');
+    expect(cold.querySelector(".s-suspend")).toBe(null);
+    expect(cold.querySelector(".s-suspended")).not.toBe(null);
+    cold.querySelector(".s-close").click();
+    expect(acts).toEqual([
+      ["suspend", "m1", "s1", null],
+      ["close", "m1", "s1", null],
+      ["close", "m1", "s2", null],
+    ]);
+    expect(opened).toEqual([]);
+  });
+
+  test("rows carry the same marks as the window's own", async () => {
+    const saved = LIST.sessions[0];
+    LIST.sessions[0] = {
+      ...saved,
+      wantYolo: true,
+      noSuspend: true,
+      muted: true,
+    };
+    try {
+      view.onLink({ machine: "m1", connected: true });
+      await Bun.sleep(0);
+      const row = rendered().box.querySelector('[data-id="s1"]');
+      expect(row.querySelector(".s-yolo")).not.toBe(null);
+      expect(row.querySelectorAll(".s-pinned").length).toBe(2);
+    } finally {
+      LIST.sessions[0] = saved;
+    }
+  });
+
+  test("an exited session says so", async () => {
+    const saved = LIST.sessions[1];
+    LIST.sessions[1] = { ...saved, status: "exited" };
+    try {
+      view.onLink({ machine: "m1", connected: true });
+      await Bun.sleep(0);
+      const row = rendered().box.querySelector('[data-id="s2"]');
+      expect(row.classList.contains("exited")).toBe(true);
+      expect(row.querySelector(".s-name").textContent).toBe("notes (exited)");
+    } finally {
+      LIST.sessions[1] = saved;
+    }
+  });
+
+  test("a machine's headers offer a new session there; local profiles don't", async () => {
+    remoteProfiles = [{ id: "work", name: "Work" }];
+    view.setLocalProfiles([{ id: "things", name: "Things" }]);
+    view.onLink({ machine: "m1", connected: true });
+    await Bun.sleep(0);
+    const { box } = rendered();
+    const menu = (el) =>
+      el.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+      );
+    menu(box.querySelector(".machine-header"));
+    menu(box.querySelector('.machine-group[data-group="g1"]'));
+    menu(box.querySelector(".profile-header.nested"));
+    menu(box.querySelector(".profile-header:not(.nested)"));
+    expect(headerMenus).toEqual([
+      { machine: "m1", profileId: null, groupId: null },
+      { machine: "m1", profileId: null, groupId: "g1" },
+      { machine: "m1", profileId: "work", groupId: null },
+    ]);
   });
 });

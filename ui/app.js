@@ -1126,6 +1126,7 @@ const browsePathEl = document.getElementById("browse-path");
 const browseList = document.getElementById("browse-list");
 let browseResolve = null;
 let browseCurrentPath = null;
+let browseLister = null;
 
 async function pickFolder({ title, defaultPath } = {}) {
   if (!IS_REMOTE) {
@@ -1142,6 +1143,12 @@ async function pickFolder({ title, defaultPath } = {}) {
       return null; // cancelled
     }
   }
+  return browseFolders({ title, defaultPath });
+}
+
+// The folder browser over `list` (browse_dir here, or on another machine).
+async function browseFolders({ title, defaultPath, list = null }) {
+  browseLister = list || ((path) => invoke("browse_dir", { path }));
   browseTitle.textContent = title || "Choose a folder";
   browseModal.hidden = false;
   await loadBrowseDir(defaultPath || null);
@@ -1152,7 +1159,7 @@ async function pickFolder({ title, defaultPath } = {}) {
 
 async function loadBrowseDir(path) {
   try {
-    const res = await invoke("browse_dir", { path });
+    const res = await browseLister(path);
     browseCurrentPath = res.path;
     browsePathEl.textContent = res.path;
     browseList.replaceChildren();
@@ -2373,6 +2380,11 @@ function openContextMenu(e, kind, id) {
       label: "Close session",
       danger: true,
       run: () => requestRemoteClose(info),
+    });
+  } else if (kind === "machine-header") {
+    items.push({
+      label: "New session…",
+      run: () => openRemoteNewSession(id),
     });
   } else if (kind === "group") {
     const g = groups.find((x) => x.id === id);
@@ -3692,6 +3704,110 @@ async function uploadToMachine(s, paths) {
   else showToast(`Copied ${saved.length} file${saved.length > 1 ? "s" : ""}`);
   return saved;
 }
+
+// A sidebar row's suspend and close buttons, for a session not in this list.
+function remoteRowAction(action, machine, id, profileId) {
+  const info = machineSections.session(machine, id, profileId);
+  if (!info) return;
+  if (action === "suspend") remoteAction(info, "session_suspend");
+  else requestRemoteClose(info);
+}
+
+// --- a new session on another machine, from its headers' menu ---
+const rnsModal = document.getElementById("rns-modal");
+const rnsCwd = document.getElementById("rns-cwd");
+const rnsName = document.getElementById("rns-name");
+const rnsErr = document.getElementById("rns-err");
+let rnsTarget = null; // { machine, profileId, groupId }
+
+function openRemoteNewSession(target) {
+  const m = machineSections.entry(target.machine);
+  const p = m?.profiles.find((x) => (x.id ?? null) === target.profileId);
+  const group = p?.groups.find((g) => g.id === target.groupId);
+  rnsTarget = target;
+  document.getElementById("rns-title").textContent = `New session on ${[
+    m?.name,
+    p?.id ? p.name : null,
+    group?.name,
+  ]
+    .filter(Boolean)
+    .join(" · ")}`;
+  rnsCwd.value = group?.dir || "";
+  rnsName.value = "";
+  rnsErr.hidden = true;
+  rnsModal.hidden = false;
+  (rnsCwd.value ? rnsName : rnsCwd).focus();
+}
+
+function closeRemoteNewSession() {
+  rnsModal.hidden = true;
+  rnsTarget = null;
+}
+
+async function createRemoteSession() {
+  const target = rnsTarget;
+  const cwd = rnsCwd.value.trim();
+  if (!target) return;
+  if (!cwd) {
+    rnsCwd.focus();
+    return;
+  }
+  const create = document.getElementById("rns-create");
+  create.disabled = true;
+  rnsErr.hidden = true;
+  try {
+    const record = await invoke("machine_invoke", {
+      machine: target.machine,
+      command: "session_create",
+      args: {
+        profileId: target.profileId,
+        options: {
+          cwd,
+          name: rnsName.value.trim() || undefined,
+          groupId: target.groupId || undefined,
+        },
+      },
+    });
+    closeRemoteNewSession();
+    await machineSections.refresh(target.machine);
+    openRemote(target.machine, record.id, target.profileId);
+  } catch (e) {
+    rnsErr.textContent = String(e?.message || e);
+    rnsErr.hidden = false;
+  } finally {
+    create.disabled = false;
+  }
+}
+
+document.getElementById("rns-browse").addEventListener("click", async () => {
+  const machine = rnsTarget?.machine;
+  if (!machine) return;
+  const dir = await browseFolders({
+    title: "Choose a folder on that machine",
+    defaultPath: rnsCwd.value.trim() || null,
+    list: (path) =>
+      invoke("machine_invoke", {
+        machine,
+        command: "browse_dir",
+        args: { path },
+      }),
+  });
+  if (dir) rnsCwd.value = dir;
+});
+document
+  .getElementById("rns-create")
+  .addEventListener("click", createRemoteSession);
+document
+  .getElementById("rns-cancel")
+  .addEventListener("click", closeRemoteNewSession);
+document
+  .getElementById("rns-backdrop")
+  .addEventListener("click", closeRemoteNewSession);
+for (const input of [rnsCwd, rnsName])
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") createRemoteSession();
+    else if (e.key === "Escape") closeRemoteNewSession();
+  });
 
 function remoteSessionMenu(e, machine, id, profileId = null) {
   const info = machineSections.session(machine, id, profileId);
@@ -6580,6 +6696,8 @@ if (!IS_REMOTE && !POPOUT && PROFILE_ID === null) {
     invoke,
     open: openRemote,
     menu: remoteSessionMenu,
+    headerMenu: (e, target) => openContextMenu(e, "machine-header", target),
+    act: remoteRowAction,
     changed: () => renderSessionList(),
     storage: localStorage,
   });
@@ -6700,6 +6818,11 @@ function closeMachineForm() {
 
 async function saveMachineForm() {
   const err = document.getElementById("set-machine-err");
+  const save = document.getElementById("set-machine-save");
+  const label = save.textContent;
+  save.disabled = true;
+  save.textContent = "Checking…";
+  err.hidden = true;
   try {
     await invoke("machine_save", {
       machine: {
@@ -6713,6 +6836,9 @@ async function saveMachineForm() {
     err.textContent = String(e);
     err.hidden = false;
     return;
+  } finally {
+    save.disabled = false;
+    save.textContent = label;
   }
   loadMachineSettings();
 }

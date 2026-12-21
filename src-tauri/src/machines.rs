@@ -361,12 +361,40 @@ pub fn machines_list() -> Vec<MachineView> {
     load().iter().map(MachineView::from).collect()
 }
 
+/// Saves a machine only once it answers with this address and token.
 #[tauri::command]
-pub fn machine_save(machine: MachineInput) -> Result<MachineView, String> {
-    let mut machines = load();
-    let m = apply_input(&mut machines, machine)?;
-    save(&machines)?;
-    Ok(MachineView::from(&m))
+pub async fn machine_save(machine: MachineInput) -> Result<MachineView, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut machines = load();
+        let m = checked_input(&mut machines, machine, |m| {
+            let info = call(m, "app_info", &json!({}), CHECK_TIMEOUT)?;
+            Ok(info["host"].as_str().map(str::to_string))
+        })?;
+        save(&machines)?;
+        Ok(MachineView::from(&m))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// `apply_input`, kept only when `check` reaches the result; records the
+/// host it reports. On failure `machines` is left as it was.
+fn checked_input(
+    machines: &mut Vec<Machine>,
+    input: MachineInput,
+    check: impl FnOnce(&Machine) -> Result<Option<String>, String>,
+) -> Result<Machine, String> {
+    let mut next = machines.clone();
+    let mut m = apply_input(&mut next, input)?;
+    let host = check(&m)?;
+    if host.is_some() {
+        m.host = host;
+        if let Some(saved) = next.iter_mut().find(|x| x.id == m.id) {
+            saved.host = m.host.clone();
+        }
+    }
+    *machines = next;
+    Ok(m)
 }
 
 #[tauri::command]
@@ -525,6 +553,62 @@ mod tests {
         assert_eq!(ms[0].host.as_deref(), Some("office-pc"));
         apply_input(&mut ms, input(Some(&id), "pc", "http://pc2:7420", None)).unwrap();
         assert_eq!(ms[0].host, None);
+    }
+
+    #[test]
+    fn a_machine_is_saved_only_when_its_check_passes() {
+        let mut ms = Vec::new();
+        let refused = checked_input(
+            &mut ms,
+            input(None, "M2", "http://m2:7420", Some("t1")),
+            |m| {
+                assert_eq!((m.url.as_str(), m.token.as_str()), ("http://m2:7420", "t1"));
+                Err("machine \"M2\" refused the token".into())
+            },
+        );
+        assert_eq!(refused.unwrap_err(), "machine \"M2\" refused the token");
+        assert!(ms.is_empty(), "a failed check saves nothing");
+
+        let m = checked_input(
+            &mut ms,
+            input(None, "M2", "http://m2:7420", Some("t1")),
+            |_| Ok(Some("studio-mac".into())),
+        )
+        .unwrap();
+        assert_eq!(m.host.as_deref(), Some("studio-mac"));
+        assert_eq!(ms[0].host.as_deref(), Some("studio-mac"));
+
+        let edit = checked_input(
+            &mut ms,
+            input(Some(&m.id), "M2", "http://m2b:7420", Some("t2")),
+            |m| {
+                assert_eq!(m.token, "t2", "the check uses the new token");
+                Err("offline".into())
+            },
+        );
+        assert!(edit.is_err());
+        assert_eq!(
+            (ms[0].url.as_str(), ms[0].token.as_str()),
+            ("http://m2:7420", "t1"),
+            "a failed edit keeps the saved machine as it was"
+        );
+
+        let kept = checked_input(
+            &mut ms,
+            input(Some(&m.id), "M2", "http://m2:7420", None),
+            |m| {
+                assert_eq!(m.token, "t1", "a blank token checks with the saved one");
+                Ok(None)
+            },
+        )
+        .unwrap();
+        assert_eq!(kept.host.as_deref(), Some("studio-mac"));
+        assert!(
+            checked_input(&mut ms, input(None, " ", "http://a", None), |_| {
+                panic!("an invalid input isn't checked")
+            })
+            .is_err()
+        );
     }
 
     #[test]

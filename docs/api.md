@@ -86,7 +86,7 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 }
 ```
 
-- Order is the sidebar's: groups, then sessions within each.
+- `groups` are in the sidebar's order. `sessions` are in their saved order, which mixes groups: show each group's sessions (by `groupId`) under it, in that order, and sessions with no known group after the groups.
 - `status`: `working`, `idle`, `needs-attention`, `suspended`, `exited`, `not-running`.
 - `live`: claude is running. `waiting`: it is blocked on a prompt only the user can answer.
 - `idleMs`: time since the session last did anything, while live; else `null`.
