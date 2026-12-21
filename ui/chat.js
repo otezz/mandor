@@ -31,7 +31,7 @@ const MCP_SECTIONS = [
     "needs-auth",
     "Needs login",
     "need login",
-    "Connect claude.ai connectors on claude.ai, then use Reload connectors below; log in to others with /mcp in the terminal view.",
+    "Log in opens the server's sign-in page in your browser.",
   ],
   ["disabled", "Disabled", "disabled"],
 ];
@@ -995,7 +995,9 @@ export class ChatView {
     this.showTasks([]);
     this.mcpServers = [];
     this.mcpOps = new Map();
-    this.mcpEarly = new Set();
+    this.mcpEarly = new Map();
+    // Sign-ins started here: server name to { authUrl, callbackExpected, pasted }.
+    this.mcpLogins = new Map();
     this.mcpLoaded = false;
     this.showMcp();
   }
@@ -1028,6 +1030,21 @@ export class ChatView {
       const btn = e.target.closest("button[data-action]");
       if (btn) this.mcpAction(btn.dataset.action, btn.dataset.server);
     });
+    this.mcpListEl.addEventListener("input", (e) => {
+      const login = this.mcpLogins.get(e.target.dataset.callbackFor);
+      if (login) login.pasted = e.target.value;
+    });
+    this.mcpListEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && e.target.dataset.callbackFor)
+        this.mcpAction("callback", e.target.dataset.callbackFor);
+    });
+    // Back from signing in: the server may be connected now.
+    this.onMcpReturn = () => {
+      if (this.mcpLogins.size && document.visibilityState === "visible")
+        this.requestMcpStatus();
+    };
+    window.addEventListener("focus", this.onMcpReturn);
+    document.addEventListener("visibilitychange", this.onMcpReturn);
     const note = h(
       "p",
       "chat-mcp-note",
@@ -1071,27 +1088,63 @@ export class ChatView {
 
   // Toggling persists per folder (disabledMcpServers in ~/.claude.json), as
   // the CLI's own /mcp does. Each op's response triggers a fresh status.
+  // Log in asks claude for the server's sign-in page and opens it here. A
+  // server that redirects to localhost on claude's machine finishes by itself
+  // when the browser runs there; from elsewhere, the page the browser ends on
+  // is pasted back (callback).
   async mcpAction(action, serverName) {
-    const request =
-      action === "reload"
-        ? { subtype: "reload_connectors" }
-        : action === "reconnect"
-          ? { subtype: "mcp_reconnect", serverName }
-          : { subtype: "mcp_toggle", serverName, enabled: action === "enable" };
+    const login = this.mcpLogins.get(serverName);
+    if (action === "open" && login) return this.hooks.openUrl(login.authUrl);
+    if (action === "cancel") {
+      this.mcpLogins.delete(serverName);
+      return this.showMcp();
+    }
+    const callbackUrl = login?.pasted.trim();
+    if (action === "callback" && !callbackUrl) return;
+    const request = {
+      reload: { subtype: "reload_connectors" },
+      reconnect: { subtype: "mcp_reconnect", serverName },
+      login: { subtype: "mcp_authenticate", serverName },
+      callback: { subtype: "mcp_oauth_callback_url", serverName, callbackUrl },
+      enable: { subtype: "mcp_toggle", serverName, enabled: true },
+      disable: { subtype: "mcp_toggle", serverName, enabled: false },
+    }[action];
+    if (!request) return;
     this.mcpOps.set(serverName, null);
     this.showMcp();
     const id = await this.hooks.control?.(request);
-    if (!id || this.mcpEarly.delete(id)) return this.finishMcpOp(serverName);
+    const early = id && this.mcpEarly.get(id);
+    if (!id || early) {
+      this.mcpEarly.delete(id);
+      return this.finishMcpOp(serverName, early);
+    }
     if (this.mcpOps.has(serverName)) this.mcpOps.set(serverName, id);
   }
 
-  finishMcpOp(serverName) {
+  finishMcpOp(serverName, r) {
     this.mcpOps.delete(serverName);
+    const auth = r?.response;
+    if (auth?.authUrl) {
+      this.mcpLogins.set(serverName, {
+        authUrl: auth.authUrl,
+        callbackExpected: !!auth.callbackExpected,
+        pasted: "",
+      });
+      this.hooks.openUrl(auth.authUrl);
+    } else if (r?.subtype === "success") this.mcpLogins.delete(serverName);
     this.showMcp();
     this.requestMcpStatus();
   }
 
+  // A server that connected has finished signing in.
+  settleMcpLogins() {
+    for (const s of this.mcpServers)
+      if (s.status === "connected" && this.mcpLogins.delete(s.name))
+        this.note(`Logged in to ${s.name}.`, "dim");
+  }
+
   showMcp() {
+    this.settleMcpLogins();
     const servers = this.mcpServers;
     const connected = servers.filter((s) => s.status === "connected").length;
     const failed = servers.some((s) => s.status === "failed");
@@ -1139,13 +1192,22 @@ export class ChatView {
           : "Loading…";
       els.push(h("p", "chat-mcp-hint", empty));
     }
+    const typing = document.activeElement?.dataset?.callbackFor;
     this.mcpListEl.replaceChildren(...els);
+    if (typing)
+      [...this.mcpListEl.querySelectorAll("input[data-callback-for]")]
+        .find((i) => i.dataset.callbackFor === typing)
+        ?.focus();
   }
 
   mcpRow(s) {
     const li = h("div", `chat-mcp-row ${s.status}`);
-    const detail =
-      s.status === "connected"
+    const login = this.mcpLogins.get(s.name);
+    const detail = login
+      ? login.callbackExpected
+        ? "Sign in, then wait here. If the browser ends on a page that won't load, paste its address below."
+        : "Sign in on claude.ai, then use Reload connectors."
+      : s.status === "connected"
         ? `${s.toolCount ?? 0} tool${s.toolCount === 1 ? "" : "s"}`
         : s.status === "failed"
           ? s.error || "Failed to connect"
@@ -1165,14 +1227,32 @@ export class ChatView {
       actions.append(b);
     };
     if (this.mcpOps.has(s.name)) actions.append(h("span", "", "Working…"));
-    else if (s.status === "disabled")
+    else if (login) {
+      button("open", "Open sign-in page", "Open the sign-in page again");
+      button("cancel", "Cancel", "Stop waiting for this sign-in");
+    } else if (s.status === "disabled")
       button("enable", "Enable", "Enable in this folder");
     else {
       if (s.status === "failed")
         button("reconnect", "Reconnect", "Try connecting again");
+      if (s.status === "needs-auth")
+        button("login", "Log in", "Open this server's sign-in page");
       button("disable", "Disable", "Disable in this folder");
     }
     li.append(actions);
+    if (login?.callbackExpected) {
+      const form = h("div", "chat-mcp-callback");
+      const input = h("input", "chat-mcp-callback-input");
+      input.placeholder = "http://localhost:…/callback?code=…";
+      input.value = login.pasted;
+      input.dataset.callbackFor = s.name;
+      const submit = h("button", "chat-mcp-action", "Submit");
+      submit.type = "button";
+      submit.dataset.action = "callback";
+      submit.dataset.server = s.name;
+      form.append(input, submit);
+      li.append(form);
+    }
     return li;
   }
 
@@ -1233,6 +1313,8 @@ export class ChatView {
     this.modelPicker.close();
     this.effortPicker.close();
     document.removeEventListener("keydown", this.onMcpKey, true);
+    window.removeEventListener("focus", this.onMcpReturn);
+    document.removeEventListener("visibilitychange", this.onMcpReturn);
     this.root.remove();
   }
 
@@ -2085,8 +2167,9 @@ export class ChatView {
     }
     if (r.subtype === "error") this.note(`Error: ${r.error}`, "error");
     const op = [...this.mcpOps].find(([, id]) => id === r.request_id);
-    if (op) this.finishMcpOp(op[0]);
-    else if (this.mcpOps.size && r.request_id) this.mcpEarly.add(r.request_id);
+    if (op) this.finishMcpOp(op[0], r);
+    else if (this.mcpOps.size && r.request_id)
+      this.mcpEarly.set(r.request_id, r);
     if (Array.isArray(r.response?.mcpServers)) {
       this.mcpLoaded = true;
       this.mcpServers = r.response.mcpServers.filter((s) => s?.name);

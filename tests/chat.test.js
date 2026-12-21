@@ -2295,13 +2295,15 @@ describe("ChatView", () => {
       "Needs login2",
       "Disabled1",
     ]);
-    expect(view.mcpListEl.textContent).toContain("with /mcp in the terminal");
+    expect(view.mcpListEl.textContent).toContain(
+      "sign-in page in your browser",
+    );
     expect(mcpRows()).toEqual([
       ["broken", "spawn ENOENT", ["Reconnect", "Disable"]],
       ["alpha", "3 tools", ["Disable"]],
       ["zeta", "1 tool", ["Disable"]],
-      ["claude.ai Mail", "", ["Disable"]],
-      ["local", "", ["Disable"]],
+      ["claude.ai Mail", "", ["Log in", "Disable"]],
+      ["local", "", ["Log in", "Disable"]],
       ["off", "", ["Enable"]],
     ]);
     expect(log().children.length).toBe(0);
@@ -2454,6 +2456,105 @@ describe("ChatView", () => {
     expect(view.mcpOps.size).toBe(0);
     expect(calls.at(-1)).toEqual(GET_MCP);
     expect(log().textContent).toContain("Server not found: broken");
+  });
+
+  const answered = (request_id, response, subtype = "success") => ({
+    type: "control_response",
+    response: { subtype, request_id, response },
+  });
+  const loginSetup = () => {
+    view.hooks.control = async (r) => {
+      calls.push(["control", r]);
+      return `mandor_${calls.length}`;
+    };
+    view.hooks.openUrl = (u) => calls.push(["open", u]);
+    view.applyEvents([mcpStatus(SERVERS)]);
+    return (name, label) =>
+      [...view.mcpListEl.querySelectorAll("button")]
+        .find((b) => b.dataset.server === name && b.textContent === label)
+        .click();
+  };
+  const AUTH_URL = "https://auth.example/authorize?state=s1";
+
+  test("Log in opens the sign-in page, and connecting finishes it", async () => {
+    const click = loginSetup();
+    click("local", "Log in");
+    await Promise.resolve();
+    expect(calls).toEqual([
+      ["control", { subtype: "mcp_authenticate", serverName: "local" }],
+    ]);
+    view.applyEvents([
+      answered("mandor_1", { authUrl: AUTH_URL, callbackExpected: true }),
+    ]);
+    expect(calls.slice(1)).toEqual([["open", AUTH_URL], GET_MCP]);
+    const row = () => mcpRows().find((r) => r[0] === "local");
+    expect(row()[1]).toContain("paste its address below");
+    expect(row()[2]).toEqual(["Open sign-in page", "Cancel", "Submit"]);
+    click("local", "Open sign-in page");
+    expect(calls.at(-1)).toEqual(["open", AUTH_URL]);
+    view.applyEvents([
+      mcpStatus(
+        SERVERS.map((x) =>
+          x.name === "local" ? { ...x, status: "connected" } : x,
+        ),
+      ),
+    ]);
+    expect(view.mcpLogins.size).toBe(0);
+    expect(log().textContent).toContain("Logged in to local.");
+  });
+
+  test("a pasted redirect address is sent as the callback", async () => {
+    const click = loginSetup();
+    click("local", "Log in");
+    await Promise.resolve();
+    view.applyEvents([
+      answered("mandor_1", { authUrl: AUTH_URL, callbackExpected: true }),
+    ]);
+    const input = () =>
+      view.mcpListEl.querySelector("input[data-callback-for]");
+    click("local", "Submit");
+    await Promise.resolve();
+    expect(
+      calls.filter((c) => c[1]?.subtype === "mcp_oauth_callback_url"),
+    ).toEqual([]);
+    input().value = " http://localhost:5/callback?code=c&state=s1 ";
+    input().dispatchEvent(new Event("input", { bubbles: true }));
+    view.applyEvents([mcpStatus(SERVERS)]);
+    expect(input().value).toBe(" http://localhost:5/callback?code=c&state=s1 ");
+    input().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    await Promise.resolve();
+    const sent = calls.findLast(
+      (c) => c[1]?.subtype === "mcp_oauth_callback_url",
+    );
+    expect(sent[1]).toEqual({
+      subtype: "mcp_oauth_callback_url",
+      serverName: "local",
+      callbackUrl: "http://localhost:5/callback?code=c&state=s1",
+    });
+    const id = `mandor_${calls.indexOf(sent) + 1}`;
+    view.applyEvents([answered(id, undefined, "error")]);
+    expect(view.mcpLogins.has("local")).toBe(true);
+    click("local", "Submit");
+    await Promise.resolve();
+    const again = `mandor_${calls.length}`;
+    view.applyEvents([answered(again, {})]);
+    expect(view.mcpLogins.has("local")).toBe(false);
+  });
+
+  test("a claude.ai connector's sign-in points to Reload connectors, and Cancel drops it", async () => {
+    const click = loginSetup();
+    click("claude.ai Mail", "Log in");
+    await Promise.resolve();
+    view.applyEvents([
+      answered("mandor_1", { authUrl: AUTH_URL, callbackExpected: false }),
+    ]);
+    const row = () => mcpRows().find((r) => r[0] === "claude.ai Mail");
+    expect(row()[1]).toBe("Sign in on claude.ai, then use Reload connectors.");
+    expect(row()[2]).toEqual(["Open sign-in page", "Cancel"]);
+    click("claude.ai Mail", "Cancel");
+    expect(row()[2]).toEqual(["Log in", "Disable"]);
   });
 
   test("a turn's init updates statuses and keeps what it leaves out", () => {

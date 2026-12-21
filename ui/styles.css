@@ -3362,6 +3362,23 @@ img.chat-thumb {
   flex: none;
   font-size: 12px;
 }
+.chat-mcp-callback {
+  grid-column: 2 / -1;
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+.chat-mcp-callback-input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+}
 .chat-mcp-action:disabled {
   cursor: default;
   opacity: 0.6;
