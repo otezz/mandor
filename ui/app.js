@@ -1574,10 +1574,12 @@ function buildRow(s) {
 }
 
 // --- drag-to-reorder (pointer-based; Tauri disables HTML5 drag events) ---
-let drag = null; // { kind, id, startY, el, moved }
+let drag = null; // { kind, id, startY, el, moved, section }
 let justDragged = false; // set on drop so the ensuing click doesn't select/toggle
 
-function dragStart(e, kind, id, el) {
+// `section` is the other machine's or profile's section a row is from
+// ({ machine, profileId }); a drag stays within its own section.
+function dragStart(e, kind, id, el, section = null) {
   if (
     e.button !== 0 ||
     e.target.closest(".s-close, .s-suspend") ||
@@ -1585,8 +1587,35 @@ function dragStart(e, kind, id, el) {
   )
     return;
   justDragged = false;
-  drag = { kind, id, startY: e.clientY, el, moved: false };
+  drag = { kind, id, startY: e.clientY, el, moved: false, section };
 }
+
+listEl.addEventListener("mousedown", (e) => {
+  const el = e.target.closest(
+    ".machine-row, .machine-group:not([data-group=''])",
+  );
+  if (!el) return;
+  const section = {
+    machine: el.dataset.machine,
+    profileId: el.dataset.profile || null,
+  };
+  if (el.classList.contains("machine-row"))
+    dragStart(e, "session", el.dataset.id, el, section);
+  else dragStart(e, "group", el.dataset.group, el, section);
+});
+
+// A drop ends in a click on a section row or header; don't let it open or
+// toggle (the window's own rows check justDragged themselves).
+listEl.addEventListener(
+  "click",
+  (e) => {
+    if (justDragged && e.target.closest("[data-machine]")) {
+      justDragged = false;
+      e.stopPropagation();
+    }
+  },
+  true,
+);
 
 function clearDropMarks() {
   for (const el of listEl.querySelectorAll(
@@ -1604,9 +1633,16 @@ function groupHeaderEl(groupId) {
   );
 }
 
-// The sidebar item under a y coordinate, and whether to drop before or after it.
-function dropTarget(y) {
-  const items = [...listEl.querySelectorAll(".session-row, .group-header")];
+// The sidebar item under a y coordinate, and whether to drop before or after
+// it, among the window's own rows or else a section's.
+function dropTarget(y, section = null) {
+  const items = [
+    ...listEl.querySelectorAll(
+      section
+        ? `.machine-row${sectionSelector(section.machine, section.profileId)}, .machine-group${sectionSelector(section.machine, section.profileId)}`
+        : ".session-row:not(.machine-row), .group-header:not(.machine-group, .machine-header, .profile-header)",
+    ),
+  ];
   if (!items.length) return null;
   for (const el of items) {
     const r = el.getBoundingClientRect();
@@ -1627,10 +1663,15 @@ document.addEventListener("mousemove", (e) => {
     drag.el.classList.add("drag-src");
   }
   clearDropMarks();
-  const t = dropTarget(e.clientY);
+  const t = dropTarget(e.clientY, drag.section);
   if (!t || t.el === drag.el) return;
 
   const onHeader = t.el.classList.contains("group-header");
+  if (drag.section) {
+    if (drag.kind === "session" && onHeader) t.el.classList.add("drop-into");
+    else t.el.classList.add(t.before ? "drop-before" : "drop-after");
+    return;
+  }
   if (drag.kind === "session" && onHeader) {
     // Over a COLLAPSED group: expand it so its rows show and the session can be
     // dropped at an exact position (next mousemove computes it among the rows).
@@ -1673,8 +1714,9 @@ document.addEventListener("mouseup", (e) => {
   clearDropMarks();
   if (!d.moved) return; // a plain click; let the click handler run
   justDragged = true;
-  const t = dropTarget(e.clientY);
-  if (t) {
+  const t = dropTarget(e.clientY, d.section);
+  if (t && d.section) dropInSection(d, t);
+  else if (t) {
     if (d.kind === "session") dropSession(d.id, t);
     else dropGroup(d.id, t);
   }
@@ -1750,6 +1792,48 @@ function dropGroup(id, t) {
   renderSessionList();
 }
 
+// dropSession and dropGroup for a section: the same places, through its API.
+function dropInSection(d, t) {
+  const { machine, profileId } = d.section;
+  const onHeader = t.el.classList.contains("group-header");
+  const groupOf = (id) =>
+    machineSections.session(machine, id, profileId)?.groupId ?? null;
+  const targetGroup = onHeader
+    ? t.el.dataset.group || null
+    : groupOf(t.el.dataset.id);
+  const call = (command, args) =>
+    callOn(machine === LOCAL ? null : machine, profileId, command, args).catch(
+      reportError,
+    );
+  if (d.kind === "group") {
+    const order = sectionGroups(d.section).map((g) => g.id);
+    if (targetGroup === d.id) return;
+    const beforeId = !targetGroup
+      ? null
+      : t.before
+        ? targetGroup
+        : (order[order.indexOf(targetGroup) + 1] ?? null);
+    if (beforeId === d.id) return;
+    return call("group_move", { id: d.id, beforeId });
+  }
+  let beforeId = null;
+  if (onHeader) {
+    const first = t.el.nextElementSibling;
+    if (first?.classList.contains("machine-row")) beforeId = first.dataset.id;
+  } else if (t.before) beforeId = t.el.dataset.id;
+  else {
+    const next = t.el.nextElementSibling;
+    if (
+      next?.classList.contains("machine-row") &&
+      groupOf(next.dataset.id) === targetGroup
+    )
+      beforeId = next.dataset.id;
+  }
+  if (beforeId === d.id) return;
+  if (beforeId == null && !onHeader && t.el.dataset.id === d.id) return;
+  call("session_move", { id: d.id, groupId: targetGroup, beforeId });
+}
+
 // --- inline rename (shared by sessions and groups) ---
 function editInline(el, current, commit) {
   el.contentEditable = "true";
@@ -1801,17 +1885,20 @@ function startRenameGroup(g, el) {
 const isRenameKey = (e) =>
   e.key === "F2" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
 
-// F2: rename the sidebar row under the pointer, else the active session.
+// F2: rename the sidebar row under the pointer, else the session shown.
 function renameFromKeyboard() {
   const row =
     listEl.querySelector(
-      ".session-row:hover, .group-header[data-group]:hover",
+      ".session-row:hover, .group-header[data-group]:not([data-group='']):hover",
     ) ||
     listEl.querySelector(
-      `.session-row[data-id="${CSS.escape(activeId ?? "")}"]`,
+      remoteView
+        ? `.machine-row${sectionSelector(remoteView.machine, remoteView.profileId)}[data-id="${CSS.escape(remoteView.id)}"]`
+        : `.session-row[data-id="${CSS.escape(activeId ?? "")}"]`,
     );
   const name = row?.querySelector(".s-name, .group-name");
   if (!name || !name.offsetParent || name.isContentEditable) return;
+  if (row.dataset.machine !== undefined) return renameSectionFromKeyboard(row);
   const g = row.dataset.group && groups.find((x) => x.id === row.dataset.group);
   const s = !row.dataset.group && sessions.get(row.dataset.id);
   if (!g && !s) return;
@@ -3866,10 +3953,15 @@ async function openRemoteNewSession({ machine, profileId, groupId }) {
 
 // createFromModal for another machine: the dialog's choices as
 // session_create options; that machine applies the group's name prefix.
-async function createOnMachine(target) {
+// Starts the dialog's session on its target; `resume` is a transcript from
+// "Resume a session here" to continue instead.
+async function createOnMachine(target, resume = null) {
   const options = {
-    cwd: newSessionCwd,
-    name: nsName.value.trim() || baseName(newSessionCwd),
+    cwd: resume?.cwd ?? newSessionCwd,
+    name: resume
+      ? resume.name || undefined
+      : nsName.value.trim() || baseName(newSessionCwd),
+    resume: resume?.id,
     groupId: newSessionGroup || undefined,
     model: newSessionModel || undefined,
     worktree: nsWorktree.checked,
@@ -3936,6 +4028,24 @@ function renameSectionGroup(target, g) {
       patch: { name },
     }).catch(reportError),
   );
+}
+
+function renameSectionFromKeyboard(row) {
+  const target = {
+    machine: row.dataset.machine,
+    profileId: row.dataset.profile || null,
+  };
+  if (row.dataset.group) {
+    const g = sectionGroups(target).find((x) => x.id === row.dataset.group);
+    if (g) renameSectionGroup(target, g);
+    return;
+  }
+  const info = machineSections.session(
+    target.machine,
+    row.dataset.id,
+    target.profileId,
+  );
+  if (info) renameSectionRow(info);
 }
 
 // A new group in a section, holding `sessionId` when given, then renamed
@@ -5076,6 +5186,7 @@ const nsExistingList = document.getElementById("ns-existing-list");
 const nsExistingFilter = document.getElementById("ns-existing-filter");
 let nsSessions = []; // all resumable sessions, filtered by the picked folder
 let nsSessionsLoaded = false;
+let nsLoad = null; // the latest list_sessions request, so a stale one is dropped
 const MODEL_OPTIONS = [
   { value: "", label: "Default" },
   { value: "fable", label: "Fable" },
@@ -5192,8 +5303,7 @@ function nsExistingNote(text) {
 function renderNsExisting() {
   nsExistingList.replaceChildren();
   const cwd = newSessionCwd;
-  // Another machine can start a session but not resume a transcript by id.
-  if (!cwd || nsTarget) {
+  if (!cwd) {
     nsExistingWrap.hidden = true;
     return;
   }
@@ -5248,6 +5358,7 @@ function renderNsExisting() {
       li.append(sub);
     }
     li.addEventListener("click", () => {
+      if (nsTarget) return createOnMachine(nsTarget, s);
       closeNewModal();
       startSession(s.cwd, { resume: s.id, name: s.name, kind: defaultKind() });
     });
@@ -5382,16 +5493,20 @@ function openNewSession(presetGroupId = null, target = null) {
   nsSessionsLoaded = false;
   nsExistingFilter.value = "";
   renderNsExisting();
-  if (!target)
-    invoke("list_sessions", { profileId: PROFILE_ID })
-      .then((items) => {
-        nsSessions = items;
-      })
-      .catch(() => {})
-      .finally(() => {
-        nsSessionsLoaded = true;
-        renderNsExisting();
-      });
+  const load = (nsLoad = {});
+  (target
+    ? callOn(target.machine, target.profileId, "list_sessions")
+    : invoke("list_sessions", { profileId: PROFILE_ID })
+  )
+    .then((items) => {
+      if (nsLoad === load) nsSessions = items;
+    })
+    .catch(() => {})
+    .finally(() => {
+      if (nsLoad !== load) return;
+      nsSessionsLoaded = true;
+      renderNsExisting();
+    });
   newModal.hidden = false;
   nsName.focus();
 }

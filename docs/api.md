@@ -96,13 +96,14 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 
 ### `session_create`
 
-`{ profileId?, options: { cwd, name?, groupId?, kind?, model?, worktree?, yolo?, remoteControl?, prompt? } }` starts a session and saves it. Returns its record.
+`{ profileId?, options: { cwd, name?, groupId?, kind?, model?, worktree?, yolo?, remoteControl?, prompt?, resume? } }` starts a session and saves it. Returns its record.
 
 - `cwd` must be an existing folder on the Mandor machine (`browse_dir` lists folders).
 - `groupId` defaults to the group whose folder holds `cwd`. A group's name prefix, worktree and model settings apply as in the window.
 - `kind`: `chat` or `terminal`; defaults to the "chat by default" setting.
 - `prompt`: the first message.
 - `yolo`: skip all permission prompts.
+- `resume`: a transcript's session id from `list_sessions`, to continue it (with its history) instead of starting fresh. Its `cwd` is the transcript's folder; `worktree`, `model` and `prompt` don't apply. A session already in the list can't be added again.
 
 ### `session_resume`, `session_suspend`, `session_close`
 

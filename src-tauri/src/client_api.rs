@@ -125,6 +125,9 @@ pub struct NewSession {
     pub remote_control: Option<bool>,
     /// The first message.
     pub prompt: Option<String>,
+    /// A transcript's session id (from list_sessions) to continue instead of
+    /// starting fresh; worktree, model and prompt then don't apply.
+    pub resume: Option<String>,
 }
 
 /// Starts a fresh session and saves it; returns its saved record. Group,
@@ -180,25 +183,26 @@ fn create(app: &AppHandle, profile: Option<&str>, o: NewSession) -> Result<Sessi
     });
     let remote = o.remote_control.unwrap_or(snap.settings.remote_by_default);
     let group_id = group.map(|g| g.id.clone());
-    let id = crate::chat::new_uuid();
+    let resume = non_empty(o.resume);
+    if let Some(r) = &resume {
+        if !is_session_id(r) {
+            return Err(format!("not a session id: {r}"));
+        }
+        if snap.entries.iter().any(|e| &e.id == r) {
+            return Err("that session is already in the list; open it there".into());
+        }
+    }
+    let fresh = resume.is_none().then(|| Fresh {
+        name: name.clone(),
+        worktree,
+        model,
+        prompt: non_empty(o.prompt),
+    });
+    let id = resume.unwrap_or_else(crate::chat::new_uuid);
 
     // Started before it is saved, so every client shows it live from the first.
-    spawn(
-        app,
-        chat,
-        &id,
-        &cwd,
-        profile,
-        o.yolo,
-        remote,
-        Some(Fresh {
-            name: name.clone(),
-            worktree,
-            model,
-            prompt: non_empty(o.prompt),
-        }),
-    )
-    .map_err(|e| format!("claude failed to start in {cwd}: {e}"))?;
+    spawn(app, chat, &id, &cwd, profile, o.yolo, remote, fresh)
+        .map_err(|e| format!("claude failed to start in {cwd}: {e}"))?;
     let record = new_record(
         &id,
         name.as_deref(),
@@ -217,6 +221,12 @@ fn create(app: &AppHandle, profile: Option<&str>, o: NewSession) -> Result<Sessi
         Ok(())
     })?;
     Ok(record)
+}
+
+/// A transcript id as claude names them: hex and dashes, nothing that could
+/// reach outside the store as a path or a flag.
+fn is_session_id(s: &str) -> bool {
+    s.len() == 36 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
 /// Starts a suspended, stopped or exited session again with its history. Does
@@ -536,6 +546,19 @@ mod tests {
         assert_eq!(o.group_id.as_deref(), Some("g"));
         assert_eq!(o.remote_control, Some(true));
         assert!(o.yolo);
+    }
+
+    #[test]
+    fn a_resume_id_must_look_like_a_session_id() {
+        assert!(is_session_id("d1047d24-164e-4fb2-9c26-3e3e3ba62f1a"));
+        for bad in [
+            "",
+            "--help",
+            "../../etc/passwd",
+            "d1047d24-164e-4fb2-9c26-3e3e3ba62f1",
+        ] {
+            assert!(!is_session_id(bad), "{bad}");
+        }
     }
 
     #[test]
