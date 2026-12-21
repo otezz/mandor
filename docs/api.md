@@ -50,9 +50,21 @@ One WebSocket per client. Every server message is text:
 | `approval-request` | `{ id, profileId, title, text, items, okLabel, denyLabel }` | A session asks the user to approve something (another session wants to create or close sessions). Answer with `approval_reply`. |
 | `approval-closed` | `{ id }` | That approval was answered (by any client) or timed out. Dismiss it. |
 
-The socket only pushes. The one message a client sends is terminal input, `{"input": {"id": "<sessionId>", "data": "<text>"}}`, the same as `write_pty` but ordered and cheaper per keystroke. Any other message is ignored, so a ping keeps the socket alive.
+A client sends terminal input as `{"input": {"id": "<sessionId>", "data": "<text>"}}`, the same as `write_pty` but ordered and cheaper per keystroke. Any other message is ignored, so a ping keeps the socket alive.
 
 Events are not replayed. On (re)connect, reload state with `session_list`, and for each chat session you show, `chat_snapshot`.
+
+### Only the sessions you show
+
+`chat-event` and `pty-output` are most of the traffic, and by default a socket gets them for every session. A client on a metered connection should open the socket with `streams=shown`:
+
+```
+GET /ws?token=<token>&clientId=<clientId>&streams=shown
+```
+
+That socket gets those two events only for the sessions it names with `{"show": ["<sessionId>", ...]}`, starting with none. Each `show` replaces the last; `{"show": []}` stops them all. Mandor answers each with `{"event": "shown", "payload": {"ids": [...]}}`. Every other event still comes for every session, so a session list stays current.
+
+The list belongs to the socket and ends with it: send `show` again after every reconnect. To open a session without missing events, send `show`, wait for its `shown` reply, then load `chat_snapshot` (or redraw the terminal). This is separate from `set_viewing`, which keeps sessions from being auto-suspended; a client sends both.
 
 ## Sessions
 

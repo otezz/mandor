@@ -878,11 +878,10 @@ async fn ws_handler(State(app): State<AppHandle>, uri: Uri, ws: WebSocketUpgrade
     // so its claimed session sizes can be released (see pty::client_disconnected)
     // the moment this socket closes — a real disconnect signal a stateless
     // /api/invoke POST can't give us.
-    let client_id = uri
-        .query()
-        .and_then(|q| query_param(q, "clientId"))
-        .map(str::to_string);
-    ws.on_upgrade(move |socket| bridge(socket, app, client_id))
+    let query = uri.query().unwrap_or("");
+    let client_id = query_param(query, "clientId").map(str::to_string);
+    let streams = (query_param(query, "streams") == Some("shown")).then(Shown::default);
+    ws.on_upgrade(move |socket| bridge(socket, app, client_id, streams))
 }
 
 const BRIDGED_EVENTS: [&str; 9] = [
@@ -928,21 +927,63 @@ impl Backlog {
     }
 }
 
+/// The heavy per-session streams, which a `streams=shown` client gets only for
+/// the sessions it names with `{"show": [ids]}`.
+const STREAMS: [&str; 2] = ["chat-event", "pty-output"];
+
+/// The sessions a `streams=shown` socket shows, set by its own messages, so it
+/// lives and dies with that socket.
+#[derive(Default)]
+struct Shown(std::sync::Mutex<std::collections::HashSet<String>>);
+
+impl Shown {
+    fn wants(&self, payload: &str) -> bool {
+        #[derive(serde::Deserialize)]
+        struct Of<'a> {
+            #[serde(borrow)]
+            id: std::borrow::Cow<'a, str>,
+        }
+        let Ok(of) = serde_json::from_str::<Of>(payload) else {
+            return false;
+        };
+        self.0.lock().is_ok_and(|ids| ids.contains(of.id.as_ref()))
+    }
+
+    /// Replaces the set; returns the reply confirming it.
+    fn set(&self, ids: Vec<String>) -> String {
+        let reply = bridged("shown", &json!({ "ids": ids }).to_string());
+        if let Ok(mut set) = self.0.lock() {
+            *set = ids.into_iter().collect();
+        }
+        reply
+    }
+}
+
 /// The `{"event", "payload"}` message for an event whose payload is already JSON.
 fn bridged(name: &str, payload: &str) -> String {
     let payload = if payload.is_empty() { "null" } else { payload };
     format!(r#"{{"event":"{name}","payload":{payload}}}"#)
 }
 
-async fn bridge(socket: WebSocket, app: AppHandle, client_id: Option<String>) {
+async fn bridge(
+    socket: WebSocket,
+    app: AppHandle,
+    client_id: Option<String>,
+    streams: Option<Shown>,
+) {
     let (mut sender, mut receiver) = socket.split();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let backlog = Arc::new(Backlog::default());
+    let shown = streams.map(Arc::new);
 
     let mut listener_ids = Vec::new();
     for name in BRIDGED_EVENTS {
         let (tx, backlog) = (tx.clone(), backlog.clone());
+        let filter = shown.clone().filter(|_| STREAMS.contains(&name));
         let id = app.listen(name, move |event| {
+            if filter.as_ref().is_some_and(|f| !f.wants(event.payload())) {
+                return;
+            }
             let msg = bridged(name, event.payload());
             if backlog.admit(msg.len()) {
                 let _ = tx.send(msg);
@@ -976,7 +1017,13 @@ async fn bridge(socket: WebSocket, app: AppHandle, client_id: Option<String>) {
                 // Anything else (a plain ping) just proves the connection is
                 // alive; a close or error ends the bridge.
                 match incoming {
-                    Some(Ok(Message::Text(text))) => write_input(&app, &text),
+                    Some(Ok(Message::Text(text))) => {
+                        if let Some(reply) = client_message(&app, shown.as_deref(), &text) {
+                            if backlog.admit(reply.len()) {
+                                let _ = tx.send(reply);
+                            }
+                        }
+                    }
                     Some(Ok(_)) => {}
                     _ => break,
                 }
@@ -993,17 +1040,22 @@ async fn bridge(socket: WebSocket, app: AppHandle, client_id: Option<String>) {
     }
 }
 
-/// `{"input": {"id": ..., "data": ...}}` from the remote terminal.
-fn write_input(app: &AppHandle, text: &str) {
-    let Ok(msg) = serde_json::from_str::<Value>(text) else {
-        return;
-    };
-    let Some(input) = msg.get("input") else {
-        return;
-    };
-    if let (Some(id), Some(data)) = (opt_str(input, "id"), opt_str(input, "data")) {
-        let _ = pty::write_pty(app.state::<PtyState>(), id, data);
+/// A client's message: `{"input": {"id", "data"}}` for a terminal, or
+/// `{"show": [ids]}` on a `streams=shown` socket, which gets a reply.
+fn client_message(app: &AppHandle, shown: Option<&Shown>, text: &str) -> Option<String> {
+    let msg = serde_json::from_str::<Value>(text).ok()?;
+    if let Some(input) = msg.get("input") {
+        if let (Some(id), Some(data)) = (opt_str(input, "id"), opt_str(input, "data")) {
+            let _ = pty::write_pty(app.state::<PtyState>(), id, data);
+        }
+        return None;
     }
+    let ids = msg.get("show")?.as_array()?;
+    let ids = ids
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
+    Some(shown?.set(ids))
 }
 
 #[cfg(test)]
@@ -1032,6 +1084,38 @@ mod tests {
             let msg: Value = serde_json::from_str(&bridged("chat-event", payload)).unwrap();
             assert_eq!(msg, json!({ "event": "chat-event", "payload": reparsed }));
         }
+    }
+
+    #[test]
+    fn a_shown_socket_gets_streams_only_for_the_sessions_it_named() {
+        let shown = Shown::default();
+        let chat = r#"{"id":"s1","events":[{"type":"assistant"}]}"#;
+        let pty = r#"{"b64":"aGk=","id":"s2"}"#;
+        assert!(!shown.wants(chat), "nothing is shown until the client says");
+
+        let reply: Value = serde_json::from_str(&shown.set(vec!["s1".into()])).unwrap();
+        assert_eq!(
+            reply,
+            json!({ "event": "shown", "payload": { "ids": ["s1"] } })
+        );
+        assert!(shown.wants(chat));
+        assert!(!shown.wants(pty));
+
+        shown.set(vec!["s2".into(), "s3".into()]);
+        assert!(!shown.wants(chat), "a new list replaces the last one");
+        assert!(shown.wants(pty), "the id is found wherever it sits");
+
+        shown.set(vec![]);
+        assert!(!shown.wants(pty));
+        assert!(!shown.wants("not json"));
+        assert!(!shown.wants(r#"{"events":[]}"#), "no id, not sent");
+    }
+
+    #[test]
+    fn an_escaped_id_still_matches() {
+        let shown = Shown::default();
+        shown.set(vec!["s2".into()]);
+        assert!(shown.wants(r#"{"id":"s\u0032"}"#));
     }
 
     #[test]
