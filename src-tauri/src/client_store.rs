@@ -152,7 +152,7 @@ fn update_session(view: &mut StoreView, id: &str, patch: Map<String, Value>) -> 
         match key.as_str() {
             "name" => next.name = Some(name_of(&v)?),
             "groupId" => next.group_id = v.as_str().map(str::to_string),
-            "noSuspend" | "muted" => {
+            "noSuspend" | "muted" | "wantYolo" => {
                 next.extra.insert(key.clone(), bool_of(&key, &v)?);
             }
             _ => return Err(format!("can't change {key}")),
@@ -353,7 +353,7 @@ mod tests {
         update_session(
             &mut v,
             "a",
-            patch(json!({"name": "  New  ", "muted": true, "noSuspend": true, "groupId": null})),
+            patch(json!({"name": "  New  ", "muted": true, "noSuspend": true, "wantYolo": true, "groupId": null})),
         )
         .unwrap();
         let a = &v.sessions[0];
@@ -361,12 +361,14 @@ mod tests {
         assert_eq!(a.group_id, None);
         assert_eq!(a.extra["muted"], json!(true));
         assert_eq!(a.extra["noSuspend"], json!(true));
+        assert_eq!(a.extra["wantYolo"], json!(true));
         assert_eq!(a.extra["keep"], json!("me"));
 
         for bad in [
             json!({"name": "ok", "cwd": "/x"}),
             json!({"name": "  "}),
             json!({"muted": "yes"}),
+            json!({"wantYolo": 1}),
             json!({"groupId": "nope"}),
         ] {
             assert!(update_session(&mut v, "b", patch(bad)).is_err());

@@ -2388,18 +2388,36 @@ function openContextMenu(e, kind, id) {
                 request: { subtype: "remote_control", enabled: true },
               }),
       });
+    if (info.live && info.kind === "terminal" && isRemoteShown(info))
+      items.push({
+        label: "Take over display",
+        run: () => takeOverRemoteDisplay(remoteView),
+      });
     if (info.live && !info.incognito)
       items.push({
         label: "Suspend (free memory)",
         run: () => remoteAction(info, "session_suspend"),
       });
     items.push({
-      label: info.live ? "Restart session" : "Start session",
-      run: async () => {
-        if (info.live) await remoteAction(info, "session_suspend");
-        remoteAction(info, "session_resume");
-      },
+      label: "YOLO mode (skip permissions)",
+      current: !!info.wantYolo,
+      run: () =>
+        call("session_update", { patch: { wantYolo: !info.wantYolo } }),
     });
+    if (!info.incognito) {
+      items.push({
+        label: info.live ? "Restart session" : "Start session",
+        run: () => restartRemote(info),
+      });
+      items.push({
+        label:
+          info.kind === "terminal"
+            ? "Switch to chat view"
+            : "Switch to terminal view",
+        run: () =>
+          restartRemote(info, info.kind === "terminal" ? "chat" : "terminal"),
+      });
+    }
     items.push({
       label: "Mute notifications",
       current: !!info.muted,
@@ -2411,6 +2429,11 @@ function openContextMenu(e, kind, id) {
         current: !!info.noSuspend,
         run: () =>
           call("session_update", { patch: { noSuspend: !info.noSuspend } }),
+      });
+    if (info.pr?.prUrl)
+      items.push({
+        label: `Open PR #${info.pr.prNumber}`,
+        run: () => invoke("open_url", { url: info.pr.prUrl }).catch(() => {}),
       });
     items.push({
       label: "Copy session ID",
@@ -3968,6 +3991,40 @@ async function remoteAction(info, command) {
   } catch (e) {
     showToast(String(e?.message || e), true, 6000);
   }
+}
+
+// Restarts a section's session, in `kind`'s view when given. A shown one is
+// hidden meanwhile and shown again in its new view.
+async function restartRemote(info, kind) {
+  const shown = isRemoteShown(info);
+  if (shown) hideRemote();
+  let next = info;
+  try {
+    await callOn(info.machine, info.profileId, "session_restart", {
+      id: info.id,
+      ...(kind ? { kind } : {}),
+    });
+    next = { ...info, kind: kind ?? info.kind, live: !kind || info.live };
+  } catch (e) {
+    reportError(e);
+  }
+  if (shown) showRemote(next);
+}
+
+function takeOverRemoteDisplay(s) {
+  const { cols, rows } = s.term;
+  (s.machine
+    ? invoke("machine_resize", {
+        machine: s.machine,
+        id: s.id,
+        cols,
+        rows,
+        claim: true,
+      })
+    : invoke("claim_control", { id: s.id, clientId: CLIENT_ID }).then(() =>
+        ptyResize(s, cols, rows),
+      )
+  ).catch(reportError);
 }
 
 function hideRemote() {

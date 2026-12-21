@@ -112,6 +112,10 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 - `session_suspend`: stops it and keeps it in the list to resume later. Does nothing when not running. Incognito sessions can't be suspended.
 - `session_close`: stops it and removes it from the list. The transcript stays on disk; `list_sessions` (the Resume picker) still finds it.
 
+### `session_restart`
+
+`{ profileId?, id, kind? }`: stops the session if it runs and starts it again with its history, so a changed `wantYolo` takes effect. With `kind` (`"chat"` or `"terminal"`) it switches to that view; a session that isn't running then only saves the view and starts in it when resumed. Incognito sessions can't be restarted.
+
 Each change reaches every client through `store-update` and the exit or start events.
 
 ### `set_viewing`
@@ -160,7 +164,7 @@ Events are claude's stream-json messages (`system`, `assistant`, `user`, `result
 
 Each is one small change, saved at once and sent to every client as `store-update`. A bad argument fails the whole call and changes nothing. All take `profileId?`.
 
-- `session_update { id, patch }`: `patch` holds any of `name` (non-empty), `groupId` (a group id, or `null` for ungrouped), `muted`, `noSuspend` (true or false).
+- `session_update { id, patch }`: `patch` holds any of `name` (non-empty), `groupId` (a group id, or `null` for ungrouped), `muted`, `noSuspend`, `wantYolo` (true or false). `wantYolo` applies from the next start; `session_restart` applies it now.
 - `session_move { id, groupId?, beforeId? }`: into that group (none = ungrouped), just before session `beforeId` (which must be in that group), or else last in it.
 - `group_create { name?, dir? }`: returns the new group. A taken name gets a number (`Web 2`). `dir`: sessions started in this folder join the group.
 - `group_update { id, patch }`: any of `name`, `dir` (a folder or `null`), `model` (a model, `""` for claude's own default, `null` for the default model setting), `namePrefix`, `worktree`, `collapsed`.

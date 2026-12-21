@@ -542,6 +542,16 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             .await?;
             Ok(Value::Null)
         }
+        "session_restart" => {
+            crate::client_api::session_restart(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_str(&args, "id")?,
+                opt_str(&args, "kind"),
+            )
+            .await?;
+            Ok(Value::Null)
+        }
         "session_suspend" => {
             crate::client_api::session_suspend(
                 app.clone(),

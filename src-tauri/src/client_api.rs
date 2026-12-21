@@ -20,7 +20,7 @@ use crate::pty::PtyState;
 use crate::session_tools::{
     add_recent_dir, auto_group_for, blocking, close_now, extra_flag, extra_str, idle_for,
     new_record, record_flag, refusal_of, running, snapshot, snapshot_now, spawn, start_saved,
-    suspend_now, with_prefix, Fresh,
+    stop_and_wait, suspend_now, with_prefix, Fresh,
 };
 use crate::store::SessionRecord;
 
@@ -241,6 +241,53 @@ pub async fn session_resume(
         .clone()
         .ok_or_else(|| format!("session {id} isn't saved"))?;
     drop(snap);
+    start_saved(&app, profile_id, record).await
+}
+
+/// Starts a session again with its history, stopping it first if it runs, so
+/// a changed YOLO or view takes effect. With `kind`, it switches to that view;
+/// a session that isn't running then only saves it, to start in it later.
+#[tauri::command]
+pub async fn session_restart(
+    app: AppHandle,
+    profile_id: Option<String>,
+    id: String,
+    kind: Option<String>,
+) -> Result<(), String> {
+    let kind = match kind.as_deref() {
+        None | Some("chat") | Some("terminal") => kind,
+        Some(k) => return Err(format!("unknown kind {k}; use chat or terminal")),
+    };
+    if app.state::<PtyState>().is_incognito(&id) {
+        return Err("an incognito session can't be restarted; it would be lost".into());
+    }
+    let snap = snapshot(&app, profile_id.clone()).await?;
+    let mut record = snap
+        .entries
+        .iter()
+        .find(|e| e.id == id)
+        .ok_or_else(|| format!("no session {id}"))?
+        .record
+        .clone()
+        .ok_or_else(|| format!("session {id} isn't saved yet; try again shortly"))?;
+    drop(snap);
+    let switching = kind.is_some();
+    if let Some(k) = kind {
+        record.kind = Some(k);
+    }
+    if switching && !running(&app, &id) {
+        let (kind, profile) = (record.kind, profile_id.unwrap_or_default());
+        return blocking(move || {
+            crate::store::update(&app, &profile, |view| {
+                if let Some(r) = view.sessions.iter_mut().find(|r| r.id == id) {
+                    r.kind = kind;
+                }
+                Ok(())
+            })
+        })
+        .await;
+    }
+    stop_and_wait(&app, std::slice::from_ref(&id)).await;
     start_saved(&app, profile_id, record).await
 }
 

@@ -202,14 +202,20 @@ pub fn machine_input(
 }
 
 /// This window's size for a terminal session on a machine, reported under the
-/// link's own client id so the peer forgets it when the link closes.
+/// link's own client id so the peer forgets it when the link closes. With
+/// `claim`, this window's size wins over other clients' (Take over display).
 #[tauri::command]
 pub async fn machine_resize(
     machine: String,
     id: String,
     cols: u16,
     rows: u16,
+    claim: Option<bool>,
 ) -> Result<(), String> {
+    if claim == Some(true) {
+        let args = json!({ "id": id, "clientId": client_id() });
+        machine_invoke(machine.clone(), "claim_control".into(), Some(args)).await?;
+    }
     let args = json!({ "id": id, "cols": cols, "rows": rows, "clientId": client_id() });
     machine_invoke(machine, "resize_pty".into(), Some(args)).await?;
     Ok(())

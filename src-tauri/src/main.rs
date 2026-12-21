@@ -1229,6 +1229,7 @@ fn main() {
             client_api::session_list,
             client_api::session_create,
             client_api::session_resume,
+            client_api::session_restart,
             client_api::session_suspend,
             client_api::session_close,
             client_api::set_viewing,

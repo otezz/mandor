@@ -672,8 +672,8 @@ async fn resume(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, S
     ))
 }
 
-/// Starts a saved session again from its transcript, with the flags its record
-/// keeps, and marks it not suspended.
+/// Starts a saved session again from its transcript, with the view and flags
+/// its record keeps, and saves it so: not suspended, in that view.
 pub(crate) async fn start_saved(
     app: &AppHandle,
     profile: Option<String>,
@@ -683,7 +683,7 @@ pub(crate) async fn start_saved(
     let chat = record.kind.as_deref() == Some("chat");
     let yolo = extra_flag(&record.extra, "wantYolo");
     let remote = extra_flag(&record.extra, "wantRemote");
-    let (app, id) = (app.clone(), record.id);
+    let (app, id, kind) = (app.clone(), record.id, record.kind);
     blocking(move || {
         spawn(
             &app,
@@ -697,6 +697,9 @@ pub(crate) async fn start_saved(
         )?;
         crate::store::update(&app, profile.as_deref().unwrap_or(""), |view| {
             set_suspended(view, &id, false);
+            if let Some(r) = view.sessions.iter_mut().find(|r| r.id == id) {
+                r.kind = kind;
+            }
             Ok(())
         })
     })
@@ -747,7 +750,7 @@ async fn suspend(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, 
 /// Stops the sessions and waits until they have exited (or a few seconds
 /// pass), so the store changes after them: a client that saw the store first
 /// would take a still-running session for one it doesn't list yet.
-async fn stop_and_wait(app: &AppHandle, ids: &[String]) {
+pub(crate) async fn stop_and_wait(app: &AppHandle, ids: &[String]) {
     if !ids.iter().any(|id| running(app, id)) {
         return;
     }
