@@ -328,13 +328,15 @@ fn restart_app(app: tauri::AppHandle, startup: tauri::State<'_, AppStartup>) {
         }
         let script = format!(
             "i=0; for p in {pids}; do while kill -0 $p 2>/dev/null && [ $i -lt 150 ]; \
-             do sleep 0.1; i=$((i+1)); done; done; sleep 0.5; exec \"$0\"",
+             do sleep 0.1; i=$((i+1)); done; done; sleep 0.5; exec \"$0\" \"$@\"",
             pids = pids.join(" ")
         );
         let spawned = std::process::Command::new("sh")
             .arg("-c")
             .arg(script)
             .arg(&exe)
+            // Keep this launch's flags, so a headless Mandor comes back headless.
+            .args(std::env::args_os().skip(1))
             .env(RELAUNCH_ENV, "1")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
