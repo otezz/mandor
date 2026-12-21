@@ -1056,9 +1056,9 @@ function removeRecentDir(dir) {
 }
 
 // --- groups ---
-function autoGroupFor(cwd) {
+function autoGroupFor(cwd, list = groups) {
   if (!cwd) return null;
-  for (const g of groups) {
+  for (const g of list) {
     if (g.dir && (cwd === g.dir || cwd.startsWith(g.dir + "/"))) return g.id;
   }
   return null;
@@ -1989,7 +1989,7 @@ async function openInEditor(s) {
   const tab = IS_REMOTE ? window.open("", "_blank") : null;
   const cwd = await invoke("session_cwd", {
     id: s.id,
-    profileId: PROFILE_ID,
+    profileId: profileOf(s),
   }).catch(() => null);
   if (IS_REMOTE) {
     if (!tab) return showToast("Allow pop-ups to open the editor", true);
@@ -2005,7 +2005,7 @@ async function openInEditor(s) {
 async function openInTerminal(s) {
   const cwd = await invoke("session_cwd", {
     id: s.id,
-    profileId: PROFILE_ID,
+    profileId: profileOf(s),
   }).catch(() => null);
   invoke("open_in_terminal", {
     path: cwd || s.cwd,
@@ -2345,17 +2345,15 @@ function openContextMenu(e, kind, id) {
       run: () => requestClose(id),
     });
   } else if (kind === "machine-session") {
+    // The "session" menu above, for a session from another machine or
+    // profile: what its API can do there.
     const info = id;
-    if (info.live)
-      items.push({
-        label: "Suspend (free memory)",
-        run: () => remoteAction(info, "session_suspend"),
-      });
-    else
-      items.push({
-        label: "Start session",
-        run: () => remoteAction(info, "session_resume"),
-      });
+    const call = (command, args = {}) =>
+      callOn(info.machine, info.profileId, command, {
+        id: info.id,
+        ...args,
+      }).catch(reportError);
+    items.push({ label: "Rename", run: () => renameSectionRow(info) });
     items.push(
       info.machine
         ? {
@@ -2368,12 +2366,79 @@ function openContextMenu(e, kind, id) {
               invoke("open_profile_window", {
                 id: info.profileId,
                 name: info.profileName,
-              }).catch((e) => showToast(String(e?.message || e), true)),
+              }).catch(reportError),
           },
     );
+    if (!info.machine) {
+      items.push({ label: "Open in editor", run: () => openInEditor(info) });
+      items.push({
+        label: "Open in terminal",
+        run: () => openInTerminal(info),
+      });
+    }
+    if (info.live)
+      items.push({
+        label: "Enable remote control",
+        run: () =>
+          info.kind === "terminal"
+            ? call("write_pty", { data: "/remote-control\r" })
+            : call("chat_control", {
+                request: { subtype: "remote_control", enabled: true },
+              }),
+      });
+    if (info.live && !info.incognito)
+      items.push({
+        label: "Suspend (free memory)",
+        run: () => remoteAction(info, "session_suspend"),
+      });
+    items.push({
+      label: info.live ? "Restart session" : "Start session",
+      run: async () => {
+        if (info.live) await remoteAction(info, "session_suspend");
+        remoteAction(info, "session_resume");
+      },
+    });
+    items.push({
+      label: "Mute notifications",
+      current: !!info.muted,
+      run: () => call("session_update", { patch: { muted: !info.muted } }),
+    });
+    if (!info.incognito)
+      items.push({
+        label: "Never auto-suspend",
+        current: !!info.noSuspend,
+        run: () =>
+          call("session_update", { patch: { noSuspend: !info.noSuspend } }),
+      });
     items.push({
       label: "Copy session ID",
       run: () => copyWithFeedback(info.id),
+    });
+    items.push({ sep: true });
+    const target = {
+      machine: info.machine ?? LOCAL,
+      profileId: info.profileId,
+    };
+    const moveTo = (groupId) => call("session_move", { groupId });
+    items.push({
+      label: "Move to group",
+      submenu: [
+        {
+          label: "Ungrouped",
+          current: info.groupId == null,
+          run: () => moveTo(null),
+        },
+        ...sectionGroups(target).map((g) => ({
+          label: g.name,
+          current: g.id === info.groupId,
+          run: () => moveTo(g.id),
+        })),
+        { sep: true },
+        {
+          label: "New group…",
+          run: () => createSectionGroup(target, info.id),
+        },
+      ],
     });
     items.push({ sep: true });
     items.push({
@@ -2382,10 +2447,41 @@ function openContextMenu(e, kind, id) {
       run: () => requestRemoteClose(info),
     });
   } else if (kind === "machine-header") {
-    items.push({
-      label: "New session…",
-      run: () => openRemoteNewSession(id),
-    });
+    // The group, Ungrouped and blank-sidebar menus, for a section's headers.
+    const target = id;
+    if (target.kind === "group") {
+      const g = sectionGroups(target).find((x) => x.id === target.groupId);
+      if (!g) return;
+      items.push({
+        label: "New session here",
+        run: () => openRemoteNewSession(target),
+      });
+      items.push({ sep: true });
+      items.push({ label: "Rename", run: () => renameSectionGroup(target, g) });
+      items.push({
+        label: g.dir ? "Change auto-add folder…" : "Set auto-add folder…",
+        run: () => setSectionGroupDir(target, g),
+      });
+      items.push({ sep: true });
+      items.push({
+        label: "Delete group",
+        danger: true,
+        run: () =>
+          callOn(target.machine, target.profileId, "group_delete", {
+            id: g.id,
+          }).catch(reportError),
+      });
+    } else {
+      items.push({
+        label: target.kind === "ungrouped" ? "New session here" : "New session",
+        run: () => openRemoteNewSession(target),
+      });
+      if (target.kind === "ungrouped") items.push({ sep: true });
+      items.push({
+        label: "New group",
+        run: () => createSectionGroup(target, null),
+      });
+    }
   } else if (kind === "group") {
     const g = groups.find((x) => x.id === id);
     if (!g) return;
@@ -3581,7 +3677,10 @@ function openRemote(machine, id, profileId = null) {
   // Clicking the shown session again starts it if it ended.
   const shown = isRemoteShown(info);
   if (shown && (remoteView.live || remoteView.resuming)) return;
-  showRemote({ ...info, live: shown ? false : info.live });
+  const show = () => showRemote({ ...info, live: shown ? false : info.live });
+  // Like the window's own suspended sessions: confirm before starting claude.
+  if (info.status === "suspended" && !info.live) confirmWake(info.name, show);
+  else show();
 }
 
 const isRemoteShown = (info) =>
@@ -3710,104 +3809,150 @@ function remoteRowAction(action, machine, id, profileId) {
   const info = machineSections.session(machine, id, profileId);
   if (!info) return;
   if (action === "suspend") remoteAction(info, "session_suspend");
+  else if (action === "rename") renameSectionRow(info);
   else requestRemoteClose(info);
 }
 
 // --- a new session on another machine, from its headers' menu ---
-const rnsModal = document.getElementById("rns-modal");
-const rnsCwd = document.getElementById("rns-cwd");
-const rnsName = document.getElementById("rns-name");
-const rnsErr = document.getElementById("rns-err");
-let rnsTarget = null; // { machine, profileId, groupId }
-
-function openRemoteNewSession(target) {
-  const m = machineSections.entry(target.machine);
-  const p = m?.profiles.find((x) => (x.id ?? null) === target.profileId);
-  const group = p?.groups.find((g) => g.id === target.groupId);
-  rnsTarget = target;
-  document.getElementById("rns-title").textContent = `New session on ${[
-    m?.name,
-    p?.id ? p.name : null,
-    group?.name,
-  ]
-    .filter(Boolean)
-    .join(" · ")}`;
-  rnsCwd.value = group?.dir || "";
-  rnsName.value = "";
-  rnsErr.hidden = true;
-  rnsModal.hidden = false;
-  (rnsCwd.value ? rnsName : rnsCwd).focus();
-}
-
-function closeRemoteNewSession() {
-  rnsModal.hidden = true;
-  rnsTarget = null;
-}
-
-async function createRemoteSession() {
-  const target = rnsTarget;
-  const cwd = rnsCwd.value.trim();
-  if (!target) return;
-  if (!cwd) {
-    rnsCwd.focus();
-    return;
-  }
-  const create = document.getElementById("rns-create");
-  create.disabled = true;
-  rnsErr.hidden = true;
+// The same dialog as this window's, filled from that machine's saved state.
+async function openRemoteNewSession({ machine, profileId, groupId }) {
+  const m = machineSections.entry(machine);
+  const p = m?.profiles.find((x) => (x.id ?? null) === profileId);
   try {
-    const record = await invoke("machine_invoke", {
-      machine: target.machine,
-      command: "session_create",
-      args: {
-        profileId: target.profileId,
-        options: {
-          cwd,
-          name: rnsName.value.trim() || undefined,
-          groupId: target.groupId || undefined,
-        },
-      },
+    const store = await callOn(machine, profileId, "get_store");
+    openNewSession(groupId, {
+      machine,
+      profileId,
+      name: m?.local ? p?.name : (m?.name ?? ""),
+      place: m?.local
+        ? (p?.name ?? "")
+        : p?.id
+          ? `${m.name} · ${p.name}`
+          : (m?.name ?? ""),
+      groups: Array.isArray(store?.groups) ? store.groups : [],
+      recentDirs: Array.isArray(store?.recentDirs) ? store.recentDirs : [],
+      settings: store?.settings ?? {},
     });
-    closeRemoteNewSession();
+  } catch (e) {
+    showToast(String(e?.message || e), true, 6000);
+  }
+}
+
+// createFromModal for another machine: the dialog's choices as
+// session_create options; that machine applies the group's name prefix.
+async function createOnMachine(target) {
+  const options = {
+    cwd: newSessionCwd,
+    name: nsName.value.trim() || baseName(newSessionCwd),
+    groupId: newSessionGroup || undefined,
+    model: newSessionModel || undefined,
+    worktree: nsWorktree.checked,
+    remoteControl: nsRemote.checked,
+    yolo: nsYolo.checked,
+  };
+  closeNewModal();
+  try {
+    const record = await callOn(
+      target.machine,
+      target.profileId,
+      "session_create",
+      { options },
+    );
     await machineSections.refresh(target.machine);
     openRemote(target.machine, record.id, target.profileId);
   } catch (e) {
-    rnsErr.textContent = String(e?.message || e);
-    rnsErr.hidden = false;
-  } finally {
-    create.disabled = false;
+    showToast(String(e?.message || e), true, 6000);
   }
 }
 
-document.getElementById("rns-browse").addEventListener("click", async () => {
-  const machine = rnsTarget?.machine;
-  if (!machine) return;
-  const dir = await browseFolders({
-    title: "Choose a folder on that machine",
-    defaultPath: rnsCwd.value.trim() || null,
-    list: (path) =>
-      invoke("machine_invoke", {
-        machine,
-        command: "browse_dir",
-        args: { path },
-      }),
-  });
-  if (dir) rnsCwd.value = dir;
-});
-document
-  .getElementById("rns-create")
-  .addEventListener("click", createRemoteSession);
-document
-  .getElementById("rns-cancel")
-  .addEventListener("click", closeRemoteNewSession);
-document
-  .getElementById("rns-backdrop")
-  .addEventListener("click", closeRemoteNewSession);
-for (const input of [rnsCwd, rnsName])
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") createRemoteSession();
-    else if (e.key === "Escape") closeRemoteNewSession();
-  });
+// A command for a sidebar section: on its machine (LOCAL or null: this one)
+// with its profile.
+function callOn(machine, profileId, command, args = {}) {
+  const withProfile = { profileId, ...args };
+  return machine
+    ? invoke("machine_invoke", { machine, command, args: withProfile })
+    : invoke(command, withProfile);
+}
+
+const reportError = (e) => showToast(String(e?.message || e), true, 6000);
+
+function sectionGroups({ machine, profileId }) {
+  const m = machineSections.entry(machine ?? LOCAL);
+  const p = m?.profiles.find((x) => (x.id ?? null) === (profileId ?? null));
+  return p?.groups ?? [];
+}
+
+const sectionSelector = (machine, profileId) =>
+  `[data-machine="${CSS.escape(machine ?? LOCAL)}"][data-profile="${CSS.escape(profileId ?? "")}"]`;
+
+function renameSectionRow(info) {
+  const el = listEl.querySelector(
+    `.machine-row${sectionSelector(info.machine, info.profileId)}[data-id="${CSS.escape(info.id)}"] .s-name`,
+  );
+  if (!el) return;
+  el.textContent = info.name;
+  editInline(el, info.name, (name) =>
+    callOn(info.machine, info.profileId, "session_update", {
+      id: info.id,
+      patch: { name },
+    }).catch(reportError),
+  );
+}
+
+function renameSectionGroup(target, g) {
+  const el = listEl.querySelector(
+    `.machine-group${sectionSelector(target.machine, target.profileId)}[data-group="${CSS.escape(g.id)}"] .group-name`,
+  );
+  if (!el) return;
+  editInline(el, g.name, (name) =>
+    callOn(target.machine, target.profileId, "group_update", {
+      id: g.id,
+      patch: { name },
+    }).catch(reportError),
+  );
+}
+
+// A new group in a section, holding `sessionId` when given, then renamed
+// in place like the window's own "New group".
+async function createSectionGroup(target, sessionId) {
+  try {
+    const g = await callOn(target.machine, target.profileId, "group_create", {
+      name: "New group",
+    });
+    if (sessionId)
+      await callOn(target.machine, target.profileId, "session_move", {
+        id: sessionId,
+        groupId: g.id,
+      });
+    await machineSections.refresh(target.machine ?? LOCAL);
+    renderSessionList();
+    renameSectionGroup(target, g);
+  } catch (e) {
+    reportError(e);
+  }
+}
+
+async function setSectionGroupDir(target, g) {
+  const machine = target.machine || null;
+  const title = `Auto-add sessions started under… (for "${g.name}")`;
+  const dir = machine
+    ? await browseFolders({
+        title,
+        defaultPath: g.dir,
+        list: (path) =>
+          invoke("machine_invoke", {
+            machine,
+            command: "browse_dir",
+            args: { path },
+          }),
+      })
+    : await pickFolder({ title, defaultPath: g.dir });
+  if (dir)
+    callOn(machine, target.profileId, "group_update", {
+      id: g.id,
+      patch: { dir },
+    }).catch(reportError);
+}
 
 function remoteSessionMenu(e, machine, id, profileId = null) {
   const info = machineSections.session(machine, id, profileId);
@@ -4846,6 +4991,7 @@ schemeQuery.addEventListener("change", () => {
 
 // --- new-session modal ---
 const newModal = document.getElementById("new-modal");
+const newModalTitle = document.getElementById("new-title");
 const nsName = document.getElementById("ns-name");
 const nsNamePrefix = document.getElementById("ns-name-prefix");
 const nsWorktree = document.getElementById("ns-worktree");
@@ -4881,6 +5027,12 @@ let newSessionModel = "";
 let newSessionCwd = "";
 let newSessionGroup = ""; // "" = Ungrouped
 let nsNameEdited = false;
+// Where the dialog creates the session: null for this window, else another
+// machine's { machine, profileId, name, groups, recentDirs, settings }.
+let nsTarget = null;
+const nsGroups = () => nsTarget?.groups ?? groups;
+const nsRecentDirs = () => nsTarget?.recentDirs ?? recentDirs;
+const nsSettings = () => nsTarget?.settings ?? settings;
 
 function setCwdLabel() {
   if (newSessionCwd) {
@@ -4897,7 +5049,7 @@ function setCwdLabel() {
 }
 
 function setGroupLabel() {
-  const g = newSessionGroup && groups.find((x) => x.id === newSessionGroup);
+  const g = newSessionGroup && nsGroups().find((x) => x.id === newSessionGroup);
   nsGroupLabel.textContent = g ? g.name : "Ungrouped";
   // The prefix is a pinned chip in front of the name input, not pre-filled
   // text, so switching groups can't leave a stale prefix baked into what the
@@ -4958,7 +5110,7 @@ function selectCwd(dir) {
   // reflect the group whose configured dir matches (same rule as auto-grouping),
   // unless the user already picked one explicitly
   if (!newSessionGroup) {
-    newSessionGroup = autoGroupFor(dir) || "";
+    newSessionGroup = autoGroupFor(dir, nsGroups()) || "";
     setGroupLabel();
   }
   setCwdLabel();
@@ -4980,7 +5132,8 @@ function nsExistingNote(text) {
 function renderNsExisting() {
   nsExistingList.replaceChildren();
   const cwd = newSessionCwd;
-  if (!cwd) {
+  // Another machine can start a session but not resume a transcript by id.
+  if (!cwd || nsTarget) {
     nsExistingWrap.hidden = true;
     return;
   }
@@ -5045,16 +5198,27 @@ function renderNsExisting() {
 nsExistingFilter.addEventListener("input", renderNsExisting);
 
 async function browseCwd() {
-  const dir = await pickFolder({
-    title: "Choose a folder…",
-    defaultPath: newSessionCwd || recentDirs[0],
-  });
+  const machine = nsTarget?.machine;
+  const defaultPath = newSessionCwd || nsRecentDirs()[0];
+  const dir = machine
+    ? await browseFolders({
+        title: `Choose a folder on ${nsTarget.name}`,
+        defaultPath,
+        list: (path) =>
+          invoke("machine_invoke", {
+            machine,
+            command: "browse_dir",
+            args: { path },
+          }),
+      })
+    : await pickFolder({ title: "Choose a folder…", defaultPath });
   if (dir) selectCwd(dir);
 }
 
 function buildCwdMenu() {
   nsCwdMenu.replaceChildren();
-  for (const d of recentDirs) {
+  const recent = nsRecentDirs();
+  for (const d of recent) {
     const row = document.createElement("div");
     row.className =
       "ns-menu-item ns-recent" + (d === newSessionCwd ? " current" : "");
@@ -5077,10 +5241,10 @@ function buildCwdMenu() {
       e.stopPropagation();
       removeRecentDir(d);
     });
-    row.append(info, rm);
+    row.append(info, ...(nsTarget ? [] : [rm]));
     nsCwdMenu.appendChild(row);
   }
-  if (recentDirs.length) {
+  if (recent.length) {
     const sep = document.createElement("div");
     sep.className = "ns-menu-sep";
     nsCwdMenu.appendChild(sep);
@@ -5103,14 +5267,17 @@ function buildNsGroupMenu() {
     b.textContent = label;
     b.addEventListener("click", () => {
       newSessionGroup = id || "";
-      nsWorktree.checked = !!(id && groups.find((x) => x.id === id)?.worktree);
+      nsWorktree.checked = !!(
+        id && nsGroups().find((x) => x.id === id)?.worktree
+      );
       setGroupLabel();
       closeNsMenus();
     });
     nsGroupMenu.appendChild(b);
   };
   add("", "Ungrouped");
-  for (const g of groups) add(g.id, g.name);
+  for (const g of nsGroups()) add(g.id, g.name);
+  if (nsTarget) return;
   const sep = document.createElement("div");
   sep.className = "ns-menu-sep";
   nsGroupMenu.appendChild(sep);
@@ -5127,8 +5294,14 @@ function buildNsGroupMenu() {
   nsGroupMenu.appendChild(create);
 }
 
-function openNewSession(presetGroupId = null) {
-  const g = presetGroupId && groups.find((x) => x.id === presetGroupId);
+function openNewSession(presetGroupId = null, target = null) {
+  nsTarget = target;
+  const settings = nsSettings();
+  const g = presetGroupId && nsGroups().find((x) => x.id === presetGroupId);
+  newModalTitle.textContent = target
+    ? `New session on ${target.place}`
+    : "New session";
+  nsIncognito.closest("label").hidden = !!target;
   newSessionGroup = presetGroupId || "";
   newSessionCwd = (g && g.dir) || settings.defaultCwd || "";
   // A group's model can be explicitly "Default" (""), which must still win over
@@ -5149,15 +5322,16 @@ function openNewSession(presetGroupId = null) {
   nsSessionsLoaded = false;
   nsExistingFilter.value = "";
   renderNsExisting();
-  invoke("list_sessions", { profileId: PROFILE_ID })
-    .then((items) => {
-      nsSessions = items;
-    })
-    .catch(() => {})
-    .finally(() => {
-      nsSessionsLoaded = true;
-      renderNsExisting();
-    });
+  if (!target)
+    invoke("list_sessions", { profileId: PROFILE_ID })
+      .then((items) => {
+        nsSessions = items;
+      })
+      .catch(() => {})
+      .finally(() => {
+        nsSessionsLoaded = true;
+        renderNsExisting();
+      });
   newModal.hidden = false;
   nsName.focus();
 }
@@ -5172,6 +5346,7 @@ async function createFromModal() {
     toggleNsMenu(nsCwdMenu, buildCwdMenu); // nudge the user to pick a directory
     return;
   }
+  if (nsTarget) return createOnMachine(nsTarget);
   const cwd = newSessionCwd;
   const groupId = newSessionGroup || null;
   const group = groupId && groups.find((x) => x.id === groupId);
@@ -6047,8 +6222,12 @@ function requestWake(id, onConfirm) {
   const s = sessions.get(id);
   if (!s) return;
   pendingWakeId = id;
-  pendingWakeAction = onConfirm || (() => setActive(id));
-  wakeMsg.textContent = `“${s.name}” was suspended to free memory. Resuming starts claude again and replays the conversation.`;
+  confirmWake(s.name, onConfirm || (() => setActive(id)));
+}
+
+function confirmWake(name, action) {
+  pendingWakeAction = action;
+  wakeMsg.textContent = `“${name}” was suspended to free memory. Resuming starts claude again and replays the conversation.`;
   wakeModal.hidden = false;
 }
 

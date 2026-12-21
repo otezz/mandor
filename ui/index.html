@@ -431,7 +431,7 @@
       <div class="modal-backdrop" id="new-backdrop"></div>
       <div class="modal-box modal-form">
         <div class="modal-header">
-          <span>New session</span>
+          <span id="new-title">New session</span>
           <button
             id="new-close"
             class="modal-close"
@@ -601,51 +601,6 @@
           </button>
           <button id="wake-confirm" class="btn-primary" type="button">
             Resume
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <div id="rns-modal" class="modal modal-center" hidden>
-      <div class="modal-backdrop" id="rns-backdrop"></div>
-      <div class="modal-box modal-form">
-        <div class="modal-header">
-          <span id="rns-title">New session</span>
-        </div>
-        <div class="ns-fields">
-          <label class="field">
-            <span class="field-k">Folder</span>
-            <div class="ns-name-row">
-              <input
-                id="rns-cwd"
-                class="ns-input"
-                type="text"
-                spellcheck="false"
-                placeholder="A folder on that machine"
-              />
-              <button id="rns-browse" class="btn-secondary" type="button">
-                Browse…
-              </button>
-            </div>
-          </label>
-          <label class="field">
-            <span class="field-k">Name</span>
-            <input
-              id="rns-name"
-              class="ns-input"
-              type="text"
-              spellcheck="false"
-              placeholder="folder name"
-            />
-          </label>
-          <div id="rns-err" class="set-theme-err" hidden></div>
-        </div>
-        <div class="modal-actions">
-          <button id="rns-cancel" class="btn-secondary" type="button">
-            Cancel
-          </button>
-          <button id="rns-create" class="btn-primary" type="button">
-            Create
           </button>
         </div>
       </div>

@@ -494,7 +494,7 @@ describe("groups and rows", () => {
     }
   });
 
-  test("a machine's headers offer a new session there; local profiles don't", async () => {
+  test("every header asks for its menu, saying what kind it is", async () => {
     remoteProfiles = [{ id: "work", name: "Work" }];
     view.setLocalProfiles([{ id: "things", name: "Things" }]);
     view.onLink({ machine: "m1", connected: true });
@@ -505,13 +505,39 @@ describe("groups and rows", () => {
         new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
       );
     menu(box.querySelector(".machine-header"));
-    menu(box.querySelector('.machine-group[data-group="g1"]'));
+    menu(
+      box.querySelector('.machine-group[data-machine="m1"][data-group="g1"]'),
+    );
+    menu(box.querySelector('.machine-group[data-machine="m1"][data-group=""]'));
     menu(box.querySelector(".profile-header.nested"));
     menu(box.querySelector(".profile-header:not(.nested)"));
     expect(headerMenus).toEqual([
-      { machine: "m1", profileId: null, groupId: null },
-      { machine: "m1", profileId: null, groupId: "g1" },
-      { machine: "m1", profileId: "work", groupId: null },
+      { machine: "m1", profileId: null, groupId: null, kind: "machine" },
+      { machine: "m1", profileId: null, groupId: "g1", kind: "group" },
+      { machine: "m1", profileId: null, groupId: null, kind: "ungrouped" },
+      { machine: "m1", profileId: "work", groupId: null, kind: "profile" },
+      { machine: LOCAL, profileId: "things", groupId: null, kind: "profile" },
     ]);
+  });
+
+  test("double-clicking a name asks to rename it, not to open it", async () => {
+    view.onLink({ machine: "m1", connected: true });
+    await Bun.sleep(0);
+    const name = rendered().box.querySelector('[data-id="s1"] .s-name');
+    name.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(acts).toEqual([["rename", "m1", "s1", null]]);
+  });
+
+  test("a click inside a name being renamed doesn't open the session", async () => {
+    view.onLink({ machine: "m1", connected: true });
+    await Bun.sleep(0);
+    const row = rendered().box.querySelector('[data-id="s1"]');
+    const name = row.querySelector(".s-name");
+    name.contentEditable = "true";
+    name.click();
+    expect(opened).toEqual([]);
+    name.contentEditable = "false";
+    row.click();
+    expect(opened).toEqual([["m1", "s1", null]]);
   });
 });

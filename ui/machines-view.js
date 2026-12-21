@@ -134,6 +134,7 @@ export class MachineSections {
     const place = m.local ? p.name : p.id ? `${m.name} · ${p.name}` : m.name;
     return {
       ...s,
+      foreign: true,
       machine: m.local ? null : m.id,
       machineName: m.local ? null : m.name,
       profileId: p.id ?? null,
@@ -270,7 +271,7 @@ export class MachineSections {
             collapsed,
             !m.local,
           );
-          this.onHeaderMenu(header, m, p.id, null);
+          this.onHeaderMenu(header, m, p.id, null, "profile");
           frag.append(header);
           if (collapsed) return;
         }
@@ -292,20 +293,28 @@ export class MachineSections {
   groupLabel(m, p, group, key, count, collapsed) {
     const header = document.createElement("div");
     header.className = "group-header machine-group";
+    header.dataset.machine = m.id;
+    header.dataset.profile = p.id ?? "";
     header.dataset.group = group?.id ?? "";
     this.fillHeader(header, group?.name ?? "Ungrouped", count, collapsed);
     header.addEventListener("click", () => this.toggle(key));
-    this.onHeaderMenu(header, m, p.id ?? null, group?.id ?? null);
+    this.onHeaderMenu(
+      header,
+      m,
+      p.id ?? null,
+      group?.id ?? null,
+      group ? "group" : "ungrouped",
+    );
     return header;
   }
 
-  // A machine's headers offer a new session there.
-  onHeaderMenu(el, m, profileId, groupId) {
-    if (m.local) return;
+  // Headers get the menus the window's own headers have; `kind` is
+  // "machine", "profile", "group" or "ungrouped".
+  onHeaderMenu(el, m, profileId, groupId, kind) {
     el.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      this.headerMenu?.(e, { machine: m.id, profileId, groupId });
+      this.headerMenu?.(e, { machine: m.id, profileId, groupId, kind });
     });
   }
 
@@ -321,7 +330,7 @@ export class MachineSections {
     if (m.error) header.title = m.error;
     this.fillHeader(header, m.name, count, collapsed, state);
     header.addEventListener("click", () => this.toggle(m.id));
-    this.onHeaderMenu(header, m, null, null);
+    this.onHeaderMenu(header, m, null, null, "machine");
     return header;
   }
 
@@ -405,6 +414,10 @@ export class MachineSections {
     const text = span("s-text", "");
     text.append(name, sub);
     row.append(text);
+    name.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      this.act?.("rename", m.id, s.id, profile);
+    });
     const button = (className, textContent, title, action) => {
       const b = span(className, textContent, title);
       b.addEventListener("click", (e) => {
@@ -423,7 +436,9 @@ export class MachineSections {
         ),
       );
     row.append(button("s-close", "✕", "Close session", "close"));
-    row.addEventListener("click", () => this.open(m.id, s.id, profile));
+    row.addEventListener("click", () => {
+      if (!name.isContentEditable) this.open(m.id, s.id, profile);
+    });
     row.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       e.stopPropagation();
