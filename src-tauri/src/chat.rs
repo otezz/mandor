@@ -29,6 +29,8 @@ use crate::pty::{LiveSession, PtyState};
 use crate::runtime::{RuntimeHandle, SessionRuntime, Status};
 
 const FLUSH_INTERVAL: Duration = Duration::from_millis(40);
+// Long enough for MCP servers to finish connecting after claude starts.
+const MCP_CHECK_AFTER: Duration = Duration::from_secs(10);
 const FLUSH_EVENTS: usize = 256;
 const LOG_CAP: usize = 5000;
 const HISTORY_CAP: usize = 600;
@@ -105,6 +107,10 @@ struct Shared {
     mode_requests: HashMap<String, String>,
     // The user stopped the running turn, so its end is no news to them.
     interrupted: bool,
+    // MCP servers this process was already asked to reconnect, and the ids of
+    // those requests, whose replies clients don't need.
+    mcp_retried: HashSet<String>,
+    mcp_retry_requests: HashSet<String>,
 }
 
 type Sessions = Arc<Mutex<HashMap<String, ChatSession>>>;
@@ -898,6 +904,56 @@ fn mode_change(sh: &mut Shared, ev: &Value) -> Option<String> {
     offered_mode(mode).map(str::to_string)
 }
 
+fn mcp_status_request() -> Value {
+    let request_id = format!("mandor_{}", &crate::mcp::new_key()[..12]);
+    json!({"type": "control_request", "request_id": request_id,
+           "request": {"subtype": "mcp_status"}})
+}
+
+/// Reconnect requests for servers an init or mcp_status reports as needing a
+/// login, once each per process. A chat session can come up that way while
+/// the saved login still works (seen when several resume at once), and a
+/// reconnect then connects it. claude.ai connectors sign in on claude.ai.
+fn mcp_retries(sh: &mut Shared, ev: &Value) -> Vec<Value> {
+    let servers = match ev.get("type").and_then(Value::as_str) {
+        Some("system") if ev.get("subtype").and_then(Value::as_str) == Some("init") => {
+            ev.get("mcp_servers")
+        }
+        Some("control_response") => ev.pointer("/response/response/mcpServers"),
+        _ => None,
+    };
+    let Some(servers) = servers.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut requests = Vec::new();
+    for s in servers {
+        let Some(name) = s.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        if s.get("status").and_then(Value::as_str) != Some("needs-auth")
+            || name.starts_with("claude.ai ")
+            || s.get("scope").and_then(Value::as_str) == Some("claudeai")
+            || !sh.mcp_retried.insert(name.to_string())
+        {
+            continue;
+        }
+        let request_id = format!("mandor_retry_{}", &crate::mcp::new_key()[..12]);
+        sh.mcp_retry_requests.insert(request_id.clone());
+        requests.push(json!({"type": "control_request", "request_id": request_id,
+            "request": {"subtype": "mcp_reconnect", "serverName": name}}));
+    }
+    requests
+}
+
+/// Whether an event answers one of mcp_retries' requests.
+fn mcp_retry_reply(sh: &mut Shared, ev: &Value) -> bool {
+    ev.get("type").and_then(Value::as_str) == Some("control_response")
+        && ev
+            .pointer("/response/request_id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| sh.mcp_retry_requests.remove(id))
+}
+
 /// The mode saved with a session, if any.
 fn saved_mode(app: &AppHandle, profile: Option<&str>, id: &str) -> Option<String> {
     let store = crate::store::read(&app.state(), profile.unwrap_or(""));
@@ -1072,7 +1128,7 @@ pub fn open_chat_now(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("could not start claude: {e}"))?;
-    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+    let stdin = Arc::new(Mutex::new(child.stdin.take().ok_or("no stdin")?));
     let stdout = child.stdout.take().ok_or("no stdout")?;
     let stderr = child.stderr.take().ok_or("no stderr")?;
 
@@ -1114,6 +1170,7 @@ pub fn open_chat_now(
     let batch_shared = shared.clone();
     let batch_exited = state.exited.clone();
     let batch_profile = profile_id.clone();
+    let batch_stdin = stdin.clone();
     std::thread::spawn(move || {
         loop {
             let first = match rx.recv() {
@@ -1140,11 +1197,18 @@ pub fn open_chat_now(
                 .cloned();
             let mut done = None;
             let mut mode = None;
+            let mut retries = Vec::new();
+            let mut refresh_mcp = false;
             let mut events = Vec::with_capacity(pending.len());
             if let Ok(mut sh) = batch_shared.lock() {
                 sh.last_active = Some(Instant::now());
                 let needs_you = pending.iter().any(needs_you);
                 for ev in pending {
+                    if mcp_retry_reply(&mut sh, &ev) {
+                        refresh_mcp = true;
+                        continue;
+                    }
+                    retries.extend(mcp_retries(&mut sh, &ev));
                     if let Some(m) = mode_change(&mut sh, &ev) {
                         mode = Some(m);
                     }
@@ -1186,6 +1250,12 @@ pub fn open_chat_now(
             if let Some(mode) = mode {
                 remember_mode(&batch_app, batch_profile.as_deref(), &batch_id, &mode);
             }
+            for request in retries {
+                let _ = write_to(&batch_stdin, &request);
+            }
+            if refresh_mcp {
+                let _ = write_to(&batch_stdin, &mcp_status_request());
+            }
             if disconnected {
                 break;
             }
@@ -1201,11 +1271,18 @@ pub fn open_chat_now(
         let _ = batch_app.emit("chat-exit", ChatExit { id: batch_id });
     });
 
-    write_line(
-        &mut stdin,
+    write_to(
+        &stdin,
         &json!({"type": "control_request", "request_id": INIT_REQUEST_ID,
                 "request": {"subtype": "initialize"}}),
     )?;
+    // claude reports MCP servers only with a turn's init; ask once they have
+    // had time to connect, so a stale login is retried before the first turn.
+    let status_stdin = stdin.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(MCP_CHECK_AFTER);
+        let _ = write_to(&status_stdin, &mcp_status_request());
+    });
 
     if let Ok(mut exited) = state.exited.lock() {
         exited.remove(&id);
@@ -1215,7 +1292,7 @@ pub fn open_chat_now(
         ChatSession {
             cwd,
             child,
-            stdin: Arc::new(Mutex::new(stdin)),
+            stdin,
             profile_id,
             mcp_key,
             started_at_ms: now_ms(),
@@ -2136,6 +2213,36 @@ mod tests {
             None,
             "only the modes the chat view offers"
         );
+    }
+
+    #[test]
+    fn a_server_needing_a_login_is_retried_once_and_its_reply_dropped() {
+        let mut sh = Shared::default();
+        let servers = json!([
+            {"name": "atlassian", "status": "needs-auth", "scope": "project"},
+            {"name": "claude.ai Mail", "status": "needs-auth", "scope": "claudeai"},
+            {"name": "sentry", "status": "connected"},
+            {"name": "off", "status": "disabled"}
+        ]);
+        let init = json!({"type": "system", "subtype": "init", "mcp_servers": servers});
+        let retries = mcp_retries(&mut sh, &init);
+        assert_eq!(retries.len(), 1);
+        assert_eq!(
+            retries[0]["request"],
+            json!({"subtype": "mcp_reconnect", "serverName": "atlassian"})
+        );
+        let status = json!({"type": "control_response", "response": {
+            "subtype": "success", "request_id": "mandor_x",
+            "response": {"mcpServers": servers}}});
+        assert!(mcp_retries(&mut sh, &status).is_empty());
+        assert!(!mcp_retry_reply(&mut sh, &status));
+
+        let id = retries[0]["request_id"].as_str().unwrap();
+        let reply = json!({"type": "control_response",
+            "response": {"subtype": "error", "request_id": id, "error": "x"}});
+        assert!(mcp_retry_reply(&mut sh, &reply));
+        assert!(!mcp_retry_reply(&mut sh, &reply));
+        assert!(mcp_retries(&mut sh, &json!({"type": "assistant"})).is_empty());
     }
 
     #[test]
