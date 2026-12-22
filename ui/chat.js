@@ -1615,9 +1615,12 @@ export class ChatView {
 
   // `images`: a preview data URL per attached image, or null when there is
   // none to show (images from the transcript aren't kept).
-  userMessage(text, images = []) {
+  userMessage(
+    text,
+    images = [],
+    peer = images.length ? null : peerMessage(text),
+  ) {
     const msg = h("div", "chat-msg user");
-    const peer = images.length ? null : peerMessage(text);
     if (peer) {
       msg.classList.add("peer");
       msg.append(peerBubble(peer));
@@ -1873,6 +1876,12 @@ export class ChatView {
         }
         return msg;
       }
+      // From claude's own SendMessage tool; Mandor's arrive as mandor_user.
+      case "mandor_peer":
+        return this.userMessage(`Message from ${ev.from}:\n${ev.text}`, [], {
+          from: ev.from,
+          body: ev.text,
+        });
       case "mandor_delivered":
         for (const id of ev.ids || [])
           this.log

@@ -432,6 +432,34 @@ fn trim_event(mut ev: Value) -> Value {
     ev
 }
 
+/// A message another claude session sent with claude's own SendMessage tool, as
+/// the `mandor_peer` event the chat view draws. claude marks it as its own text:
+/// a user entry when it starts a turn, a `queued_command` attachment in the
+/// transcript when it arrives during one.
+fn peer_event(ev: &Value) -> Option<Value> {
+    // The `result` of a turn such a message started names the sender too.
+    let origin = match str_at(ev, "/type") {
+        "user" => ev.get("origin")?,
+        "attachment" => ev.pointer("/attachment/origin")?,
+        _ => return None,
+    };
+    // Subagents report back the same way, but from a bare agent id instead of
+    // a session address (`uds:…`, `bridge:…`).
+    if str_at(origin, "/kind") != "peer" || !str_at(origin, "/from").contains(':') {
+        return None;
+    }
+    let text = origin.get("body")?.as_str()?;
+    let from = match str_at(origin, "/name") {
+        "" => "another session",
+        name => name,
+    };
+    let mut peer = json!({"type": "mandor_peer", "from": from, "text": text});
+    if let Some(ts) = ev.get("timestamp").filter(|t| t.is_string()) {
+        peer["timestamp"] = ts.clone();
+    }
+    Some(peer)
+}
+
 /// Conversation entries (user/assistant) of a transcript, read up to `until`
 /// bytes and capped to the newest `HISTORY_CAP`.
 fn read_history(path: &Path, until: Option<u64>) -> Vec<Value> {
@@ -450,23 +478,26 @@ fn read_history(path: &Path, until: Option<u64>) -> Vec<Value> {
         let Ok(entry) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
-        let kind = entry.get("type").and_then(Value::as_str);
-        if !matches!(kind, Some("user") | Some("assistant")) {
-            continue;
-        }
         if entry.get("isSidechain").and_then(Value::as_bool) == Some(true) {
             continue;
         }
-        let mut slim = json!({ "type": kind, "message": entry.get("message") });
-        if let Some(ts) = entry.get("timestamp").filter(|t| t.is_string()) {
-            slim["timestamp"] = ts.clone();
-        }
-        for flag in ["isMeta", "isCompactSummary"] {
-            if entry.get(flag).and_then(Value::as_bool) == Some(true) {
-                slim[flag] = json!(true);
+        let kind = entry.get("type").and_then(Value::as_str);
+        if let Some(peer) = peer_event(&entry) {
+            out.push_back(peer);
+        } else if matches!(kind, Some("user") | Some("assistant")) {
+            let mut slim = json!({ "type": kind, "message": entry.get("message") });
+            if let Some(ts) = entry.get("timestamp").filter(|t| t.is_string()) {
+                slim["timestamp"] = ts.clone();
             }
+            for flag in ["isMeta", "isCompactSummary"] {
+                if entry.get(flag).and_then(Value::as_bool) == Some(true) {
+                    slim[flag] = json!(true);
+                }
+            }
+            out.push_back(trim_event(slim));
+        } else {
+            continue;
         }
-        out.push_back(trim_event(slim));
         if out.len() > HISTORY_CAP {
             out.pop_front();
         }
@@ -731,6 +762,11 @@ fn event_text(ev: &Value) -> Option<String> {
             parts.push(str_at(ev, "/text"));
             format!("> {}", parts.join(" ").trim_end())
         }
+        "mandor_peer" => format!(
+            "> Message from {}:\n{}",
+            str_at(ev, "/from"),
+            str_at(ev, "/text")
+        ),
         "mandor_bash" => format!("> ! {}", str_at(ev, "/command")),
         "mandor_bash_output" => [str_at(ev, "/stdout"), str_at(ev, "/stderr")]
             .iter()
@@ -1215,8 +1251,9 @@ pub fn open_chat_now(
                     let ev = trim_event(ev);
                     forget_withdrawn(&mut sh, &ev);
                     let delivered = take_delivered(&mut sh, &ev);
-                    // The echo only says "taken in"; the message is already shown.
-                    let shown = (!is_echo(&ev)).then_some(ev);
+                    // The echo only says "taken in"; the message is already
+                    // shown, unless another session sent it.
+                    let shown = peer_event(&ev).or_else(|| (!is_echo(&ev)).then_some(ev));
                     for mut ev in shown.into_iter().chain(delivered) {
                         if observe(&mut sh, &ev) {
                             push_log(&mut sh, &mut ev);
@@ -3044,6 +3081,7 @@ mod tests {
             json!({"type": "control_request", "request": {"subtype": "can_use_tool",
                 "tool_name": "Bash", "input": {"command": "cargo test\nmore"}}}),
             json!({"type": "mandor_resolved", "behavior": "allow"}),
+            json!({"type": "mandor_peer", "from": "lead", "text": "merged\nmore"}),
             json!({"type": "mandor_bash", "command": "ls"}),
             json!({"type": "mandor_bash_output", "stdout": "a\nb\n", "stderr": ""}),
             json!({"type": "result", "subtype": "success", "result": "done"}),
@@ -3059,6 +3097,10 @@ mod tests {
             "Permission request: [Bash] cargo test",
             "",
             "Allowed",
+            "",
+            "> Message from lead:",
+            "merged",
+            "more",
             "",
             "> ! ls",
             "",
@@ -3253,6 +3295,57 @@ mod tests {
         let early = read_history(&path, Some(before_later));
         assert_eq!(early.len(), 3);
         assert!(read_history(&path, Some(0)).is_empty());
+    }
+
+    #[test]
+    fn messages_from_other_sessions_become_peer_events() {
+        let origin = |from: &str| json!({"kind": "peer", "from": from, "name": "lead", "body": "merged\nmore"});
+        let card = json!({"type": "mandor_peer", "from": "lead", "text": "merged\nmore"});
+
+        // Live, both when idle and during a turn.
+        let live = json!({"type": "user", "isReplay": true, "isSynthetic": true,
+            "message": {"content": "<cross-session-message>"}, "origin": origin("uds:/run/a.sock")});
+        assert_eq!(peer_event(&live), Some(card.clone()));
+
+        let result = json!({"type": "result", "subtype": "success",
+            "origin": origin("uds:/run/a.sock")});
+        assert_eq!(peer_event(&result), None);
+
+        let mut unnamed = live.clone();
+        unnamed["origin"].as_object_mut().unwrap().remove("name");
+        assert_eq!(peer_event(&unnamed).unwrap()["from"], "another session");
+
+        let started_turn = json!({"type": "user", "isMeta": true,
+            "timestamp": "2026-11-30T09:15:00.000Z",
+            "message": {"content": "wrapped"}, "origin": origin("bridge:session_1")});
+        let queued = |from: &str| {
+            json!({"type": "attachment",
+                "attachment": {"type": "queued_command", "prompt": "p", "origin": origin(from)}})
+        };
+        let subagent = json!({"type": "user", "isMeta": true,
+            "message": {"content": "report"}, "origin": origin("a252a7f1")});
+        let typed = json!({"type": "user", "origin": {"kind": "human"},
+            "message": {"content": "hi"}});
+        let other = json!({"type": "attachment", "attachment": {"type": "file"}});
+        let path = transcript(
+            "peers.jsonl",
+            &[
+                started_turn,
+                queued("uds:/run/a.sock"),
+                queued("a252a7f1"),
+                subagent,
+                typed,
+                other,
+            ],
+        );
+        let all = read_history(&path, None);
+        let mut dated = card.clone();
+        dated["timestamp"] = json!("2026-11-30T09:15:00.000Z");
+        assert_eq!(all.len(), 4);
+        assert_eq!(all[0], dated);
+        assert_eq!(all[1], card);
+        assert_eq!(all[2]["isMeta"], true);
+        assert_eq!(all[3]["message"]["content"], "hi");
     }
 
     #[test]

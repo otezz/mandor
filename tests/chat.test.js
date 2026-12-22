@@ -467,6 +467,22 @@ describe("ChatView", () => {
     expect(log().querySelectorAll("details.chat-peer").length).toBe(2);
   });
 
+  test("a message from claude's own SendMessage tool shows the same card", () => {
+    const ev = { type: "mandor_peer", from: "lead", text: "Merged.\nMore." };
+    view.applyEvents([{ ...ev, seq: 1, at: Date.now() }]);
+    const card = log().querySelector(".chat-msg.user.peer details.chat-peer");
+    expect(card.open).toBe(false);
+    expect(card.querySelector(".chat-peer-from").textContent).toBe("lead");
+    expect(card.querySelector(".chat-peer-preview").textContent).toBe(
+      "Merged.",
+    );
+    expect(card.querySelector(".chat-bubble-text").textContent).toBe(
+      "Merged.\nMore.",
+    );
+    expect(card.closest(".chat-msg").dataset.time).toBeTruthy();
+    expect(view.text()).toContain("> Message from lead:\nMerged.\nMore.");
+  });
+
   test("an ordinary message keeps its plain bubble", () => {
     view.applyEvents([{ type: "mandor_user", text: "hello", seq: 1 }]);
     const msg = log().querySelector(".chat-msg.user");
