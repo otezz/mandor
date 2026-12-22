@@ -151,6 +151,39 @@ describe("machine sections", () => {
     expect(row.classList.contains("working")).toBe(true);
   });
 
+  test("a prompt turns the row red, and answering it clears it", async () => {
+    view.onLink({ machine: "m1", connected: true });
+    await Bun.sleep(0);
+    const row = () => rendered().box.querySelector('[data-id="s1"]');
+    const status = (payload) =>
+      view.onEvent({ machine: "m1", event: "session-status", payload });
+    status({ id: "s1", status: "needs-attention", waiting: true });
+    expect(row().classList.contains("asking")).toBe(true);
+    expect(row().textContent).toContain("Waiting for you");
+    // Only `waiting` changes when the answer goes in first.
+    status({ id: "s1", status: "needs-attention", waiting: false });
+    expect(row().classList.contains("asking")).toBe(false);
+    expect(row().classList.contains("has-attention")).toBe(true);
+  });
+
+  test("a machine that sends no waiting flag keeps the listed one", async () => {
+    view.onLink({ machine: "m1", connected: true });
+    await Bun.sleep(0);
+    const row = () => rendered().box.querySelector('[data-id="s1"]');
+    view.onEvent({
+      machine: "m1",
+      event: "session-status",
+      payload: { id: "s1", status: "needs-attention", waiting: true },
+    });
+    expect(row().classList.contains("asking")).toBe(true);
+    view.onEvent({
+      machine: "m1",
+      event: "session-status",
+      payload: { id: "s1", status: "working" },
+    });
+    expect(row().classList.contains("asking")).toBe(true);
+  });
+
   test("list-changing events read the list again, once", async () => {
     view.onLink({ machine: "m1", connected: true });
     await Bun.sleep(0);

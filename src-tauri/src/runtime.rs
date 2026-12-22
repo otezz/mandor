@@ -275,8 +275,13 @@ impl SessionRuntime for PtyRuntime {
     }
 
     /// One of claude's prompts is on screen: they all offer "Esc to cancel".
+    /// Only the screen is scanned, never the scrollback: a prompt is always on
+    /// it, and this runs for every live session on the status tick.
     fn waiting(&mut self) -> bool {
-        self.text(25).contains("Esc to cancel")
+        let screen = self.parser.screen_mut();
+        screen.set_scrollback(0);
+        let cols = screen.size().1.get();
+        screen.rows(0, cols).any(|l| l.contains("Esc to cancel"))
     }
 }
 
@@ -294,14 +299,17 @@ pub fn ack_attention(app: AppHandle, id: String) {
 
 const STATUS_TICK: Duration = Duration::from_millis(250);
 
-/// The status last published for each live session.
+/// The status and waiting flag last published for each live session.
 #[derive(Default)]
-pub struct Published(Mutex<HashMap<String, Status>>);
+pub struct Published(Mutex<HashMap<String, (Status, bool)>>);
 
 #[derive(Clone, Serialize)]
 struct SessionStatus {
     id: String,
     status: Status,
+    /// Blocked on a prompt the user must answer. Clients that don't own the
+    /// session (another machine's sidebar) have no other way to know.
+    waiting: bool,
 }
 
 pub fn spawn_status_ticker(app: AppHandle) {
@@ -317,30 +325,40 @@ pub fn publish(app: &AppHandle) {
     let now = Instant::now();
     let mut runtimes = app.state::<crate::pty::PtyState>().runtimes();
     runtimes.extend(app.state::<crate::chat::ChatState>().runtimes());
-    let current: Vec<(String, Status)> = runtimes
+    let current: Vec<(String, (Status, bool))> = runtimes
         .into_iter()
-        .filter_map(|(id, rt)| Some((id, rt.lock().ok()?.status(now))))
+        .filter_map(|(id, rt)| {
+            let mut rt = rt.lock().ok()?;
+            Some((id, (rt.status(now), rt.waiting())))
+        })
         .collect();
     let changes = match app.state::<Published>().0.lock() {
         Ok(mut published) => changed(&mut published, current),
         Err(_) => return,
     };
-    for (id, status) in changes {
-        let _ = app.emit("session-status", SessionStatus { id, status });
+    for (id, (status, waiting)) in changes {
+        let _ = app.emit(
+            "session-status",
+            SessionStatus {
+                id,
+                status,
+                waiting,
+            },
+        );
     }
 }
 
 /// Record `current` as published, returning what is new or changed. Sessions
 /// no longer live are forgotten.
 fn changed(
-    published: &mut HashMap<String, Status>,
-    current: Vec<(String, Status)>,
-) -> Vec<(String, Status)> {
+    published: &mut HashMap<String, (Status, bool)>,
+    current: Vec<(String, (Status, bool))>,
+) -> Vec<(String, (Status, bool))> {
     let live: std::collections::HashSet<&str> = current.iter().map(|(id, _)| id.as_str()).collect();
     published.retain(|id, _| live.contains(id.as_str()));
     current
         .into_iter()
-        .filter(|(id, status)| published.insert(id.clone(), *status) != Some(*status))
+        .filter(|(id, state)| published.insert(id.clone(), *state) != Some(*state))
         .collect()
 }
 
@@ -539,7 +557,7 @@ mod tests {
         let mut published = HashMap::new();
         let all = |v: &[(&str, Status)]| {
             v.iter()
-                .map(|(i, s)| (i.to_string(), *s))
+                .map(|(i, s)| (i.to_string(), (*s, false)))
                 .collect::<Vec<_>>()
         };
         let first = changed(
@@ -569,5 +587,31 @@ mod tests {
             ),
             all(&[("b", Status::Working)])
         );
+        // A prompt coming up changes nothing but `waiting`, and still goes out.
+        assert_eq!(
+            changed(
+                &mut published,
+                vec![
+                    ("a".into(), (Status::NeedsAttention, true)),
+                    ("b".into(), (Status::Working, false)),
+                ]
+            ),
+            vec![("a".to_string(), (Status::NeedsAttention, true))]
+        );
+    }
+
+    #[test]
+    fn a_prompt_on_screen_counts_as_waiting() {
+        let t0 = Instant::now();
+        let mut rt = PtyRuntime::new(120, 40, None);
+        assert!(!rt.waiting());
+        replay(&mut rt, PERMISSION, t0);
+        assert!(rt.waiting());
+        // Scrolled back, the prompt is still what the session shows.
+        rt.parser.screen_mut().set_scrollback(5);
+        assert!(rt.waiting());
+        // A screen without a prompt isn't waiting, even with one in scrollback.
+        rt.feed(&[b'\n'; 60], t0);
+        assert!(!rt.waiting());
     }
 }

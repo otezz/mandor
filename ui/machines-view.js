@@ -166,13 +166,17 @@ export class MachineSections {
     if (!m || (m.local && !m.extra.length)) return;
     if (event === "session-status") {
       let found = false;
+      // Older machines send no `waiting`; theirs stays as session_list left it.
+      const waiting = payload?.waiting;
       for (const p of m.profiles) {
         const s = p.sessions.find((x) => x.id === payload?.id);
-        if (s && s.status !== payload.status) {
-          s.status = payload.status;
-          s.live = true;
-          found = true;
-        }
+        if (!s) continue;
+        const asks = typeof waiting === "boolean" && !!s.waiting !== waiting;
+        if (s.status === payload.status && !asks) continue;
+        s.status = payload.status;
+        if (typeof waiting === "boolean") s.waiting = waiting;
+        s.live = true;
+        found = true;
       }
       if (found) this.changed();
       return;
