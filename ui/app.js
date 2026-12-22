@@ -3330,6 +3330,16 @@ function groupAsking(groupId) {
   );
 }
 
+// Sessions on another machine or profile that want you: the ones on a prompt
+// first, as the window's own are listed.
+function remoteAttention() {
+  const all = machineSections?.all() ?? [];
+  return [
+    ...all.filter((s) => s.waiting),
+    ...all.filter((s) => !s.waiting && s.status === "needs-attention"),
+  ];
+}
+
 function buildAttentionMenu() {
   attentionMenu.replaceChildren();
   const ids = sessionOrder.filter((id) => sessions.get(id)?.attention);
@@ -3345,12 +3355,29 @@ function buildAttentionMenu() {
     });
     attentionMenu.appendChild(b);
   }
+  for (const s of remoteAttention()) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = `${s.name} · ${s.waiting ? "Waiting for you · " : ""}${s.place}`;
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      attentionMenu.hidden = true;
+      openRemote(s.machine ?? LOCAL, s.id, s.profileId);
+    });
+    attentionMenu.appendChild(b);
+  }
 }
 
 function updateAttentionIndicator() {
   if (POPOUT) return;
-  const asking = [...sessions.values()].filter(isAsking).length;
-  const any = asking > 0 || [...sessions.values()].some((x) => x.attention);
+  const remote = machineSections?.all() ?? [];
+  const asking =
+    [...sessions.values()].filter(isAsking).length +
+    remote.filter((s) => s.waiting).length;
+  const any =
+    asking > 0 ||
+    [...sessions.values()].some((x) => x.attention) ||
+    remote.some((s) => s.status === "needs-attention");
   attentionDropdown.hidden = !any;
   attentionBtn.classList.toggle("asking", asking > 0);
   attentionBtn.dataset.count = asking;
@@ -7052,7 +7079,10 @@ if (!IS_REMOTE && !POPOUT && PROFILE_ID === null) {
     menu: remoteSessionMenu,
     headerMenu: (e, target) => openContextMenu(e, "machine-header", target),
     act: remoteRowAction,
-    changed: () => renderSessionList(),
+    changed: () => {
+      renderSessionList();
+      updateAttentionIndicator(); // a section's prompts count too
+    },
     storage: localStorage,
   });
   listen("machine-link", ({ payload }) => machineSections.onLink(payload));

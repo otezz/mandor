@@ -130,7 +130,10 @@ export class MachineSections {
     const m = this.entry(machineId);
     const p = m?.profiles.find((x) => (x.id ?? null) === (profileId ?? null));
     const s = p?.sessions.find((x) => x.id === id);
-    if (!s) return null;
+    return s ? this.info(m, p, s) : null;
+  }
+
+  info(m, p, s) {
     const place = m.local ? p.name : p.id ? `${m.name} · ${p.name}` : m.name;
     return {
       ...s,
@@ -141,6 +144,15 @@ export class MachineSections {
       profileName: p.id ? p.name : null,
       place,
     };
+  }
+
+  // Every section's sessions, in sidebar order, as session() describes one.
+  all() {
+    const out = [];
+    for (const m of [this.local, ...this.machines.values()])
+      for (const p of m.profiles)
+        for (const s of p.sessions) out.push(this.info(m, p, s));
+    return out;
   }
 
   // The row shown in the main area, highlighted; null for none.
@@ -259,7 +271,11 @@ export class MachineSections {
       if (!m.local) {
         if (filtering && !total) continue;
         const collapsed = this.collapsed.has(m.id);
-        frag.append(this.header(m, total, collapsed));
+        const header = this.header(m, total, collapsed);
+        // Collapsed, it stands in for the prompts it hides.
+        if (collapsed && shown.flat().some((s) => s.waiting))
+          header.classList.add("asking");
+        frag.append(header);
         if (collapsed) continue;
       }
       m.profiles.forEach((p, i) => {
@@ -276,15 +292,25 @@ export class MachineSections {
             !m.local,
           );
           this.onHeaderMenu(header, m, p.id, null, "profile");
+          if (collapsed && vis.some((s) => s.waiting))
+            header.classList.add("asking");
           frag.append(header);
           if (collapsed) return;
         }
         for (const [group, rows] of byGroup(p.groups, vis)) {
           const key = `g:${m.id}:${p.id ?? ""}:${group?.id ?? ""}`;
           const collapsed = this.collapsed.has(key);
-          frag.append(
-            this.groupLabel(m, p, group, key, rows.length, collapsed),
+          const label = this.groupLabel(
+            m,
+            p,
+            group,
+            key,
+            rows.length,
+            collapsed,
           );
+          if (collapsed && rows.some((s) => s.waiting))
+            label.classList.add("asking");
+          frag.append(label);
           if (!collapsed) for (const s of rows) frag.append(this.row(m, p, s));
         }
       });

@@ -184,6 +184,46 @@ describe("machine sections", () => {
     expect(row().classList.contains("asking")).toBe(true);
   });
 
+  test("all() lists every section's sessions with where they live", async () => {
+    view.onLink({ machine: "m1", connected: true });
+    view.setLocalProfiles([{ id: "work", name: "Things" }]);
+    await Bun.sleep(0);
+    const all = view.all();
+    expect(all.map((s) => [s.id, s.machine, s.profileId, s.place])).toEqual([
+      ["w1", null, "work", "Things"],
+      ["s1", "m1", null, "studio-mac"],
+      ["s2", "m1", null, "studio-mac"],
+    ]);
+    expect(all.every((s) => s.foreign)).toBe(true);
+  });
+
+  test("a collapsed header stands in for a prompt it hides", async () => {
+    view.onLink({ machine: "m1", connected: true });
+    await Bun.sleep(0);
+    const header = () =>
+      rendered().box.querySelector('.machine-header[data-machine="m1"]');
+    const group = () =>
+      rendered().box.querySelector('.machine-group[data-group="g1"]');
+    view.onEvent({
+      machine: "m1",
+      event: "session-status",
+      payload: { id: "s1", status: "needs-attention", waiting: true },
+    });
+    // Open, the row itself carries it.
+    expect(header().classList.contains("asking")).toBe(false);
+    expect(group().classList.contains("asking")).toBe(false);
+    view.toggle("g:m1::g1");
+    expect(group().classList.contains("asking")).toBe(true);
+    view.toggle("m1");
+    expect(header().classList.contains("asking")).toBe(true);
+    view.onEvent({
+      machine: "m1",
+      event: "session-status",
+      payload: { id: "s1", status: "idle", waiting: false },
+    });
+    expect(header().classList.contains("asking")).toBe(false);
+  });
+
   test("list-changing events read the list again, once", async () => {
     view.onLink({ machine: "m1", connected: true });
     await Bun.sleep(0);
