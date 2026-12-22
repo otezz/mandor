@@ -292,9 +292,10 @@ export function messageTime(ms, now = new Date()) {
 // A message another session sent with Mandor's send_message tool (app.js).
 export function peerMessage(text) {
   const m = String(text ?? "").match(
-    /^\[Mandor: message from session "([\s\S]*?)" \(id [^)]*\); reply with send_message\]\n([\s\S]*)$/,
+    /^\[Mandor: message from session "([\s\S]*?)" \(id [^)]*\)(?: on machine "([^\n]*?)")?; reply with send_message(?:, [^\n]*)?\]\n([\s\S]*)$/,
   );
-  return m ? { from: m[1], body: m[2] } : null;
+  if (!m) return null;
+  return { from: m[2] ? `${m[1]} · ${m[2]}` : m[1], body: m[3] };
 }
 
 function peerBubble({ from, body }) {

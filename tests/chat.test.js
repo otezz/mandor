@@ -285,6 +285,23 @@ describe("peerMessage", () => {
     ).toEqual({ from: 'say "hi"', body: "a\nb" });
   });
 
+  test("a sender on another machine is named with it", () => {
+    const from =
+      '[Mandor: message from session "lead" (id a1) on machine "Office PC"';
+    const reply =
+      'reply with send_message, session "a1" and machine "Office PC"';
+    expect(peerMessage(`${from}; ${reply}]\nhi\n[x]\nthere`)).toEqual({
+      from: "lead · Office PC",
+      body: "hi\n[x]\nthere",
+    });
+    // The reply hint when this computer can't reach that machine.
+    expect(
+      peerMessage(
+        `${from}; ${reply} (this machine doesn't have "Office PC" set up yet; ask the user to add it under Settings, Machines)]\nhi`,
+      ),
+    ).toEqual({ from: "lead · Office PC", body: "hi" });
+  });
+
   test("anything else is not a peer message", () => {
     expect(peerMessage("hello")).toBeNull();
     expect(peerMessage("[Mandor: message from session")).toBeNull();
