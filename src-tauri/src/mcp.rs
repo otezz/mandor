@@ -307,6 +307,11 @@ fn tools() -> Value {
             "type": "string",
             "description": "Another computer running Mandor, by name (list_sessions shows them under machines). Omit for this one."
         });
+        // In plan mode claude asks before every tool not marked read-only,
+        // even one the user's settings allow.
+        if t["name"].as_str().is_some_and(|n| READ_TOOLS.contains(&n)) {
+            t["annotations"] = json!({ "readOnlyHint": true });
+        }
     }
     tools
 }
@@ -802,6 +807,20 @@ mod tests {
                 t["name"]
             );
         }
+    }
+
+    #[test]
+    fn only_the_reading_tools_are_marked_read_only() {
+        let tools = tools();
+        let mut marked: Vec<&str> = Vec::new();
+        for t in tools.as_array().unwrap() {
+            if let Some(a) = t.get("annotations") {
+                assert_eq!(a, &json!({ "readOnlyHint": true }));
+                marked.push(t["name"].as_str().unwrap());
+            }
+        }
+        marked.sort();
+        assert_eq!(marked, ["list_sessions", "read_session"]);
     }
 
     #[test]
