@@ -1,5 +1,7 @@
 //! What a user-role text from claude is, the way `ui/chat.js` reads it.
 
+use std::borrow::Cow;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum UserText {
     /// Typed by someone, or a command they ran.
@@ -42,7 +44,36 @@ fn output(text: String) -> UserText {
     }
 }
 
+/// What was pasted into claude's own terminal box, without the tags claude puts around it.
+/// Mandor pastes messages from other sessions there too.
+fn unpasted(t: &str) -> Cow<'_, str> {
+    const TAG: &str = "pasted_content id=\"";
+    if !t.contains(TAG) {
+        return t.into();
+    }
+    let mut plain = String::new();
+    let mut rest = t;
+    while let Some(at) = rest.find(TAG) {
+        let (before, tag) = rest.split_at(at);
+        let Some(end) = tag.find("\">") else { break };
+        let after = &tag[end + 2..];
+        if let Some(before) = before.strip_suffix("</") {
+            plain.push_str(before.strip_suffix('\n').unwrap_or(before));
+            rest = after;
+        } else if let Some(before) = before.strip_suffix('<') {
+            plain.push_str(before);
+            rest = after.strip_prefix('\n').unwrap_or(after);
+        } else {
+            plain.push_str(&rest[..at + TAG.len()]);
+            rest = &rest[at + TAG.len()..];
+        }
+    }
+    plain.push_str(rest);
+    plain.trim_matches('\n').to_owned().into()
+}
+
 pub fn classify(t: &str) -> UserText {
+    let t = &*unpasted(t);
     if t.contains("<local-command-caveat>") {
         return UserText::Hidden;
     }
@@ -69,12 +100,19 @@ pub fn classify(t: &str) -> UserText {
     }
 }
 
-/// A message another session sent with Mandor's `send_message` tool.
+/// A message another session sent with Mandor's `send_message` tool, or the brief it
+/// started this session with.
 fn peer(t: &str) -> Option<(String, String)> {
-    let rest = t.strip_prefix("[Mandor: message from session \"")?;
+    let rest = t.strip_prefix("[Mandor: ")?;
+    let sent = rest.strip_prefix("message from session \"");
+    let made = || rest.strip_prefix("this session was created by session \"");
+    let (rest, mark) = match sent {
+        Some(rest) => (rest, "; reply with send_message"),
+        None => (made()?, ". To report back "),
+    };
     let (head, body) = rest.split_once("]\n")?;
     let (name, about) = head.split_once("\" (id ")?;
-    if !about.contains("; reply with send_message") {
+    if !about.contains(mark) {
         return None;
     }
     let machine = about
@@ -85,7 +123,7 @@ fn peer(t: &str) -> Option<(String, String)> {
         Some(m) => format!("{name}, {m}"),
         None => name.to_owned(),
     };
-    Some((from, body.to_owned()))
+    Some((from, body.trim_start_matches('\n').to_owned()))
 }
 
 pub fn first_line(s: &str) -> &str {
@@ -140,5 +178,30 @@ mod tests {
             UserText::Peer("api, Studio".into(), "hi\nyou".into())
         );
         assert!(matches!(from("api"), UserText::Typed(_)));
+    }
+
+    #[test]
+    fn messages_pasted_into_a_terminal_are_the_same_messages() {
+        let pasted = "\n\n<pasted_content id=\"6d97\">\n[Mandor: message from session \"api\" \
+                      (id 1); reply with send_message]\nhi\nyou\n</pasted_content id=\"6d97\">\n";
+        assert_eq!(
+            classify(pasted),
+            UserText::Peer("api".into(), "hi\nyou".into())
+        );
+        let typed = "look: <pasted_content id=\"1\">\na\n</pasted_content id=\"1\"> ok";
+        assert_eq!(classify(typed), UserText::Typed("look: a ok".into()));
+        let about = "what is pasted_content id=\"1\"> for?";
+        assert_eq!(classify(about), UserText::Typed(about.into()));
+    }
+
+    #[test]
+    fn the_brief_from_the_session_that_made_this_one() {
+        let brief = "[Mandor: this session was created by session \"lead\" (id a). To report \
+                     back or ask it something, use the mandor send_message tool with session \
+                     \"a\".]\n\nDo it.\nNow.";
+        assert_eq!(
+            classify(brief),
+            UserText::Peer("lead".into(), "Do it.\nNow.".into())
+        );
     }
 }

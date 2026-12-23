@@ -209,6 +209,7 @@ function trimBlankLines(s) {
 // What a user-role string from claude is: a typed message, a slash command
 // echo, local command output, or bookkeeping that isn't shown.
 export function classifyUserText(text) {
+  text = unpasted(text);
   const t = String(text ?? "");
   const tag = (name) => {
     const m = t.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`));
@@ -289,10 +290,20 @@ export function messageTime(ms, now = new Date()) {
 
 // Notification text for the first question claude asks in `events`, or null
 // when none of them waits on the user.
-// A message another session sent with Mandor's send_message tool (app.js).
+// What was pasted into claude's own terminal box, without the tags claude puts
+// around it. Mandor pastes messages from other sessions there too.
+export function unpasted(text) {
+  const plain = String(text ?? "")
+    .replace(/<pasted_content id="[^"\n]*">\n?/g, "")
+    .replace(/\n?<\/pasted_content(?: id="[^"\n]*")?>/g, "");
+  return plain === text ? plain : plain.replace(/^\n+|\n+$/g, "");
+}
+
+// A message another session sent with Mandor's send_message tool, or the brief
+// it started this session with (session_tools.rs).
 export function peerMessage(text) {
   const m = String(text ?? "").match(
-    /^\[Mandor: message from session "([\s\S]*?)" \(id [^)]*\)(?: on machine "([^\n]*?)")?; reply with send_message(?:, [^\n]*)?\]\n([\s\S]*)$/,
+    /^\[Mandor: (?:message from|this session was created by) session "([\s\S]*?)" \(id [^)]*\)(?: on machine "([^\n]*?)")?(?:; reply with send_message(?:, [^\n]*)?|\. To report back [^\n]*)\]\n+([\s\S]*)$/,
   );
   if (!m) return null;
   return { from: m[2] ? `${m[1]} · ${m[2]}` : m[1], body: m[3] };

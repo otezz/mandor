@@ -22,6 +22,7 @@ const {
   messageTime,
   matchCommands,
   peerMessage,
+  unpasted,
   questionText,
   quotePaths,
   toolArg,
@@ -302,6 +303,28 @@ describe("peerMessage", () => {
     ).toEqual({ from: "lead · Office PC", body: "hi" });
   });
 
+  test("the brief from the session that created this one is one too", () => {
+    expect(
+      peerMessage(
+        '[Mandor: this session was created by session "lead" (id a). To report back or ask it something, use the mandor send_message tool with session "a".]\n\nDo it.\nNow.',
+      ),
+    ).toEqual({ from: "lead", body: "Do it.\nNow." });
+  });
+
+  test("claude's tags around a paste are left out", () => {
+    const message =
+      '[Mandor: message from session "api" (id 1); reply with send_message]\nhi\nyou';
+    const pasted = `\n\n<pasted_content id="6d97">\n${message}\n</pasted_content id="6d97">\n`;
+    expect(unpasted(pasted)).toBe(message);
+    expect(
+      unpasted('look: <pasted_content id="1">\na\n</pasted_content id="1"> ok'),
+    ).toBe("look: a ok");
+    expect(unpasted("\nplain\n")).toBe("\nplain\n");
+    expect(unpasted("what is <pasted_content>?")).toBe(
+      "what is <pasted_content>?",
+    );
+  });
+
   test("anything else is not a peer message", () => {
     expect(peerMessage("hello")).toBeNull();
     expect(peerMessage("[Mandor: message from session")).toBeNull();
@@ -455,7 +478,7 @@ describe("ChatView", () => {
       "Backend is merged.",
     );
     const body = card.querySelector(".chat-bubble-text").textContent;
-    expect(body).toBe("\nBackend is merged.\nSecond line.");
+    expect(body).toBe("Backend is merged.\nSecond line.");
     expect(body).not.toContain("[Mandor:");
   });
 
