@@ -44,6 +44,8 @@ pub struct Conversation {
     pub running: bool,
     pub location: Location,
     pub at_bottom: bool,
+    /// The row at the top of the view.
+    pub first_row: usize,
     pub answer: Answer,
     /// Rows the user has folded or unfolded, against how they start out.
     toggled: HashSet<String>,
@@ -111,8 +113,8 @@ impl Conversation {
     }
 
     /// Small changes show as soon as their run of tools is unfolded.
-    pub fn diff_open(&self, row: &str, lines: usize) -> bool {
-        self.is_open(row, lines <= SMALL_DIFF)
+    pub fn opens_small(lines: usize) -> bool {
+        lines <= SMALL_DIFF
     }
 
     pub fn image(&self, cache: Option<&ImageCache>, key: &str, data: &str) -> Option<Image> {

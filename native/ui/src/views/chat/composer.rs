@@ -165,7 +165,10 @@ fn asked(ui: &Ui, c: &Conversation, ask: &Ask) -> El {
                 .child(actions.child(answer("Deny", false, Reply::No)))
         }
         AskKind::Plan(plan) => ask_panel(ui, &ask.title, &count, &ask.about)
-            .child(ask_detail(ui, small_prose::<App>(ui, plan)))
+            .child(ask_detail(
+                ui,
+                small_prose::<App>(ui, plan, Seek::default()),
+            ))
             .child(
                 ask_actions()
                     .child(answer("Start", true, Reply::Once))

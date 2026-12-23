@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use mandor_ui::api::{Api, token_from_env};
 use mandor_ui::app::{App, From, Menu, Target};
+use mandor_ui::find::Find;
 use mandor_ui::settings::Section;
 use mandor_ui::{demo, gallery, style, views};
 use rune::{AppSpec, Cx, El, Titlebar};
@@ -41,6 +42,13 @@ const SCENES: &[Scene] = &[
     ("close", |a| {
         replace(a, demo::app());
         a.dialog = Some(demo::close());
+    }),
+    ("find", |a| {
+        replace(a, demo::app());
+        a.find = Some(Find {
+            text: rune::edit::TextEdit::new("the s"),
+            ..Find::default()
+        });
     }),
     ("approval", |a| replace(a, demo::approval())),
     ("zoomed", |a| {

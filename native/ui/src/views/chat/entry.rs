@@ -2,6 +2,7 @@
 
 use rune::{El, Icon, Tx};
 
+use super::find::Marks;
 use crate::app::App;
 use crate::chat::tools::{Detail, Sort, TodoState, sort, summary, tool_label};
 use crate::chat::{Call, CallState, Entry, Kind, Queued, Step, Thought, text};
@@ -12,8 +13,8 @@ use crate::components::*;
 use crate::conversation::Conversation;
 use crate::style::Ui;
 
-pub fn view(app: &App, ui: &Ui, c: &Conversation, e: &Entry) -> El {
-    transcript_row(ui, kind(app, ui, c, e.id, &e.kind, false))
+pub fn view(app: &App, ui: &Ui, c: &Conversation, e: &Entry, m: &Marks) -> El {
+    transcript_row(ui, kind(app, ui, c, e.id, &e.kind, false, m))
 }
 
 /// A message that waits for the turn to end.
@@ -35,11 +36,19 @@ pub fn queued(app: &App, ui: &Ui, c: &Conversation, q: &Queued) -> El {
             )
         }
     };
-    let message = kind(app, ui, c, q.id, &q.kind, true);
+    let message = kind(app, ui, c, q.id, &q.kind, true, &Marks::default());
     transcript_row(ui, stack([message, foot]))
 }
 
-fn kind(app: &App, ui: &Ui, c: &Conversation, id: u64, kind: &Kind, waiting: bool) -> El {
+fn kind(
+    app: &App,
+    ui: &Ui,
+    c: &Conversation,
+    id: u64,
+    kind: &Kind,
+    waiting: bool,
+    m: &Marks,
+) -> El {
     match kind {
         Kind::User { text, images } => {
             let picture = |(i, thumb): (usize, &Option<String>)| {
@@ -50,29 +59,37 @@ fn kind(app: &App, ui: &Ui, c: &Conversation, id: u64, kind: &Kind, waiting: boo
                 thumbnail(ui, image.as_ref().map(rune::Image::pixels), &PICTURE)
             };
             let pictures = images.iter().enumerate().map(picture).collect();
-            bubble(ui, text, pictures, waiting)
+            m.on(ui, bubble(ui, text, pictures, waiting), "said", &[])
         }
         Kind::Peer { from, body } => {
             let row = format!("peer-{id}");
-            let open = c.is_open(&row, false);
+            let open = m.open(c, &row, false);
             let head = peer_head(ui, from, text::first_line(body), open);
-            let body = open.then(|| small_prose::<App>(ui, &body.as_str().into()));
+            let folds = [(&*row, false)];
+            let body = open.then(|| {
+                m.in_prose(body, "body", &folds, |seek| {
+                    small_prose::<App>(ui, &body.as_str().into(), seek)
+                })
+            });
             peer_card(ui, toggles(head, row), body)
         }
-        Kind::Reply { text, streaming } => prose::<App>(ui, text, *streaming),
+        Kind::Reply { text, streaming } => m.in_prose(text, "reply", &[], |seek| {
+            prose::<App>(ui, text, *streaming, seek)
+        }),
         Kind::Thought(t) => {
             let row = format!("thought-{id}");
-            let open = c.is_open(&row, false);
+            let open = m.open(c, &row, false);
             let head = disclosure(ui, Some(&BRAIN), &thought_label(t), open);
-            let mut parts = vec![toggles(head, row)];
+            let mut parts = vec![toggles(head, row.clone())];
             if open {
-                parts.push(nest(ui, [thought(ui, &t.text)]));
+                let words = thought(ui, &t.text);
+                parts.push(nest(ui, [m.on(ui, words, "thought", &[(&row, false)])]));
             }
             stack(parts)
         }
-        Kind::Work(steps) => work(ui, c, id, steps),
-        Kind::Output(out) => code_block(ui, out),
-        Kind::Note { text, error } => event_line(ui, text, *error),
+        Kind::Work(steps) => work(ui, c, id, steps, m),
+        Kind::Output(out) => m.on(ui, code_block(ui, out), "output", &[]),
+        Kind::Note { text, error } => m.on(ui, event_line(ui, text, *error), "note", &[]),
     }
 }
 
@@ -89,9 +106,9 @@ fn thought_label(t: &Thought) -> String {
     }
 }
 
-fn work(ui: &Ui, c: &Conversation, id: u64, steps: &[Step]) -> El {
+fn work(ui: &Ui, c: &Conversation, id: u64, steps: &[Step], m: &Marks) -> El {
     let row = format!("work-{id}");
-    let open = c.is_open(&row, false);
+    let open = m.open(c, &row, false);
     let calls = steps.iter().filter_map(|s| match s {
         Step::Call(call) => Some(call),
         Step::Thought(_) => None,
@@ -100,14 +117,18 @@ fn work(ui: &Ui, c: &Conversation, id: u64, steps: &[Step]) -> El {
         label if label.is_empty() => "Thought".into(),
         label => label,
     };
-    let mut parts = vec![toggles(disclosure(ui, None, &label, open), row)];
+    let mut parts = vec![toggles(disclosure(ui, None, &label, open), row.clone())];
     if open {
-        let step = |s: &Step| match s {
+        let step = |(i, s): (usize, &Step)| match s {
             Step::Thought(t) if t.text.is_empty() => Vec::new(),
-            Step::Thought(t) => vec![thought_step(ui, &t.text)],
-            Step::Call(call) => tool(ui, c, call),
+            Step::Thought(t) => {
+                let part = format!("thought-{i}");
+                let words = thought_step(ui, &t.text);
+                vec![m.on(ui, words, &part, &[(&row, false)])]
+            }
+            Step::Call(call) => tool(ui, c, call, &row, m),
         };
-        parts.push(nest(ui, steps.iter().flat_map(step)));
+        parts.push(nest(ui, steps.iter().enumerate().flat_map(step)));
     }
     stack(parts)
 }
@@ -125,12 +146,13 @@ fn tool_icon(name: &str) -> &'static Icon {
     }
 }
 
-fn tool(ui: &Ui, c: &Conversation, call: &Call) -> Vec<El> {
+fn tool(ui: &Ui, c: &Conversation, call: &Call, work: &str, m: &Marks) -> Vec<El> {
     let row = format!("call-{}", call.id);
-    let open = match &call.detail {
-        Detail::Diff(d) => c.diff_open(&row, d.lines.len()),
-        _ => c.is_open(&row, false),
+    let at_first = match &call.detail {
+        Detail::Diff(d) => Conversation::opens_small(d.lines.len()),
+        _ => false,
     };
+    let open = m.open(c, &row, at_first);
     let line = ToolLine {
         icon: tool_icon(&call.name),
         name: &tool_label(&call.name),
@@ -144,21 +166,23 @@ fn tool(ui: &Ui, c: &Conversation, call: &Call) -> Vec<El> {
         open: call.opens().then_some(open),
     };
     let head = tool_row(ui, &line);
+    let head = m.on(ui, head, &format!("{row}-head"), &[(work, false)]);
     if !call.opens() {
         return vec![head];
     }
-    let (id, image) = (call.id.clone(), call.image);
-    let head = head
-        .key(row.clone())
-        .on_press(move |a: &mut App, _: &mut Tx| {
-            a.toggle_row(&row);
-            if image {
-                a.want_image(&id);
-            }
-        });
+    let (id, image, name) = (call.id.clone(), call.image, row.clone());
+    let toggled = row.clone();
+    let head = head.key(name).on_press(move |a: &mut App, _: &mut Tx| {
+        a.toggle_row(&toggled);
+        if image {
+            a.want_image(&id);
+        }
+    });
     let mut parts = vec![head];
     if open {
-        parts.extend(tool_detail(ui, c, call));
+        let folds = [(work, false), (&*row, at_first)];
+        let detail = stack(tool_detail(ui, c, call));
+        parts.push(m.on(ui, detail, &row, &folds));
     }
     parts
 }

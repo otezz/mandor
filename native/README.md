@@ -68,7 +68,7 @@ Then what the web interface has besides:
 - [x] Group menu: new, rename, delete, folder it collects, new session here
 - [x] Drag to reorder sessions and groups, and between groups
 - [ ] Split view and tiled groups
-- [ ] Find in a conversation
+- [x] Find in a conversation (Ctrl+F), also in what is folded away
 - [x] Message box: images and files (paste, drop, pick, copy to another machine), slash command
       suggestions, prompt suggestion, send now and withdraw for queued messages
 - [x] Background tasks, `/mcp`, `/usage`, context and cost
@@ -82,8 +82,8 @@ Then what the web interface has besides:
       own window: they hold tokens, or belong to the computer Mandor runs on
 - [ ] Take over a terminal's size
 - [x] Zoom and the other keyboard shortcuts: Ctrl (Cmd on the Mac) with `+`, `-`, `0`, `,` for
-      settings, `N` for a new session, `B` for the sidebar; F2 renames; Tab and the arrows reach
-      every control
+      settings, `F` to find, `N` for a new session, `B` for the sidebar; F2 renames; Tab and the
+      arrows reach every control
 - [ ] Tray, launch at login, single instance
 
 The terminal view is a rarely used fallback, so it stays as it is and only gets fixes: no find,

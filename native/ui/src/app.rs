@@ -4,6 +4,7 @@ mod approvals;
 mod arrange;
 mod chats;
 mod compose;
+mod find;
 mod mcp;
 mod menus;
 mod settings;
@@ -24,6 +25,7 @@ use rune::{Cx, El, ImageCache, Tx, Waker};
 use serde_json::{Value, json};
 
 use crate::api::{Api, Event};
+use crate::find::Find;
 use crate::sessions::{
     Edge, Filter, GroupRow, Item, ListView, Machine, Place, ProfileList, Section, SessionRef, find,
     items, set_lists, set_machines,
@@ -38,6 +40,7 @@ pub use arrange::Dragged;
 pub use chats::{COMPOSER, Menu, TRANSCRIPT, short_path};
 use chats::{ChatMsg, Chats};
 use compose::Added;
+pub use find::FIND;
 pub use mcp::{Act, Servers};
 pub use menus::{Context, Dialog, From, NAME, Target, Worktree};
 use settings::SettingsMsg;
@@ -177,6 +180,7 @@ pub struct App {
     pub prefs: Prefs,
     /// The settings page, in place of a session.
     pub settings: Option<Page>,
+    pub find: Option<Find>,
     /// The oldest is on screen.
     pub approvals: Vec<Approval>,
     /// A newer Mandor is installed than the one running.
@@ -240,6 +244,7 @@ impl App {
             dialog: None,
             prefs: Prefs::default(),
             settings: None,
+            find: None,
             approvals: Vec::new(),
             update: false,
             focused: true,
@@ -291,6 +296,7 @@ impl App {
             }
             tx.wake_after(Duration::from_secs_f64(self.next_tick - clock));
         }
+        changed |= self.keep_finding(changed, tx);
         self.keep_look();
         self.open_pages(tx);
         if let Some(left) = self.watch_login(clock) {
@@ -584,6 +590,7 @@ impl App {
         if self.settings.is_some() {
             self.close_settings();
         }
+        self.find = None;
         let from = self.current.replace(at);
         self.swap_draft(from);
         self.shown = Shown::Session;

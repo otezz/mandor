@@ -1,7 +1,8 @@
 use rune::edit::TextEdit;
-use rune::{El, Tx, row, text_input};
+use rune::{El, Tx, row, text, text_input};
 
-use super::icons::{SEARCH, icon};
+use super::button::icon_button;
+use super::icons::{CLOSE, DOWN, SEARCH, UP, icon};
 use crate::style::{Ui, radius, space};
 
 /// A one-line search box; Escape empties it.
@@ -47,4 +48,66 @@ pub fn search_field<S: 'static>(
 /// Keeps a search field at the end of a heading small.
 pub fn field_end(field: El) -> El {
     row().w(200.0).child(field)
+}
+
+/// Looks for words in the conversation, in a strip above it.
+pub fn find_bar<S: 'static>(
+    ui: &Ui,
+    key: &'static str,
+    value: &TextEdit,
+    count: &str,
+    field: fn(&mut S) -> &mut TextEdit,
+    next: fn(&mut S, bool, &mut Tx),
+    close: fn(&mut S, &mut Tx),
+) -> El {
+    let input = text_input(value, ui.body())
+        .key(key)
+        .single_line()
+        .grow(1.0)
+        .min_w(0.0)
+        .color(ui.c.text)
+        .placeholder("Find", ui.c.quiet)
+        .label("Find in the conversation")
+        .select_all_on_focus(true)
+        .on_edit(field)
+        .on_submit(move |s: &mut S, tx: &mut Tx| next(s, false, tx))
+        .on_input_key(move |s: &mut S, ev, tx: &mut Tx| {
+            match ev.key {
+                rune::Key::Escape => close(s, tx),
+                rune::Key::Enter if ev.mods.shift => next(s, true, tx),
+                _ => return false,
+            }
+            true
+        });
+    let step = |icon, label: &str, back| {
+        icon_button(ui, icon, label)
+            .key(format!("find-{label}"))
+            .on_press(move |s: &mut S, tx: &mut Tx| next(s, back, tx))
+    };
+    let card = row()
+        .w(ui.pick(340.0, 320.0))
+        .pl(space::S3)
+        .pr(space::S1)
+        .py(space::S1)
+        .gap(space::S1)
+        .center_y()
+        .radius(radius::CARD)
+        .fill(ui.c.raised)
+        .border(1.0, ui.c.line)
+        .shadow(2.0, 8.0, ui.c.shadow)
+        .child(input)
+        .child(text(count).font(ui.small()).color(ui.c.quiet))
+        .child(step(&UP, "Previous", true))
+        .child(step(&DOWN, "Next", false))
+        .child(
+            icon_button(ui, &CLOSE, "Close")
+                .key("close-find")
+                .on_press(close),
+        );
+    row()
+        .w_full()
+        .px(space::S4)
+        .pb(space::S2)
+        .justify_end()
+        .child(card)
 }

@@ -17,9 +17,9 @@ mod status;
 
 pub use button::{icon_button, nav_button, tab};
 pub use chat::{
-    ToolLine, bubble, bubble_foot, code_block, diff_block, disclosure, event_line, live_line, nest,
-    nothing, peer_card, peer_head, picture, prose, small_prose, stack, thought, thought_step,
-    thumbnail, todo_list, tool_row, transcript, transcript_row, under_reply,
+    FOUND, Seek, ToolLine, bubble, bubble_foot, code_block, diff_block, disclosure, event_line,
+    live_line, mark_found, nest, nothing, peer_card, peer_head, picture, prose, small_prose, stack,
+    thought, thought_step, thumbnail, todo_list, tool_row, transcript, transcript_row, under_reply,
 };
 pub use composer::{
     above_box, ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row, box_foot,
@@ -31,7 +31,7 @@ pub use composer::{
 pub use dialog::{
     asking_dialog, check_row, dialog, dialog_list, dialog_text, folder_row, text_field,
 };
-pub use field::{field_end, search_field};
+pub use field::{field_end, find_bar, search_field};
 pub use layout::{
     floating, footer_bar, header_bar, keyboard, listing, main_panel, nav_list, note, panes,
     row_list, screen, sidebar_panel, start_page, tab_bar, title, title_bar, toast,

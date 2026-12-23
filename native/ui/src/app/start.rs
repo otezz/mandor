@@ -49,6 +49,7 @@ impl App {
         if self.settings.is_some() {
             self.close_settings();
         }
+        self.find = None;
         let from = self.current.take();
         if from.is_some() {
             self.swap_draft(from);

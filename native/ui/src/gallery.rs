@@ -286,7 +286,8 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
         todo_list(ui, [("Done", "The first thing"), ("Now", "The second")]),
     ];
     let peer = |open: bool| {
-        let body = open.then(|| small_prose::<App>(ui, &"All of the message.".into()));
+        let body =
+            open.then(|| small_prose::<App>(ui, &"All of the message.".into(), Seek::default()));
         peer_card(ui, peer_head(ui, "api", "How it starts", open), body)
     };
     let waits = bubble_foot(ui, "Waits for this turn").child(link_button(ui, "Edit"));
@@ -300,7 +301,10 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 waits,
             ]),
         ))
-        .child(one("Reply", prose::<App>(ui, &said.into(), false)))
+        .child(one(
+            "Reply",
+            prose::<App>(ui, &said.into(), false, Seek::default()),
+        ))
         .child(one(
             "Folded",
             disclosure(ui, None, "Explored 2 files", false),
@@ -440,6 +444,27 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 |_| {},
             ))
         }))
+        .child(one("Found words", {
+            let seek = Seek {
+                query: "the",
+                now: Some(0),
+            };
+            let said = event_line(ui, "The words you look for, and the others", false);
+            let said = mark_found(ui, said, seek).0;
+            stack([said, prose::<App>(ui, &"And **the**m".into(), false, seek)])
+        }))
+        .child(one(
+            "Looking for words",
+            find_bar(
+                ui,
+                "gallery-find",
+                &app.query,
+                "2 of 14",
+                |a: &mut App| &mut a.query,
+                |_, _, _| {},
+                |_, _| {},
+            ),
+        ))
         .child(one("Conversation", {
             let row = |a: &App, i: usize| {
                 transcript_row(
@@ -451,6 +476,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 ui,
                 "gallery-transcript",
                 9,
+                |_: &mut App, _| {},
                 |_: &App, i| i.to_string().into(),
                 row,
             ))

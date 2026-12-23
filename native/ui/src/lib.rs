@@ -9,6 +9,7 @@ pub mod chat;
 pub mod components;
 pub mod conversation;
 pub mod demo;
+pub mod find;
 pub mod gallery;
 pub mod pictures;
 pub mod sessions;

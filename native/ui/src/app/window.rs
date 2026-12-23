@@ -123,6 +123,9 @@ impl App {
             Key::Command('n') if self.dialog.is_none() => {
                 self.new_session(Place::default(), None, tx);
             }
+            Key::Command('f') if self.dialog.is_none() && self.settings.is_none() => {
+                self.open_find(tx);
+            }
             Key::Command('b') => self.sidebar_open = !self.sidebar_open,
             _ => return false,
         }

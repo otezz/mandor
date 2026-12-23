@@ -2,12 +2,15 @@ use std::borrow::Cow;
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 
-use rune::{El, GrowthSpec, Icon, Pixels, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
-use rune_kit::Markdown;
+use rune::{
+    El, GrowthSpec, Icon, Pixels, ScrollSpec, SurfaceFit, TextHighlight, Tx, col, el, row, text,
+};
+use rune_kit::{Case, Highlight, Markdown};
 
 use super::icons::{BRAIN, CHAT, CHEVRON_RIGHT, icon, small_icon};
 use super::status::working_mark;
 use crate::chat::diff::{Diff, Op};
+use crate::find::ranges;
 use crate::style::{COLUMN_W, Ui, radius, space};
 
 /// Nothing gets taller than this in a tool's row; it scrolls instead.
@@ -20,6 +23,7 @@ pub fn transcript<S: 'static>(
     ui: &Ui,
     key: &'static str,
     rows: usize,
+    seen: impl Fn(&mut S, usize) + 'static,
     row_key: impl for<'a> Fn(&'a S, usize) -> Cow<'a, str> + 'static,
     build: impl Fn(&S, usize) -> El + 'static,
 ) -> El {
@@ -29,7 +33,11 @@ pub fn transcript<S: 'static>(
         .pt(ui.pick(space::S4, space::S3))
         .pb(ui.pick(space::S6, space::S5) - space::S4)
         .growth(GrowthSpec::default())
-        .virtual_rows(rows, 96.0, row_key, build);
+        .virtual_rows(rows, 96.0, row_key, build)
+        .on_visible_rows(move |s: &mut S, rows| {
+            seen(s, rows.start);
+            false
+        });
     col()
         .key(key)
         .w_full()
@@ -39,6 +47,31 @@ pub fn transcript<S: 'static>(
         .scroll_edge_fade(space::S4)
         .selection_group(true)
         .child(list)
+}
+
+/// Names the words that were found and are shown.
+pub const FOUND: &str = "found";
+
+/// Marks what is sought everywhere in `el`, which holds no Markdown. Also how often it is there.
+pub fn mark_found(ui: &Ui, el: El, seek: Seek) -> (El, usize) {
+    let mut found = 0;
+    let el = el.highlight_texts(|words| {
+        let mark = |at| {
+            let mark = if seek.now == Some(found) {
+                let mark = TextHighlight::new(at, ui.c.button);
+                mark.color(ui.c.button_text).key(FOUND)
+            } else {
+                TextHighlight::new(at, ui.c.quiet.alpha(0.35))
+            };
+            found += 1;
+            mark.radius(2.0)
+        };
+        ranges(words, seek.query)
+            .into_iter()
+            .map(mark)
+            .collect::<Vec<_>>()
+    });
+    (el, found)
 }
 
 /// One row of the conversation, in its centred column.
@@ -130,17 +163,45 @@ fn markdown<S: 'static>(source: &Arc<str>, streaming: bool) -> Markdown {
 }
 
 /// What claude says, as Markdown.
-pub fn prose<S: 'static>(ui: &Ui, source: &Arc<str>, streaming: bool) -> El {
-    col()
-        .w_full()
-        .child(markdown::<S>(source, streaming).render(&ui.prose()))
+pub fn prose<S: 'static>(ui: &Ui, source: &Arc<str>, streaming: bool, seek: Seek) -> El {
+    let marked = seek.mark(ui, source, markdown::<S>(source, streaming));
+    col().w_full().child(marked.render(&ui.prose()))
 }
 
 /// Markdown in a card or a panel, at the size of the text around it.
-pub fn small_prose<S: 'static>(ui: &Ui, source: &Arc<str>) -> El {
-    col()
-        .w_full()
-        .child(markdown::<S>(source, false).render(&ui.small_prose()))
+pub fn small_prose<S: 'static>(ui: &Ui, source: &Arc<str>, seek: Seek) -> El {
+    let marked = seek.mark(ui, source, markdown::<S>(source, false));
+    col().w_full().child(marked.render(&ui.small_prose()))
+}
+
+/// Words to mark, the `now`th more than the others.
+#[derive(Clone, Copy, Default)]
+pub struct Seek<'a> {
+    pub query: &'a str,
+    pub now: Option<usize>,
+}
+
+impl Seek<'_> {
+    pub fn count(&self, source: &str) -> usize {
+        Markdown::find(source, self.query, Case::Insensitive).len()
+    }
+
+    fn mark(&self, ui: &Ui, source: &str, markdown: Markdown) -> Markdown {
+        if self.query.is_empty() {
+            return markdown;
+        }
+        let found = Markdown::find(source, self.query, Case::Insensitive);
+        markdown.highlights(found.into_iter().enumerate().map(|(i, at)| {
+            let look = Highlight::new();
+            let look = if self.now == Some(i) {
+                let look = look.bg(ui.c.button);
+                look.color(ui.c.button_text).key(FOUND)
+            } else {
+                look.bg(ui.c.quiet.alpha(0.35))
+            };
+            (at, look)
+        }))
+    }
 }
 
 fn chevron(ui: &Ui, open: bool) -> El {

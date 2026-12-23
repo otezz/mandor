@@ -8,6 +8,8 @@ mod sidebar;
 mod start;
 mod terminal;
 
+pub(crate) use chat::hits;
+
 use rune::{Cx, El, Tx};
 
 use crate::app::{App, Confirm, Dialog, Shown};

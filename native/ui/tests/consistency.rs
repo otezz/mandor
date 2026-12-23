@@ -117,7 +117,8 @@ fn the_gallery_shows_every_component() {
                 .split(',')
         })
         .map(|n| n.trim_matches(|c: char| !c.is_alphanumeric() && c != '_'))
-        .filter(|n| !n.is_empty())
+        // A constant is a name, not something to see.
+        .filter(|n| n.chars().any(char::is_lowercase))
         .collect();
     assert!(names.len() > 15, "{names:?}");
     let missing: Vec<_> = names

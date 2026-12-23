@@ -2,12 +2,16 @@
 
 mod composer;
 mod entry;
+mod find;
 mod servers;
 
 pub use composer::{attached, open_menu, suggestions};
+pub(crate) use find::hits;
 pub use servers::servers_dialog;
 
 use std::borrow::Cow;
+
+use find::Marks;
 
 use rune::El;
 
@@ -21,7 +25,9 @@ use crate::conversation::{Conversation, Load};
 use crate::style::Ui;
 
 pub fn view(app: &App, ui: &Ui) -> Vec<El> {
-    vec![body(app, ui), composer::view(app, ui)]
+    let bar = app.find.as_ref().map(|f| find::bar(ui, f));
+    let rest = [body(app, ui), composer::view(app, ui)];
+    bar.into_iter().chain(rest).collect()
 }
 
 /// What the header says about the session, at its end.
@@ -62,7 +68,12 @@ fn body(app: &App, ui: &Ui) -> El {
     // Entries, then what claude is doing, then what waits for it.
     let rows = c.model.entries.len() + 1 + c.model.queued.len();
     let ui = *ui;
-    transcript(&ui, TRANSCRIPT, rows, row_key, move |app: &App, i| {
+    let seen = |a: &mut App, first| {
+        if let Some(c) = a.conversation_mut() {
+            c.first_row = first;
+        }
+    };
+    transcript(&ui, TRANSCRIPT, rows, seen, row_key, move |app: &App, i| {
         row(app, &ui, i)
     })
     .on_at_bottom(|a: &mut App, at_bottom| a.set_at_bottom(at_bottom))
@@ -86,7 +97,10 @@ fn row(app: &App, ui: &Ui, i: usize) -> El {
     };
     let entries = &c.model.entries;
     match i.checked_sub(entries.len()) {
-        None => entry::view(app, ui, c, &entries[i]),
+        None => {
+            let e = &entries[i];
+            entry::view(app, ui, c, e, &Marks::of(app, e.id))
+        }
         Some(0) => now(ui, c),
         Some(n) => match c.model.queued.get(n - 1) {
             Some(queued) => entry::queued(app, ui, c, queued),
