@@ -72,7 +72,7 @@ Then what the web interface has besides:
 - [x] Message box: images and files (paste, drop, pick, copy to another machine), slash command
       suggestions, prompt suggestion, send now and withdraw for queued messages
 - [x] Background tasks, `/mcp`, `/usage`, context and cost
-- [ ] Image viewer
+- [x] Pictures: those sent, returned by tools and shown in replies, and each one large
 - [x] Approval requests from sessions
 - [x] Dialogs: close (with its worktree), quit, restart after an update
 - [x] Notifications: Mandor sends them and rings the bell, and holds them back while this window

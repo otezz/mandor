@@ -99,6 +99,10 @@ const SCENES: &[Scene] = &[
         replace(a, demo::terminal());
         a.gallery = Some(gallery::terminal);
     }),
+    ("gallery-viewer", |a| {
+        replace(a, demo::app());
+        a.gallery = Some(gallery::viewer);
+    }),
     ("gallery-chat", |a| {
         replace(a, demo::app());
         a.gallery = Some(gallery::chat);

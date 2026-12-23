@@ -55,8 +55,14 @@ fn kind(
                 let key = format!("sent-{id}-{i}");
                 let image = thumb
                     .as_ref()
-                    .and_then(|data| c.image(app.pictures.as_ref(), &key, data));
-                thumbnail(ui, image.as_ref().map(rune::Image::pixels), &PICTURE)
+                    .and_then(|data| c.image(app.pictures.as_deref(), &key, data));
+                let small = thumbnail(ui, image.as_ref().map(rune::Image::pixels), &PICTURE);
+                match (image, thumb.clone()) {
+                    (Some(_), Some(thumb)) => small
+                        .key(key.clone())
+                        .on_press(move |a: &mut App| a.view_sent(&key, &thumb)),
+                    _ => small,
+                }
             };
             let pictures = images.iter().enumerate().map(picture).collect();
             m.on(ui, bubble(ui, text, pictures, waiting), "said", &[])
@@ -74,7 +80,9 @@ fn kind(
             peer_card(ui, toggles(head, row), body)
         }
         Kind::Reply { text, streaming } => m.in_prose(text, "reply", &[], |seek| {
-            prose::<App>(ui, text, *streaming, seek)
+            let shelf = c.pictures.clone();
+            let pictures = move |source: &str| shelf.get(source);
+            prose(ui, text, *streaming, seek, pictures, App::view_picture)
         }),
         Kind::Thought(t) => {
             let row = format!("thought-{id}");
@@ -175,7 +183,7 @@ fn tool(ui: &Ui, c: &Conversation, call: &Call, work: &str, m: &Marks) -> Vec<El
     let head = head.key(name).on_press(move |a: &mut App, _: &mut Tx| {
         a.toggle_row(&toggled);
         if image {
-            a.want_image(&id);
+            a.want_result(&id);
         }
     });
     let mut parts = vec![head];
@@ -208,8 +216,13 @@ fn tool_detail(ui: &Ui, c: &Conversation, call: &Call) -> Vec<El> {
     if !call.sub.is_empty() {
         parts.push(code_block(ui, &call.sub.join("\n")));
     }
-    if let Some(image) = c.fetched(&call.id) {
-        parts.push(picture(image.pixels()));
+    if let Some(image) = c.pictures.get(&call.id) {
+        let id = call.id.clone();
+        parts.push(
+            picture(image.pixels())
+                .key(format!("picture-{id}"))
+                .on_press(move |a: &mut App| a.view_picture(&id)),
+        );
     }
     // A change that worked only says so.
     let said = matches!(call.detail, Detail::Diff(_) | Detail::Todos(_));

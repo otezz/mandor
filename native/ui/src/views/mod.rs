@@ -40,6 +40,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         .children(chat::open_menu(app, &ui))
         .children(start::overlays(app, &ui))
         .children(settings::open_menu(app, &ui))
+        .children(chat::viewer(app, &ui))
         .children(menus::overlays(app, &ui))
         .children(app.said().map(|words| toast(&ui, words)))
 }

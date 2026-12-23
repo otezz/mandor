@@ -50,6 +50,7 @@ impl App {
             self.close_settings();
         }
         self.find = None;
+        self.viewing = None;
         let from = self.current.take();
         if from.is_some() {
             self.swap_draft(from);

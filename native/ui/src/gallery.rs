@@ -303,7 +303,14 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
         ))
         .child(one(
             "Reply",
-            prose::<App>(ui, &said.into(), false, Seek::default()),
+            prose(
+                ui,
+                &said.into(),
+                false,
+                Seek::default(),
+                |_| None,
+                App::view_picture,
+            ),
         ))
         .child(one(
             "Folded",
@@ -451,7 +458,17 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
             };
             let said = event_line(ui, "The words you look for, and the others", false);
             let said = mark_found(ui, said, seek).0;
-            stack([said, prose::<App>(ui, &"And **the**m".into(), false, seek)])
+            stack([
+                said,
+                prose(
+                    ui,
+                    &"And **the**m".into(),
+                    false,
+                    seek,
+                    |_| None,
+                    App::view_picture,
+                ),
+            ])
         }))
         .child(one(
             "Looking for words",
@@ -624,4 +641,14 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
             [menu_part(facts)],
             |_: &mut App| {},
         ))
+}
+
+/// A picture over everything.
+pub fn viewer(app: &App, cx: &mut Cx<App>) -> El {
+    let ui = &app.ui(cx.window_size().0);
+    keyboard(ui, cx);
+    let shade = |i: u32| [(i % 320 * 255 / 320) as u8, (i / 320) as u8, 160, 255];
+    let picture = rune::Pixels::new();
+    picture.set(320, 200, (0..320 * 200).flat_map(shade).collect::<Vec<_>>());
+    screen(ui).child(picture_viewer(ui, &picture, App::close_picture))
 }

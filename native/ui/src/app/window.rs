@@ -137,7 +137,10 @@ impl App {
     }
 
     fn nothing_over(&self) -> bool {
-        self.dialog.is_none() && self.menu.is_none() && self.context.is_none()
+        self.dialog.is_none()
+            && self.menu.is_none()
+            && self.context.is_none()
+            && self.viewing.is_none()
     }
 }
 

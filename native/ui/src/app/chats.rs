@@ -1,6 +1,7 @@
 //! Opening chat sessions, keeping them current, and what the user does in them.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use anyhow::Result;
 use rune::Tx;
@@ -38,6 +39,8 @@ pub struct Chats {
     pub(super) suggest: Suggest,
     /// When Ctrl+X was pressed.
     pub(super) chord: Option<f64>,
+    /// Pictures sent from here in full, by their small ones.
+    pub(super) sent_whole: HashMap<Arc<str>, Arc<str>>,
 }
 
 impl Chats {
@@ -342,7 +345,7 @@ impl App {
                     let end = draft.text.text.len();
                     draft.text.set_caret(end);
                     draft.images.splice(0..0, images);
-                    draft.decode(self.pictures.as_ref());
+                    draft.decode(self.pictures.as_deref());
                 }
                 Signal::Answer { request, response } => {
                     let Some(c) = self.chats.open.get_mut(at) else {
@@ -408,7 +411,7 @@ impl App {
             ChatMsg::Location(location) => c.location = location,
             ChatMsg::Image(key, image) => {
                 if let Some(data) = image["data"].as_str() {
-                    c.image(self.pictures.as_ref(), &key, data);
+                    c.image(self.pictures.as_deref(), &key, data);
                 }
             }
             ChatMsg::ServerCall(server, sent) => {
@@ -476,20 +479,26 @@ impl App {
         }
     }
 
-    /// Fetches the picture a tool call returned, once.
-    pub fn want_image(&mut self, tool_use: &str) {
+    /// Fetches the picture a tool call returned.
+    pub fn want_result(&mut self, tool_use: &str) {
+        self.want_image(tool_use, json!({ "toolUseId": tool_use }));
+    }
+
+    /// Fetches a picture the transcript holds, once, to be known as `key`.
+    pub(super) fn want_image(&mut self, key: &str, which: Value) {
         let Some(at) = self.current.clone() else {
             return;
         };
         let Some(c) = self.chats.open.get_mut(&at) else {
             return;
         };
-        if !c.wanted.insert(tool_use.to_owned()) {
+        if !c.wanted.insert(key.to_owned()) {
             return;
         }
-        let key = tool_use.to_owned();
+        let key = key.to_owned();
         self.link.work(move |link, api| {
-            let args = with_profile(&at, json!({ "id": at.id, "toolUseId": key }));
+            let mut args = with_profile(&at, which);
+            args["id"] = json!(at.id);
             match api.invoke_on(at.place.machine.as_ref(), "chat_image", args) {
                 Ok(image) => link.chat(&at, ChatMsg::Image(key, image)),
                 Err(e) => log::warn!("{e:#}"),
@@ -533,6 +542,11 @@ impl App {
         }
         let running = c.running;
         let draft = self.put_draft(Draft::default());
+        for i in &draft.images {
+            self.chats
+                .sent_whole
+                .insert(i.thumb.clone(), i.data.clone());
+        }
         self.chats.recalled = 0;
         tx.scroll_to_bottom(TRANSCRIPT);
         let command = text.strip_prefix('!').map(|c| c.trim().to_owned());

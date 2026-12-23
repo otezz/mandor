@@ -3,7 +3,8 @@ use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 
 use rune::{
-    El, GrowthSpec, Icon, Pixels, ScrollSpec, SurfaceFit, TextHighlight, Tx, col, el, row, text,
+    El, GrowthSpec, Icon, Image, Pixels, ScrollSpec, SurfaceFit, TextHighlight, Tx, col, el, row,
+    text,
 };
 use rune_kit::{Case, Highlight, Markdown};
 
@@ -150,6 +151,30 @@ pub fn picture(pixels: &Pixels) -> El {
         .pixels_fit(pixels, SurfaceFit::Fit)
 }
 
+/// A picture as large as the window lets it be, over everything. A press closes it.
+pub fn picture_viewer<S: 'static>(ui: &Ui, picture: &Pixels, close: fn(&mut S)) -> El {
+    let (w, h) = picture.size();
+    let shown = el()
+        .w_full()
+        .h_full()
+        .max_w(w as f32)
+        .max_h(h as f32)
+        .role("image")
+        .label("Picture")
+        .pixels_fit(picture, SurfaceFit::Fit);
+    col()
+        .key("viewer")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .padding(space::S5)
+        .center()
+        .fill(ui.c.canvas.alpha(0.92))
+        .role("dialog")
+        .label("Picture")
+        .modal(true, close)
+        .child(shown)
+        .on_press(close)
+}
+
 fn markdown<S: 'static>(source: &Arc<str>, streaming: bool) -> Markdown {
     Markdown::from_shared(source.clone())
         .selectable(true)
@@ -163,8 +188,21 @@ fn markdown<S: 'static>(source: &Arc<str>, streaming: bool) -> Markdown {
 }
 
 /// What claude says, as Markdown.
-pub fn prose<S: 'static>(ui: &Ui, source: &Arc<str>, streaming: bool, seek: Seek) -> El {
-    let marked = seek.mark(ui, source, markdown::<S>(source, streaming));
+pub fn prose<S: 'static>(
+    ui: &Ui,
+    source: &Arc<str>,
+    streaming: bool,
+    seek: Seek,
+    pictures: impl Fn(&str) -> Option<Image> + 'static,
+    open: fn(&mut S, &str),
+) -> El {
+    let prose = markdown::<S>(source, streaming)
+        .images(pictures)
+        .image_frame(move |picture, frame| {
+            let source = frame.src.to_owned();
+            picture.on_press(move |s: &mut S| open(s, &source))
+        });
+    let marked = seek.mark(ui, source, prose);
     col().w_full().child(marked.render(&ui.prose()))
 }
 

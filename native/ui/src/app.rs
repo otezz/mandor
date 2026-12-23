@@ -10,10 +10,12 @@ mod menus;
 mod settings;
 mod start;
 mod terminals;
+mod viewer;
 mod window;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -181,6 +183,8 @@ pub struct App {
     /// The settings page, in place of a session.
     pub settings: Option<Page>,
     pub find: Option<Find>,
+    /// The picture shown large, by its name in the conversation.
+    pub viewing: Option<String>,
     /// The oldest is on screen.
     pub approvals: Vec<Approval>,
     /// A newer Mandor is installed than the one running.
@@ -195,7 +199,7 @@ pub struct App {
     /// Files are held over the conversation.
     pub dropping: bool,
     /// Decodes pictures off the window's thread.
-    pub pictures: Option<ImageCache>,
+    pub pictures: Option<Rc<ImageCache>>,
     /// The other computers set up on this one.
     machines: Vec<String>,
     /// Why the list can't be read, instead of the usual footer.
@@ -245,6 +249,7 @@ impl App {
             prefs: Prefs::default(),
             settings: None,
             find: None,
+            viewing: None,
             approvals: Vec::new(),
             update: false,
             focused: true,
@@ -270,7 +275,7 @@ impl App {
     }
 
     pub fn start(&mut self, waker: Waker) {
-        self.pictures = Some(ImageCache::new(waker.clone()));
+        self.pictures = Some(Rc::new(ImageCache::new(waker.clone())));
         let _ = self.link.waker.set(waker);
         let Some(api) = &self.link.api else { return };
         let (events, connects) = (self.link.clone(), self.link.clone());
@@ -297,6 +302,9 @@ impl App {
             tx.wake_after(Duration::from_secs_f64(self.next_tick - clock));
         }
         changed |= self.keep_finding(changed, tx);
+        if changed {
+            self.fetch_shown();
+        }
         self.keep_look();
         self.open_pages(tx);
         if let Some(left) = self.watch_login(clock) {
@@ -591,6 +599,7 @@ impl App {
             self.close_settings();
         }
         self.find = None;
+        self.viewing = None;
         let from = self.current.replace(at);
         self.swap_draft(from);
         self.shown = Shown::Session;

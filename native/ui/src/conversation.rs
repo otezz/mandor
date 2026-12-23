@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -51,11 +52,37 @@ pub struct Conversation {
     toggled: HashSet<String>,
     /// Events that came while the conversation was being read.
     early: Vec<Value>,
-    images: RefCell<HashMap<String, Image>>,
+    pub pictures: Pictures,
+    /// The last entry looked through for pictures.
+    looked_through: u64,
     /// Pictures asked for, so each is asked for once.
     pub wanted: HashSet<String>,
     /// What is being done to its MCP servers.
     pub servers: Work,
+}
+
+/// Decoded pictures of a conversation, by name.
+#[derive(Clone, Default)]
+pub struct Pictures(Rc<RefCell<HashMap<String, Image>>>);
+
+impl Pictures {
+    pub fn get(&self, key: &str) -> Option<Image> {
+        self.0.borrow().get(key).cloned()
+    }
+}
+
+/// Sources of the pictures `![...](/on/this/computer.png)` in a reply, as written.
+fn local_pictures(text: &str) -> Vec<String> {
+    let starts = text.match_indices("](/").filter(|(at, _)| {
+        let label = text[..*at].rfind('[');
+        label.is_some_and(|l| text[..l].ends_with('!'))
+    });
+    let source = |(at, _): (usize, &str)| {
+        let rest = &text[at + 2..];
+        let end = rest.find([')', ' ', '\n']);
+        end.map(|end| rest[..end].to_owned())
+    };
+    starts.filter_map(source).collect()
 }
 
 /// What was read of a session, off the window's thread.
@@ -84,6 +111,7 @@ impl Conversation {
     pub fn finish(&mut self, loaded: Loaded, now_ms: u64) {
         self.model = loaded.model;
         self.running = loaded.running;
+        self.looked_through = 0;
         self.load = Load::Ready;
         let early = std::mem::take(&mut self.early);
         // Pieces of a message that has since been read whole would show twice.
@@ -118,18 +146,31 @@ impl Conversation {
     }
 
     pub fn image(&self, cache: Option<&ImageCache>, key: &str, data: &str) -> Option<Image> {
-        if let Some(image) = self.images.borrow().get(key) {
-            return Some(image.clone());
+        if let Some(image) = self.pictures.get(key) {
+            return Some(image);
         }
         let image = decode(cache?, data)?;
-        self.images
-            .borrow_mut()
-            .insert(key.to_owned(), image.clone());
+        let mut all = self.pictures.0.borrow_mut();
+        all.insert(key.to_owned(), image.clone());
         Some(image)
     }
 
-    pub fn fetched(&self, key: &str) -> Option<Image> {
-        self.images.borrow().get(key).cloned()
+    /// Paths of pictures in replies that weren't looked at before.
+    pub fn new_pictures(&mut self) -> Vec<String> {
+        let mut found = Vec::new();
+        for e in &self.model.entries {
+            let Kind::Reply { text, streaming } = &e.kind else {
+                continue;
+            };
+            if *streaming {
+                break;
+            }
+            if e.id > self.looked_through {
+                found.extend(local_pictures(text));
+                self.looked_through = e.id;
+            }
+        }
+        found
     }
 
     fn keep_answer(&mut self) {
@@ -311,6 +352,19 @@ mod tests {
             "permission_suggestions": [{"type": "addRules"}]}});
         c.receive(&[ask], 0);
         c
+    }
+
+    #[test]
+    fn pictures_in_replies_are_found_once() {
+        let text = "See ![a](/tmp/a.png) and ![b](/tmp/b.png \"B\"), not [c](/tmp/c.png) or ![d](https://x/d.png)";
+        assert_eq!(local_pictures(text), ["/tmp/a.png", "/tmp/b.png"]);
+        let mut model = ChatModel::new("/tmp", 0);
+        let said =
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}});
+        model.apply_events(&[said]);
+        let mut c = Conversation::ready(model);
+        assert_eq!(c.new_pictures().len(), 2);
+        assert!(c.new_pictures().is_empty());
     }
 
     #[test]

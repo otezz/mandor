@@ -227,7 +227,7 @@ impl App {
         };
         draft.images.extend(added.images);
         draft.files.extend(added.files);
-        draft.decode(self.pictures.as_ref());
+        draft.decode(self.pictures.as_deref());
     }
 
     pub fn remove_file(&mut self, i: usize) {

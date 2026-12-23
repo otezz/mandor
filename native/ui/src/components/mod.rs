@@ -18,8 +18,9 @@ mod status;
 pub use button::{icon_button, nav_button, tab};
 pub use chat::{
     FOUND, Seek, ToolLine, bubble, bubble_foot, code_block, diff_block, disclosure, event_line,
-    live_line, mark_found, nest, nothing, peer_card, peer_head, picture, prose, small_prose, stack,
-    thought, thought_step, thumbnail, todo_list, tool_row, transcript, transcript_row, under_reply,
+    live_line, mark_found, nest, nothing, peer_card, peer_head, picture, picture_viewer, prose,
+    small_prose, stack, thought, thought_step, thumbnail, todo_list, tool_row, transcript,
+    transcript_row, under_reply,
 };
 pub use composer::{
     above_box, ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row, box_foot,

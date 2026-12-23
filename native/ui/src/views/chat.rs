@@ -19,7 +19,8 @@ use crate::app::{App, Menu, TRANSCRIPT};
 use crate::chat::Kind;
 use crate::components::icons::COPY;
 use crate::components::{
-    icon_button, live_line, note, nothing, transcript, transcript_row, under_reply, usage,
+    icon_button, live_line, note, nothing, picture_viewer, transcript, transcript_row, under_reply,
+    usage,
 };
 use crate::conversation::{Conversation, Load};
 use crate::style::Ui;
@@ -52,6 +53,14 @@ fn short_count(n: u64) -> String {
         n if n >= 1e3 => short(n / 1e3, "K"),
         n => n.to_string(),
     }
+}
+
+pub fn viewer(app: &App, ui: &Ui) -> Option<El> {
+    Some(picture_viewer(
+        ui,
+        app.viewed()?.pixels(),
+        App::close_picture,
+    ))
 }
 
 fn body(app: &App, ui: &Ui) -> El {
