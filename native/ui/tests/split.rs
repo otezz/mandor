@@ -85,6 +85,23 @@ fn an_answer_in_another_pane_goes_to_its_session() {
 }
 
 #[test]
+fn the_keyboard_reaches_another_pane_too() {
+    let mut rt = window(demo::split(2));
+    let other = pane_key(&demo::here("titles"));
+    rt.state.focus_pane(&demo::here("titles"));
+    rt.state.focus_pane(&demo::here("stream"));
+    for _ in 0..80 {
+        rt.key(KeyEvent::from(Key::Tab));
+        settle(&mut rt);
+        if focused(&rt).as_deref() == Some("answer-Deny") {
+            break;
+        }
+    }
+    assert_eq!(focused(&rt).as_deref(), Some("answer-Deny"), "in {other}");
+    assert_eq!(rt.state.current, Some(demo::here("titles")));
+}
+
+#[test]
 fn a_terminal_among_them_gets_the_keyboard() {
     let mut rt = window(demo::split(4));
     press_on(&mut rt, &demo::here("proxy"));
