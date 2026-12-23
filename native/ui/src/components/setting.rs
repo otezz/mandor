@@ -141,3 +141,19 @@ pub fn text_area<S: 'static>(
         .border(1.0, ui.c.line)
         .child(auto_grow(input, 5, 10))
 }
+
+/// A theme's own colours, from a `Ui` in that theme.
+pub fn theme_sample(ui: &Ui, theme: &Ui) -> El {
+    let dot = |color| el().size(6.0, 6.0).radius(3.0).fill(color);
+    row()
+        .size(44.0, 20.0)
+        .center()
+        .gap(space::S1)
+        .radius(radius::SMALL)
+        .fill(theme.c.surface)
+        .border(1.0, ui.c.line)
+        .a11y_hidden()
+        .child(dot(theme.c.text))
+        .child(dot(theme.c.done))
+        .child(dot(theme.c.needs))
+}

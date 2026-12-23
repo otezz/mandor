@@ -853,6 +853,10 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             store::save_profiles(args.get("profiles").cloned().unwrap_or(Value::Null))?;
             Ok(Value::Null)
         }
+        "remote_config" => Ok(store::remote_config_view(&store::get_remote_config())),
+        "remote_config_update" => {
+            store::patch_remote_config(args.get("patch").cloned().unwrap_or(Value::Null))
+        }
         "app_info" => Ok(super::app_info(app.clone())),
         "is_dev" => Ok(json!(super::is_dev())),
         "detect_editors" => to_value(super::detect_editors().await),

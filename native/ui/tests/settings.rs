@@ -189,3 +189,29 @@ fn the_window_stays_in_the_tray_when_asked_to() {
     assert_eq!(shown.get(), Some(true));
     assert!(rt.find("set-at-login").is_some());
 }
+
+#[test]
+fn remote_access_is_changed_here_but_not_turned_off_by_accident() {
+    let mut rt = at(Section::Remote);
+    for key in ["set-lan", "copy-address", "remove-token", "remote-port"] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    click(&mut rt, "set-remote");
+    let asked =
+        |rt: &Runtime<App>| matches!(rt.state.dialog, Some(Dialog::Confirm(Confirm::NoRemote)));
+    assert!(asked(&rt));
+    click(&mut rt, "dialog-cancel");
+    write(&mut rt, "remote-port", "x");
+    click(&mut rt, "save-remote");
+    let page = rt.state.settings.as_ref().unwrap();
+    assert!(page.trouble.contains("port"));
+    assert!(page.remote.as_ref().unwrap().enabled);
+}
+
+#[test]
+fn an_older_mandor_keeps_remote_access_to_itself() {
+    let mut app = demo::settings(Section::Remote);
+    app.settings.as_mut().unwrap().take_remote(None);
+    let rt = window(app, (1240.0, 900.0));
+    assert!(rt.find("set-remote").is_none());
+}

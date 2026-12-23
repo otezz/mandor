@@ -7,7 +7,7 @@ use crate::app::{App, Approval, Dialog, PickFor, Picking, Shown, Worktree};
 use crate::chat::ChatModel;
 use crate::conversation::{Conversation, Location};
 use crate::sessions::{Group, Heading, Machine, Place, Section, Session, SessionList, SessionRef};
-use crate::settings::{self, Profile, Program};
+use crate::settings::{self, Profile, Program, Programs, Remote};
 use crate::start::{Earlier, Folder};
 use crate::terminal::Terminal;
 
@@ -80,6 +80,15 @@ pub fn close() -> Dialog {
 pub fn app() -> App {
     let mut app = App::new(None);
     app.clock_ms = Some(NOW);
+    let program = |name: &str, command: &str| Program {
+        name: name.into(),
+        command: command.into(),
+        ..Program::default()
+    };
+    app.programs = Programs {
+        editors: vec![program("VS Code", "code"), program("Zed", "zed")],
+        terminals: vec![program("Ghostty", "ghostty --working-directory={path}")],
+    };
     app.sections = vec![
         Section {
             list: SessionList {
@@ -522,14 +531,14 @@ fn config() -> Vec<Value> {
 pub fn settings(section: settings::Section) -> App {
     let mut app = app();
     app.open_settings();
-    let program = |name: &str, command: &str| Program {
-        name: name.into(),
-        command: command.into(),
-    };
     let page = app.settings.as_mut().unwrap();
     page.section = section;
-    page.editors = vec![program("VS Code", "code"), program("Zed", "zed")];
-    page.terminals = vec![program("Ghostty", "ghostty --working-directory={path}")];
+    page.take_remote(Some(Remote {
+        enabled: true,
+        port: 7420,
+        bind_lan: false,
+        token: true,
+    }));
     page.profiles = vec![Profile {
         id: "p1".into(),
         name: "Personal".into(),

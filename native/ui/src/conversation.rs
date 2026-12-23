@@ -382,7 +382,7 @@ impl Attachment {
     }
 }
 
-fn decode(cache: &ImageCache, data: &str) -> Option<Image> {
+pub fn decode(cache: &ImageCache, data: &str) -> Option<Image> {
     let encoded = data.rsplit(',').next().unwrap_or(data);
     let bytes = base64::engine::general_purpose::STANDARD.decode(encoded);
     Some(cache.load(bytes.ok()?))

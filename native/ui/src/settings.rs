@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use rune::Image;
 use rune::edit::TextEdit;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -46,10 +47,33 @@ impl Prefs {
 }
 
 /// An editor or terminal found on the computer.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Program {
     pub name: String,
     pub command: String,
+    /// Its icon as a `data:` URL, where one was found.
+    pub icon: Option<String>,
+    #[serde(skip)]
+    pub picture: Option<Image>,
+}
+
+/// The programs a session's folder opens in.
+#[derive(Default)]
+pub struct Programs {
+    pub editors: Vec<Program>,
+    pub terminals: Vec<Program>,
+}
+
+/// How Mandor is reached from elsewhere.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Remote {
+    pub enabled: bool,
+    pub port: u16,
+    pub bind_lan: bool,
+    /// Whether there is one.
+    pub token: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -69,10 +93,11 @@ pub enum Section {
     Groups,
     Profiles,
     Machines,
+    Remote,
     About,
 }
 
-pub const SECTIONS: [(Section, &str); 8] = [
+pub const SECTIONS: [(Section, &str); 9] = [
     (Section::General, "General"),
     (Section::Appearance, "Appearance"),
     (Section::Sessions, "Sessions"),
@@ -80,6 +105,7 @@ pub const SECTIONS: [(Section, &str); 8] = [
     (Section::Groups, "Groups"),
     (Section::Profiles, "Profiles"),
     (Section::Machines, "Machines"),
+    (Section::Remote, "Remote access"),
     (Section::About, "About"),
 ];
 
@@ -95,6 +121,20 @@ pub enum Line {
     MachineName,
     MachineUrl,
     MachineToken,
+    Port,
+    Token,
+}
+
+impl Line {
+    /// The setting it is, for one that is a setting itself.
+    pub fn setting(self) -> &'static str {
+        match self {
+            Self::Editor => "editorCommand",
+            Self::Terminal => "terminalCommand",
+            Self::Claude => "claudePath",
+            _ => "",
+        }
+    }
 }
 
 /// The settings page while it is open.
@@ -121,9 +161,13 @@ pub struct Page {
     pub checked: HashMap<String, String>,
     pub adding: bool,
     pub trouble: String,
-    pub editors: Vec<Program>,
-    pub terminals: Vec<Program>,
     pub profiles: Vec<Profile>,
+    /// As it is saved; `None` when this Mandor can't tell.
+    pub remote: Option<Remote>,
+    pub port: TextEdit,
+    pub token: TextEdit,
+    /// It was changed, and Mandor has to restart for it.
+    pub remote_changed: bool,
     /// Whether the system starts this window at login, where it can.
     pub at_login: Option<bool>,
     pub version: String,
@@ -152,7 +196,17 @@ impl Page {
             Line::MachineName => &mut self.machine_name,
             Line::MachineUrl => &mut self.machine_url,
             Line::MachineToken => &mut self.machine_token,
+            Line::Port => &mut self.port,
+            Line::Token => &mut self.token,
         }
+    }
+
+    pub fn take_remote(&mut self, remote: Option<Remote>) {
+        if let Some(remote) = &remote {
+            self.port = TextEdit::new(remote.port.to_string());
+        }
+        self.token = TextEdit::new("");
+        self.remote = remote;
     }
 
     /// Back to nothing being added.

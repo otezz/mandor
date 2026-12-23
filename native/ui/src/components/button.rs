@@ -1,10 +1,44 @@
-use rune::{Color, El, Icon, el, row, text};
+use rune::{Color, El, Icon, Pixels, SurfaceFit, el, row, text};
 
-use super::icons::{icon, small_icon};
+use super::icons::{CHEVRON_DOWN, icon, small_icon};
 use crate::style::{Ui, radius, space};
 
 /// A square button with only an icon; `label` is its tooltip and accessible name.
 pub fn icon_button(ui: &Ui, i: &'static Icon, label: &str) -> El {
+    square(ui, label, icon(i, ui.c.quiet))
+}
+
+/// The own icon of a program, or `other` when it has none.
+pub fn program_icon(ui: &Ui, picture: Option<&Pixels>, other: &'static Icon) -> El {
+    match picture {
+        Some(picture) => el()
+            .size(16.0, 16.0)
+            .a11y_hidden()
+            .pixels_fit(picture, SurfaceFit::Fit),
+        None => icon(other, ui.c.quiet),
+    }
+}
+
+/// Opens something in a program at one press; `choose` picks another program.
+pub fn program_button(ui: &Ui, shown: El, label: &str, choose: El) -> [El; 2] {
+    [square(ui, label, shown), choose.ml(-space::S2)]
+}
+
+/// The arrow beside a button that offers what else it can do.
+pub fn more_button(ui: &Ui, label: &str, open: bool) -> El {
+    row()
+        .size(16.0, 28.0)
+        .center()
+        .radius(radius::SMALL)
+        .hover_fill(ui.c.raised)
+        .role("button")
+        .label(label)
+        .help(label)
+        .expanded(open)
+        .child(small_icon(&CHEVRON_DOWN, ui.c.quiet))
+}
+
+fn square(ui: &Ui, label: &str, shown: El) -> El {
     let side = ui.pick(28.0, 40.0);
     row()
         .size(side, side)
@@ -14,7 +48,7 @@ pub fn icon_button(ui: &Ui, i: &'static Icon, label: &str) -> El {
         .role("button")
         .label(label)
         .help(label)
-        .child(icon(i, ui.c.quiet))
+        .child(shown)
 }
 
 /// One of the `row_actions`.

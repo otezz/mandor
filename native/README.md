@@ -91,15 +91,21 @@ Then what the web interface has besides:
 - [x] Approval requests from sessions
 - [x] Dialogs: close (with its worktree), quit, restart after an update
 - [x] Notifications: Mandor sends them, and holds them back while this window has the focus. The
-      bell is played by Mandor's own window, so it is silent when Mandor runs without one
+      bell is played by Mandor's own window, or by this one when Mandor runs without a window;
+      the sound can be chosen and tried
+- [x] What needs you: a list in the title bar and the sidebar's footer, a line across the window
+      while Mandor can't be reached, limits and MCP servers in view under the message box
 - [x] Settings: general, appearance (theme, custom themes), sessions, notifications, groups,
-      profiles, machines, claude executable. Remote access and launch at login are still only in
-      Mandor's own window
+      profiles, machines, claude executable, remote access (Mandor never tells the token)
+- [x] Editor and terminal as buttons in the header, each with a choice of program
+- [x] Folder picker: typed and pasted paths, new folders, recent ones, on other machines too
 - [x] Take over a terminal's size ("Fit to this window" in the session menu)
 - [x] Zoom and the other keyboard shortcuts: Ctrl (Cmd on the Mac) with `+`, `-`, `0`, `,` for
-      settings, `F` to find, `N` for a new session, `B` for the sidebar; F2 renames; Tab and the
+      settings, `F` to find, `N` for a new session, `B` for the sidebar; F2 or a double press renames in place; Tab and the
       arrows reach every control
-- [ ] Tray, launch at login, single instance
+- [x] Tray, launch at login (of this window), one main window at a time
+- [x] A session, a machine or a profile in a window of its own, each a program of its own
+      (`MANDOR_WINDOW`)
 
 The terminal view is a rarely used fallback, so it stays as it is and only gets fixes: no find,
 copy on select or font choice of its own. What still sends people to it belongs in the chat view.

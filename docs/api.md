@@ -230,5 +230,6 @@ Each message replaces the last, and ends with the socket. Mandor answers with `{
 - `POST /api/upload?token=&name=<file>` with the raw bytes: saves a file on the Mandor machine and returns `{ path }`, to reference in a message.
 - `app_info`: `{ version, description, host, window }`; `host` is the machine's name for itself, and `window` says whether its own window is there (that one plays the bell sound).
 - `get_profiles`.
+- `remote_config`: `{ enabled, port, bindLan, token }`, how this very API is reached; `token` only says whether one is set. `remote_config_update { patch }` changes the fields named in `patch` (here `token` is the new token, `""` for none) and returns the same. It takes effect when Mandor restarts, and refuses to open to the local network without a token.
 
 The full command list is the `dispatch` match in `src-tauri/src/webserver.rs`.

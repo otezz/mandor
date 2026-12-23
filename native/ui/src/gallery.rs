@@ -6,7 +6,7 @@ use rune::{Cx, El, col, row, text};
 use crate::app::App;
 use crate::chat::diff::diff;
 use crate::components::icons::{
-    ALL, EYE, GEAR, LAPTOP, MOON, PANEL, PEN, PICTURE, TERMINAL, icon, quiet_icon,
+    ALL, CODE, EYE, GEAR, LAPTOP, MOON, PANEL, PEN, PICTURE, TERMINAL, icon, quiet_icon,
 };
 use crate::components::terminal::Rows;
 use crate::components::*;
@@ -108,6 +108,16 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
             ui,
             "Icon button",
             icon_button(ui, &PANEL, "Hide sidebar"),
+        ))
+        .child(part(
+            ui,
+            "Program buttons",
+            col().child(header_bar(ui).children(program_button(
+                ui,
+                program_icon(ui, None, &CODE),
+                "Open in VS Code",
+                more_button(ui, "Choose the editor", false),
+            ))),
         ))
         .child(part(
             ui,
@@ -557,6 +567,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
             stack([
                 menu_item(ui, "Opus 5.6", "For complex work", true),
                 menu_item(ui, "Plan", "", false),
+                menu_item_with(ui, theme_sample(ui, ui), "Neutral dark", true),
             ]),
         ))
         .child(one("Menu", {

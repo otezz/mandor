@@ -359,6 +359,45 @@ pub fn save_remote_config(config: RemoteConfig) -> Result<(), String> {
     std::fs::write(&path, bytes).map_err(|e| e.to_string())
 }
 
+/// The remote config as clients see it: whether there is a token, never which.
+pub fn remote_config_view(config: &RemoteConfig) -> Value {
+    serde_json::json!({
+        "enabled": config.enabled,
+        "port": config.port,
+        "bindLan": config.bind_lan,
+        "token": !config.token.is_empty(),
+    })
+}
+
+/// `config` with what `patch` names changed. Refuses what would lock every client out or let a
+/// whole network in.
+fn patched_remote_config(config: &RemoteConfig, patch: Value) -> Result<RemoteConfig, String> {
+    let mut all = serde_json::to_value(config).map_err(|e| e.to_string())?;
+    let (Some(all_fields), Value::Object(patch)) = (all.as_object_mut(), patch) else {
+        return Err("config must be an object".into());
+    };
+    all_fields.extend(patch);
+    let mut new: RemoteConfig =
+        serde_json::from_value(all).map_err(|_| "the port must be from 1024 to 65535")?;
+    new.token = new.token.trim().to_string();
+    if new.port < 1024 {
+        return Err("the port must be from 1024 to 65535".into());
+    }
+    if !new.token.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("the token can only have letters and digits".into());
+    }
+    if new.enabled && new.bind_lan && new.token.is_empty() {
+        return Err("set a token before letting the local network in".into());
+    }
+    Ok(new)
+}
+
+pub fn patch_remote_config(patch: Value) -> Result<Value, String> {
+    let new = patched_remote_config(&get_remote_config(), patch)?;
+    save_remote_config(new.clone())?;
+    Ok(remote_config_view(&new))
+}
+
 /// The profile registry (`[{ id, name }]`), shared by every window and remote
 /// browser so any of them can list and switch profiles. App-wide like the
 /// remote config, so it sits in its own file next to the per-profile stores.
@@ -394,6 +433,34 @@ pub fn save_profiles(profiles: Value) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_client_changes_the_remote_config_without_seeing_the_token() {
+        let old = RemoteConfig {
+            enabled: true,
+            token: "abc123".into(),
+            ..RemoteConfig::default()
+        };
+        let view = remote_config_view(&old);
+        assert_eq!(
+            view,
+            json!({"enabled": true, "port": 7420, "bindLan": false, "token": true})
+        );
+        let new = patched_remote_config(&old, json!({"port": 8000, "bindLan": true})).unwrap();
+        assert_eq!((new.port, new.bind_lan), (8000, true));
+        assert_eq!(new.token, "abc123", "kept when it isn't named");
+        let cleared = patched_remote_config(&old, json!({"token": " "})).unwrap();
+        assert!(cleared.token.is_empty());
+        for bad in [
+            json!({"port": 80}),
+            json!({"port": 70000}),
+            json!({"token": "a b&c"}),
+            json!({"token": "", "bindLan": true}),
+            json!([]),
+        ] {
+            assert!(patched_remote_config(&old, bad.clone()).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn view_reads_known_fields_and_keeps_unknown_ones() {

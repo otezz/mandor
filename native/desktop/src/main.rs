@@ -116,6 +116,9 @@ const SCENES: &[Scene] = &[
         let first = a.machines.as_ref().and_then(|m| m.first().cloned());
         a.edit_machine(first.as_ref());
     }),
+    ("settings-remote", |a| {
+        replace(a, demo::settings(Section::Remote))
+    }),
     ("settings-groups", |a| {
         replace(a, demo::settings(Section::Groups));
     }),
@@ -177,8 +180,12 @@ fn own_folder() -> Option<PathBuf> {
 
 fn load() -> App {
     let readonly = std::env::var("MANDOR_READONLY").is_ok_and(|v| v == "1");
-    let mut app = match access(|name| std::env::var(name).ok()) {
-        Ok((url, token)) => App::new(Some(Api::new(url, token, readonly))),
+    let found = || access(|name| std::env::var(name).ok());
+    let mut app = match found() {
+        Ok((url, token)) => {
+            let api = Api::new(url, token, readonly).following(move || found().ok());
+            App::new(Some(api))
+        }
         Err(e) => {
             let mut app = App::new(None);
             app.trouble = Some(format!("{e:#}"));

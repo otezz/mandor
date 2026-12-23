@@ -38,7 +38,7 @@ use crate::sessions::{
     Edge, Filter, GroupRow, Item, ListView, Machine, Place, ProfileList, Section, SessionRef, find,
     items, set_lists, set_machines,
 };
-use crate::settings::{Page, Prefs};
+use crate::settings::{Page, Prefs, Programs};
 use crate::start::{Folder, Start};
 use crate::style::Ui;
 use crate::theme::{DEFAULT_THEME, Theme, builtin};
@@ -224,6 +224,7 @@ pub struct App {
     /// The menu of a text or a text field.
     pub text_menu: Option<PopupMenuRequest>,
     pub prefs: Prefs,
+    pub programs: Programs,
     /// The settings page, in place of a session.
     pub settings: Option<Page>,
     pub find: Option<Find>,
@@ -320,6 +321,7 @@ impl App {
             own_names: HashMap::new(),
             text_menu: None,
             prefs: Prefs::default(),
+            programs: Programs::default(),
             settings: None,
             find: None,
             viewing: None,
@@ -476,6 +478,7 @@ impl App {
                 self.report_viewing();
                 self.load_approvals();
                 self.look_for_update();
+                self.look_for_programs();
                 false
             }
             Msg::Lost => self.trouble.replace(UNREACHABLE.into()).is_none(),
@@ -732,6 +735,15 @@ impl App {
 
     pub fn ui(&self, width: f32) -> Ui {
         Ui::new(self.theme(), width)
+    }
+
+    /// The same as it would be with the theme `id`.
+    pub fn ui_in(&self, id: &str, ui: &Ui) -> Ui {
+        let theme = self.themes.get(id).unwrap_or(&self.themes[DEFAULT_THEME]);
+        Ui {
+            narrow: ui.narrow,
+            ..Ui::new(theme, 0.0)
+        }
     }
 
     pub fn now_ms(&self) -> u64 {

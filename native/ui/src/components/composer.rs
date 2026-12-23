@@ -664,17 +664,26 @@ pub fn menu_divider(ui: &Ui) -> El {
 
 /// An item that takes something away.
 pub fn menu_danger(ui: &Ui, label: &str) -> El {
-    menu_line(ui, label, "", ui.c.del)
+    menu_line(ui, None, label, "", ui.c.del)
 }
 
 /// An item that can't be chosen now.
 pub fn menu_off(ui: &Ui, label: &str) -> El {
-    menu_words(ui, label, "", ui.c.faint)
+    menu_words(ui, None, label, "", ui.c.faint)
 }
 
 /// One choice in a `menu`.
 pub fn menu_item(ui: &Ui, label: &str, about: &str, chosen: bool) -> El {
-    let item = menu_line(ui, label, about, ui.c.text);
+    menu_choice(ui, None, label, about, chosen)
+}
+
+/// A `menu_item` with a picture of what it stands for.
+pub fn menu_item_with(ui: &Ui, lead: El, label: &str, chosen: bool) -> El {
+    menu_choice(ui, Some(lead), label, "", chosen)
+}
+
+fn menu_choice(ui: &Ui, lead: Option<El>, label: &str, about: &str, chosen: bool) -> El {
+    let item = menu_line(ui, lead, label, about, ui.c.text);
     if chosen {
         item.child(small_icon(&CHECK, ui.c.text))
     } else {
@@ -682,13 +691,13 @@ pub fn menu_item(ui: &Ui, label: &str, about: &str, chosen: bool) -> El {
     }
 }
 
-fn menu_line(ui: &Ui, label: &str, about: &str, color: Color) -> El {
-    menu_words(ui, label, about, color)
+fn menu_line(ui: &Ui, lead: Option<El>, label: &str, about: &str, color: Color) -> El {
+    menu_words(ui, lead, label, about, color)
         .hover_fill(ui.c.control)
         .focusable(true)
 }
 
-fn menu_words(ui: &Ui, label: &str, about: &str, color: Color) -> El {
+fn menu_words(ui: &Ui, lead: Option<El>, label: &str, about: &str, color: Color) -> El {
     let mut words = col()
         .grow(1.0)
         .min_w(0.0)
@@ -706,5 +715,6 @@ fn menu_words(ui: &Ui, label: &str, about: &str, color: Color) -> El {
         .radius(radius::SMALL)
         .role("menuitem")
         .label(label)
+        .children(lead)
         .child(words)
 }

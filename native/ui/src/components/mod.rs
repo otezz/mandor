@@ -15,7 +15,9 @@ mod row;
 mod setting;
 mod status;
 
-pub use button::{icon_button, mini_button, nav_button, tab};
+pub use button::{
+    icon_button, mini_button, more_button, nav_button, program_button, program_icon, tab,
+};
 pub use chat::{
     CodeActions, FOUND, Seek, ToolLine, answers_card, bubble, bubble_foot, code_block, diff_block,
     disclosure, event_line, event_with, live_line, mark_found, nest, nothing, peer_card, peer_head,
@@ -25,10 +27,10 @@ pub use chat::{
 pub use composer::{
     BoxFor, above_box, ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row,
     box_foot, button, choice, choice_list, divider, dock, drop_note, file_chip, jump_button,
-    line_fact, link_button, menu, menu_at, menu_danger, menu_divider, menu_item, menu_off,
-    menu_part, message_box, message_field, path_line, path_text, picker, picker_row, picker_with,
-    question_list, question_part, remove_button, resting_field, send_button, shell_mark, spacer,
-    suggestion, suggestion_list, wide_menu,
+    line_fact, link_button, menu, menu_at, menu_danger, menu_divider, menu_item, menu_item_with,
+    menu_off, menu_part, message_box, message_field, path_line, path_text, picker, picker_row,
+    picker_with, question_list, question_part, remove_button, resting_field, send_button,
+    shell_mark, spacer, suggestion, suggestion_list, wide_menu,
 };
 pub use dialog::{
     asking_dialog, check_row, dialog, dialog_list, dialog_text, end_buttons, field_pair, file_row,
@@ -46,7 +48,7 @@ pub use row::{
 };
 pub use setting::{
     setting_buttons, setting_part, setting_row, settings_page, settings_tabs, step_button, stepper,
-    switch, text_area,
+    switch, text_area, theme_sample,
 };
 pub use status::{
     attention_bell, attention_line, fact, meter, muted_mark, pin_mark, pr_mark, server_row,

@@ -10,6 +10,8 @@ the end of their group with the next free number (42 next).
 **Order to build:** group A from the top, then B. Group C only when someone
 misses it.
 
+**All 41 are done** as of 2026-12-24. What is left out on purpose is at the end.
+
 ## A. Missed in daily use
 
 ### Knowing what needs you
@@ -86,8 +88,8 @@ misses it.
 - [x] **25. Press the folder line to copy the path**
       (`components/composer.rs`, `path_line`).
 - [x] **26. Copy on select** in the chat (a setting).
-- [ ] **27. Editor and terminal as one-press buttons** in the title bar, with a
-      choice of program and its icon. Native: menu items.
+- [x] **27. Editor and terminal as one-press buttons**, with a choice of program
+      and its icon. In the session's header.
 - [x] **28. New session page:** remove a recent folder (needs an API command),
       make a new group from the group choice, type or paste a path, create a
       folder. Rune can open the system's folder dialog for this computer.
@@ -118,7 +120,7 @@ misses it.
       with an extension; starting the program again brings the window back too.
 - [x] **40. A session, machine or profile in a window of its own**, from their
       menus. Each is a program of its own beside the main window.
-- [ ] **41. Settings:** remote access (on or off, port, local network, token,
+- [x] **41. Settings:** remote access (on or off, port, local network, token,
       address), and colour samples in the theme choice.
 
 ## Not gaps
@@ -131,6 +133,11 @@ misses it.
   engine, find or copy on select there.
 - **For phones and browsers only:** key bar, push notifications, upload button,
   paste dialog, long press, the phone's session list.
+- **Incognito sessions** can't be muted, moved, restarted or run without
+  permission requests here: Mandor saves nothing of them. A new name stays in
+  this window.
+- **Place of the window:** its size comes back everywhere, its position not on
+  Wayland, which tells no program where its window is.
 - **In neither:** `/clear`; a press on a notification opening its session.
 
 ## Compared and equal

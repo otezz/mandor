@@ -16,9 +16,13 @@ pub struct Api {
     inner: Arc<Inner>,
 }
 
+/// The address and the token.
+type Access = (String, String);
+
 struct Inner {
-    base: String,
-    token: String,
+    access: std::sync::RwLock<Access>,
+    /// Looks up the access again, as it can change while Mandor is away.
+    look_up: Option<Box<dyn Fn() -> Option<Access> + Send + Sync>>,
     client_id: String,
     readonly: bool,
     agent: ureq::Agent,
@@ -47,6 +51,9 @@ const READ_COMMANDS: &[&str] = &[
     "pending_approvals",
     "list_sessions",
     "browse_dir",
+    "detect_editors",
+    "detect_terminals",
+    "remote_config",
 ];
 
 pub struct Event {
@@ -66,14 +73,35 @@ impl Api {
             .into();
         Self {
             inner: Arc::new(Inner {
-                base: base.trim_end_matches('/').to_owned(),
-                token,
+                access: std::sync::RwLock::new((base.trim_end_matches('/').to_owned(), token)),
+                look_up: None,
                 client_id: format!("mandor-native-{}", uuid::Uuid::new_v4()),
                 readonly,
                 agent,
                 input,
                 input_rx: std::sync::Mutex::new(Some(input_rx)),
             }),
+        }
+    }
+
+    /// Asks `look_up` where Mandor is whenever it can't be reached. Only before it is cloned.
+    pub fn following(
+        mut self,
+        look_up: impl Fn() -> Option<Access> + Send + Sync + 'static,
+    ) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.look_up = Some(Box::new(look_up));
+        }
+        self
+    }
+
+    fn access(&self) -> Access {
+        self.inner.access.read().unwrap().clone()
+    }
+
+    fn look_again(&self) {
+        if let Some(found) = self.inner.look_up.as_ref().and_then(|look| look()) {
+            *self.inner.access.write().unwrap() = found;
         }
     }
 
@@ -94,12 +122,13 @@ impl Api {
         if self.inner.readonly && !READ_COMMANDS.contains(&what) {
             return Err(anyhow!("{command}: refused, read-only client"));
         }
-        let url = format!("{}/api/invoke/{command}", self.inner.base);
+        let (base, token) = self.access();
+        let url = format!("{base}/api/invoke/{command}");
         let mut res = self
             .inner
             .agent
             .post(&url)
-            .header("Authorization", &format!("Bearer {}", self.inner.token))
+            .header("Authorization", &format!("Bearer {token}"))
             .send_json(&args)
             .with_context(|| format!("invoke {command}"))?;
         let status = res.status().as_u16();
@@ -151,7 +180,8 @@ impl Api {
 
     /// Whether the Mandor runs on this computer.
     fn is_here(&self) -> bool {
-        let host = self.inner.base.split("://").last().unwrap_or_default();
+        let (base, _) = self.access();
+        let host = base.split("://").last().unwrap_or_default();
         ["127.0.0.1", "localhost", "[::1]"].iter().any(|h| {
             host.strip_prefix(h)
                 .is_some_and(|r| r.is_empty() || r.starts_with([':', '/']))
@@ -164,12 +194,13 @@ impl Api {
         }
         let bytes = std::fs::read(path)?;
         let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let (base, token) = self.access();
         let mut res = self
             .inner
             .agent
-            .post(format!("{}/api/upload", self.inner.base))
+            .post(format!("{base}/api/upload"))
             .query("name", name)
-            .header("Authorization", &format!("Bearer {}", self.inner.token))
+            .header("Authorization", &format!("Bearer {token}"))
             .send(&bytes[..])?;
         let body: Value = res.body_mut().read_json().unwrap_or(Value::Null);
         match body["path"].as_str() {
@@ -251,6 +282,7 @@ impl Api {
                             Err(e) => {
                                 log::warn!("can't connect: {e:#}");
                                 on_lost();
+                                api.look_again();
                             }
                         }
                         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -261,9 +293,8 @@ impl Api {
     }
 
     async fn connect(&self) -> Result<Socket> {
-        let ws_base = self
-            .inner
-            .base
+        let (base, token) = self.access();
+        let ws_base = base
             .replacen("http://", "ws://", 1)
             .replacen("https://", "wss://", 1);
         let url = format!(
@@ -273,7 +304,7 @@ impl Api {
         let mut req = url.into_client_request()?;
         req.headers_mut().insert(
             "Authorization",
-            HeaderValue::from_str(&format!("Bearer {}", self.inner.token))?,
+            HeaderValue::from_str(&format!("Bearer {token}"))?,
         );
         let connecting = tokio_tungstenite::connect_async(req);
         let (ws, _) = tokio::time::timeout(PATIENCE, connecting).await??;
@@ -343,6 +374,23 @@ mod tests {
         let server = std::net::TcpListener::bind(at).unwrap();
         let _socket = tungstenite::accept(server.accept().unwrap().0).unwrap();
         assert_eq!(rx.iter().find(|s| *s == "connected"), Some("connected"));
+    }
+
+    #[test]
+    fn follows_a_mandor_that_comes_back_somewhere_else() {
+        let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let old = format!("http://{}", gone.local_addr().unwrap());
+        drop(gone);
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let new = format!("http://{}", server.local_addr().unwrap());
+        let found = new.clone();
+        let api = Api::new(old, "t".into(), true)
+            .following(move || Some((found.clone(), "other".into())));
+        let (tx, rx) = std::sync::mpsc::channel();
+        api.start_events(|_| {}, move || tx.send(()).unwrap_or(()), || {});
+        let _socket = tungstenite::accept(server.accept().unwrap().0).unwrap();
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(api.access(), (new, "other".into()));
     }
 
     #[test]

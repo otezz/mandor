@@ -6,12 +6,18 @@ use serde_json::{Value, json};
 
 use super::menus::Dialog;
 use super::{App, Msg, Shown};
+use crate::conversation::decode;
 use crate::sessions::{Machine, Place};
-use crate::settings::{Line, Page, Prefs, Profile, Program, Section, parse_palette};
+use crate::settings::{
+    Line, Page, Prefs, Profile, Program, Programs, Remote, Section, parse_palette,
+};
 use crate::theme::DEFAULT_THEME;
 
 pub enum SettingsMsg {
-    Programs(Vec<Program>, Vec<Program>),
+    Programs(Programs),
+    Remote(Option<Remote>),
+    /// The remote settings are saved so.
+    RemoteSaved(Remote),
     Profiles(Vec<Profile>),
     About {
         version: String,
@@ -33,6 +39,8 @@ pub enum Confirm {
     RemoveMachine(Machine),
     Restart,
     Quit,
+    /// Turning remote access off, which this window comes in through.
+    NoRemote,
 }
 
 /// A group's settings while they are edited.
@@ -63,7 +71,6 @@ impl App {
         self.look_for_update();
         self.at_login(None);
         self.link.work(|link, api| {
-            let programs = |command| read::<Vec<Program>>(api.invoke(command, json!({})));
             let post = |msg| link.post(Msg::Settings(msg));
             post(SettingsMsg::Profiles(read(
                 api.invoke("get_profiles", json!({})),
@@ -74,11 +81,45 @@ impl App {
                 version: word("version"),
                 host: word("host"),
             });
-            post(SettingsMsg::Programs(
-                programs("detect_editors"),
-                programs("detect_terminals"),
-            ));
+            let remote = api.invoke("remote_config", json!({})).ok();
+            let remote = remote.and_then(|r| serde_json::from_value(r).ok());
+            post(SettingsMsg::Remote(remote));
         });
+        self.look_for_programs();
+    }
+
+    pub(super) fn look_for_programs(&self) {
+        self.link.work(|link, api| {
+            let programs = |command| read(api.invoke(command, json!({})));
+            link.post(Msg::Settings(SettingsMsg::Programs(Programs {
+                editors: programs("detect_editors"),
+                terminals: programs("detect_terminals"),
+            })));
+        });
+    }
+
+    fn take_programs(&mut self, mut found: Programs) {
+        let cache = self.pictures.as_deref();
+        for p in found.editors.iter_mut().chain(&mut found.terminals) {
+            let icon = p.icon.take();
+            p.picture = icon.and_then(|data| decode(cache?, &data));
+        }
+        self.programs = found;
+    }
+
+    /// The program a folder opens in when it is the editor's or the terminal's turn. `None` for
+    /// a command of the user's own.
+    pub fn program(&self, line: Line) -> Option<&Program> {
+        let (found, usual) = match line {
+            Line::Editor => (&self.programs.editors, Some("code")),
+            _ => (&self.programs.terminals, None),
+        };
+        let first = found.first().map(|p| p.command.as_str());
+        let command = match self.prefs.string(line.setting()) {
+            "" => usual.or(first)?,
+            command => command,
+        };
+        found.iter().find(|p| p.command == command)
     }
 
     pub fn close_settings(&mut self) {
@@ -100,12 +141,20 @@ impl App {
     }
 
     pub(super) fn settings_msg(&mut self, msg: SettingsMsg) -> bool {
+        if let SettingsMsg::Programs(found) = msg {
+            self.take_programs(found);
+            return true;
+        }
         let Some(page) = &mut self.settings else {
             return false;
         };
         match msg {
-            SettingsMsg::Programs(editors, terminals) => {
-                (page.editors, page.terminals) = (editors, terminals);
+            SettingsMsg::Programs(_) => {}
+            SettingsMsg::Remote(remote) => page.take_remote(remote),
+            SettingsMsg::RemoteSaved(remote) => {
+                page.saving = false;
+                page.remote_changed = true;
+                page.take_remote(Some(remote));
             }
             SettingsMsg::Profiles(profiles) => page.profiles = profiles,
             SettingsMsg::About { version, host } => (page.version, page.host) = (version, host),
@@ -145,12 +194,8 @@ impl App {
 
     /// Saves what is written in the lines that are settings themselves.
     pub fn settle_lines(&mut self) {
-        let lines = [
-            (Line::Editor, "editorCommand"),
-            (Line::Terminal, "terminalCommand"),
-            (Line::Claude, "claudePath"),
-        ];
-        for (line, key) in lines {
+        for line in [Line::Editor, Line::Terminal, Line::Claude] {
+            let key = line.setting();
             let Some(page) = &mut self.settings else {
                 return;
             };
@@ -172,6 +217,10 @@ impl App {
 
     pub fn choose_program(&mut self, line: Line, command: &str) {
         self.menu = None;
+        if self.settings.is_none() {
+            self.set_pref(line.setting(), json!(command));
+            return;
+        }
         *self.settings_line(line) = TextEdit::new(command);
         self.settle_lines();
     }
@@ -346,6 +395,50 @@ impl App {
         });
     }
 
+    /// Changes how Mandor is reached, from its next start on.
+    pub fn change_remote(&mut self, patch: Value) {
+        let Some(page) = &mut self.settings else {
+            return;
+        };
+        if page.saving {
+            return;
+        }
+        page.trouble.clear();
+        page.saving = self.link.can_write();
+        self.act(&Place::default(), move |api, _| {
+            let saved = api.invoke("remote_config_update", json!({ "patch": patch }));
+            let saved = saved.and_then(|r| Ok(serde_json::from_value(r)?));
+            Ok(Some(Msg::Settings(match saved {
+                Ok(remote) => SettingsMsg::RemoteSaved(remote),
+                Err(e) => SettingsMsg::Failed(format!("{e:#}")),
+            })))
+        });
+    }
+
+    /// Saves the port and the token that are written, as far as they are new.
+    pub fn save_remote(&mut self) {
+        let Some(page) = &mut self.settings else {
+            return;
+        };
+        let mut patch = json!({});
+        let port = page.port.text.trim();
+        match port.parse::<u16>() {
+            Ok(n) if page.remote.as_ref().is_some_and(|r| r.port == n) => {}
+            Ok(n) => patch["port"] = json!(n),
+            Err(_) => {
+                page.trouble = "The port must be a number from 1024 to 65535.".into();
+                return;
+            }
+        }
+        let token = page.token.text.trim();
+        if !token.is_empty() {
+            patch["token"] = json!(token);
+        }
+        if patch != json!({}) {
+            self.change_remote(patch);
+        }
+    }
+
     /// Reads the profiles again, here and in the sidebar.
     pub(super) fn reload_profiles(&mut self) {
         self.load(None);
@@ -363,6 +456,7 @@ impl App {
             Confirm::RemoveMachine(m) => {
                 self.act_simply(&Place::default(), "machine_delete", json!({ "id": m.id }));
             }
+            Confirm::NoRemote => self.change_remote(json!({ "enabled": false })),
             Confirm::Restart => self.act_simply(&Place::default(), "restart_app", json!({})),
             Confirm::Quit => self.act_simply(&Place::default(), "quit_app", json!({})),
         }

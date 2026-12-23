@@ -2,6 +2,7 @@
 
 use mandor_ui::app::{App, Dialog, From, NAME, NAME_HERE, Target, Worktree};
 use mandor_ui::sessions::{Place, PullRequest, SessionRef};
+use mandor_ui::settings::Line;
 use mandor_ui::{demo, views};
 use rune::{Env, Key, Runtime};
 
@@ -250,4 +251,30 @@ fn an_incognito_session_has_only_what_needs_nothing_saved() {
     press(&mut rt, Key::Enter);
     let (_, s) = rt.state.session(&demo::here("stream")).unwrap();
     assert_eq!(s.name, "Secret", "kept by this window");
+}
+
+#[test]
+fn the_header_opens_the_folder_and_chooses_with_what() {
+    let mut rt = window(demo::app());
+    assert!(has(&rt, "open-editor") && has(&rt, "open-terminal"));
+    let editor = |rt: &Runtime<App>| rt.state.program(Line::Editor).map(|p| p.name.clone());
+    assert_eq!(editor(&rt).as_deref(), Some("VS Code"));
+    click(&mut rt, "pick-editor");
+    click(&mut rt, "item-zed");
+    assert_eq!(editor(&rt).as_deref(), Some("Zed"));
+    assert!(rt.state.menu.is_none());
+    rt.state.set_pref("editorCommand", "own --wait".into());
+    assert_eq!(editor(&rt), None);
+    let mut far = demo::app();
+    let studio = far
+        .sections
+        .iter()
+        .find(|s| s.place.machine.is_some())
+        .unwrap();
+    let at = SessionRef {
+        place: studio.place.clone(),
+        id: studio.list.sessions[0].id.clone(),
+    };
+    far.open(at);
+    assert!(!has(&window(far), "open-editor"), "its folder is elsewhere");
 }

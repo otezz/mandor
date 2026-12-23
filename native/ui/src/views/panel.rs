@@ -2,12 +2,14 @@
 
 use rune::{El, PointerButton, PointerEvent, Tx};
 
-use crate::app::{App, From, Shown, Target, pane_key};
-use crate::components::icons::{BACK, CLOSE, MORE};
+use crate::app::{App, From, Menu, Shown, Target, pane_key};
+use crate::components::icons::{BACK, CLOSE, CODE, MORE, TERMINAL};
 use crate::components::{
-    drop_note, header_bar, icon_button, main_panel, pane, split_panel, tile, title, whole_panel,
+    drop_note, header_bar, icon_button, main_panel, more_button, pane, program_button,
+    program_icon, split_panel, tile, title, whole_panel,
 };
 use crate::sessions::{Section, Session, SessionRef, find, tile_for};
+use crate::settings::Line;
 use crate::style::Ui;
 use crate::views::{chat, start, terminal};
 
@@ -25,7 +27,10 @@ pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
     match current.and_then(|at| Some((at, find(&app.sections, at)?))) {
         Some((at, (section, s))) => {
             let head = back(app, ui, header_bar(ui)).children(names(ui, section, s));
-            let head = head.children(chat::header(app, ui)).child(menu(ui, at));
+            let head = head
+                .children(chat::header(app, ui))
+                .children(programs(app, ui, at))
+                .child(menu(ui, at));
             // Its own for each session, so that nothing of one is taken for another's.
             panel.child(session(app, ui, at, s, true, head, whole_panel()))
         }
@@ -62,6 +67,32 @@ fn menu(ui: &Ui, at: &SessionRef) -> El {
         })
 }
 
+/// Opens the session's folder in the editor or the terminal, which are on this computer.
+fn programs(app: &App, ui: &Ui, at: &SessionRef) -> Vec<El> {
+    if ui.narrow || at.place.machine.is_some() {
+        return Vec::new();
+    }
+    let one = |line: Line, with: &'static str, which: Menu, other| {
+        let program = app.program(line);
+        let picture = program.and_then(|p| p.picture.as_ref()).map(|i| i.pixels());
+        let name = program.map_or(with, |p| &p.name);
+        let what = format!("Choose the {with}");
+        let choose = more_button(ui, &what, app.menu == Some(which))
+            .key(which.key())
+            .on_press(move |a: &mut App| a.menu = Some(which));
+        let shown = program_icon(ui, picture, other);
+        let [open, choose] = program_button(ui, shown, &format!("Open in {name}"), choose);
+        let at = at.clone();
+        let open = open
+            .key(format!("open-{with}"))
+            .on_press(move |a: &mut App| a.open_folder(&at, with));
+        [open, choose]
+    };
+    let editor = one(Line::Editor, "editor", Menu::Editor, &CODE);
+    let terminal = one(Line::Terminal, "terminal", Menu::Terminal, &TERMINAL);
+    editor.into_iter().chain(terminal).collect()
+}
+
 /// A session that shares the panel with others.
 fn beside_others(app: &App, ui: &Ui, at: &SessionRef) -> El {
     let current = app.current.as_ref() == Some(at);
@@ -76,6 +107,7 @@ fn beside_others(app: &App, ui: &Ui, at: &SessionRef) -> El {
     let head = header_bar(ui)
         .children(names(ui, section, s))
         .children(chat::header(app, ui).into_iter().filter(|_| current))
+        .children(current.then(|| programs(app, ui, at)).into_iter().flatten())
         .children(current.then(|| menu(ui, at)))
         .child(remove);
     let (pressed, reached) = (at.clone(), at.clone());

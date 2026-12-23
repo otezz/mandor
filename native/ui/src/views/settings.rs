@@ -1,10 +1,10 @@
 //! The settings page.
 
-use rune::{El, Side, Tx};
+use rune::{El, Image, Side, Tx};
 use serde_json::{Value, json};
 
 use crate::app::{App, BELL_FILE, Confirm, Dialog, GroupEdit, Joins, Menu, PickFor, short_path};
-use crate::components::icons::{BACK, CLOSE};
+use crate::components::icons::{BACK, CLOSE, CODE, TERMINAL};
 use crate::components::*;
 use crate::sessions::Place;
 use crate::settings::{Line, Page, Program, SECTIONS, Section};
@@ -42,6 +42,7 @@ pub fn view(app: &App, ui: &Ui, page: &Page, beside_sidebar: bool) -> El {
         Section::Groups => groups(app, ui),
         Section::Profiles => profiles(ui, page),
         Section::Machines => machines(app, ui, page),
+        Section::Remote => remote(ui, page),
         Section::About => about(app, ui, page),
     };
     main_panel(ui, beside_sidebar)
@@ -88,15 +89,18 @@ fn program_label(found: &[Program], command: &str, none: &str) -> String {
     }
 }
 
-fn first_terminal(page: &Page) -> &str {
-    page.terminals.first().map_or("Automatic", |p| &p.name)
+fn first_terminal(app: &App) -> &str {
+    app.programs
+        .terminals
+        .first()
+        .map_or("Automatic", |p| &p.name)
 }
 
 fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
     let editor = app.prefs.string("editorCommand");
     let terminal = app.prefs.string("terminalCommand");
-    let editor_name = program_label(&page.editors, editor, "VS Code");
-    let terminal_name = program_label(&page.terminals, terminal, first_terminal(page));
+    let editor_name = program_label(&app.programs.editors, editor, "VS Code");
+    let terminal_name = program_label(&app.programs.terminals, terminal, first_terminal(app));
     let command = |line: Line| {
         let (key, name, hint, value, field): (_, _, _, _, fn(&mut App) -> &mut _) = match line {
             Line::Editor => (
@@ -639,40 +643,123 @@ fn about(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
             "Stops every running session.",
             ask("quit", "Quit", Confirm::Quit),
         ),
-        setting_row(
-            ui,
-            "Remote access",
-            "Set it up in Mandor's own window: this window comes in through it.",
-            nothing(),
-        ),
     ]
+}
+
+/// How Mandor is reached from elsewhere. This window comes in the same way.
+fn remote(ui: &Ui, page: &Page) -> Vec<El> {
+    let Some(r) = &page.remote else {
+        let about = "This Mandor can't change it from here. Its own window can.";
+        return vec![setting_row(ui, "Remote access", about, nothing())];
+    };
+    let (enabled, lan) = (r.enabled, r.bind_lan);
+    let on = switch(ui, "Allow remote access", enabled)
+        .key("set-remote")
+        .on_press(move |a: &mut App| match enabled {
+            true => a.dialog = Some(Dialog::Confirm(Confirm::NoRemote)),
+            false => a.change_remote(json!({ "enabled": true })),
+        });
+    let mut rows = vec![setting_row(
+        ui,
+        "Allow remote access",
+        "For browsers, phones and this window. By itself it reaches this computer only; a tunnel you trust, such as Tailscale, brings it elsewhere.",
+        on,
+    )];
+    let said = |words: &str, error| event_line(ui, words, error).key("remote-said");
+    let changed = page.remote_changed.then(|| {
+        let restart = act(ui, "restart", "Restart", |a| {
+            a.dialog = Some(Dialog::Confirm(Confirm::Restart));
+        });
+        setting_row(ui, "Saved", "It counts once Mandor has restarted.", restart)
+    });
+    let trouble = (!page.trouble.is_empty()).then(|| said(&page.trouble, true));
+    if !enabled {
+        rows.extend(trouble.into_iter().chain(changed));
+        return rows;
+    }
+    rows.push(setting_row(
+        ui,
+        "Allow the local network",
+        "Any device on the same network can then try to connect, without a tunnel. It needs a token.",
+        switch(ui, "Allow the local network", lan)
+            .key("set-lan")
+            .on_press(move |a: &mut App| a.change_remote(json!({ "bindLan": !lan }))),
+    ));
+    let host = if lan { &page.host } else { "127.0.0.1" };
+    let address = format!("http://{host}:{}", r.port);
+    let copied = address.clone();
+    let copy = button(ui, "Copy", false)
+        .key("copy-address")
+        .on_press(move |a: &mut App, tx: &mut Tx| a.copy(&copied, tx));
+    rows.push(setting_row(ui, "Address", &address, copy));
+    if r.token {
+        let remove = act(ui, "remove-token", "Remove", |a| {
+            a.change_remote(json!({ "token": "" }));
+        });
+        let about = "One is set. Everything that connects has to bring it.";
+        rows.push(setting_row(ui, "Token", about, remove));
+    }
+    let port = text_field(
+        ui,
+        "remote-port",
+        "Port",
+        "7420",
+        &page.port,
+        |a: &mut App| a.settings_line(Line::Port),
+        |a: &mut App, _: &mut Tx| a.save_remote(),
+    );
+    let token = secret_field(
+        ui,
+        "remote-token",
+        "New token",
+        "Letters and digits. Empty changes nothing.",
+        &page.token,
+        |a: &mut App| a.settings_line(Line::Token),
+        |a: &mut App, _: &mut Tx| a.save_remote(),
+    );
+    let label = if page.saving { "Saving" } else { "Save" };
+    let save = button(ui, label, true)
+        .key("save-remote")
+        .on_press(App::save_remote);
+    let buttons = ask_actions().child(save);
+    let parts = [port, token].into_iter().chain(trouble).chain([buttons]);
+    rows.push(setting_part(ui, parts).key("remote-lines"));
+    rows.extend(changed);
+    rows
 }
 
 /// The menus of the page.
 pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
-    let page = app.settings.as_ref()?;
     let which = app.menu?;
-    let choose = |value: &str, label: &str, now: &str, key: &'static str| {
+    let set = |item: El, value: &str, key: &'static str| {
         let to: Value = json!(value);
-        menu_item(ui, label, "", value == now)
-            .key(format!("item-{value}"))
+        item.key(format!("item-{value}"))
             .on_press(move |a: &mut App| {
                 a.menu = None;
                 a.set_pref(key, to.clone());
             })
     };
-    let program = |line: Line, name: &str, command: &str, now: &str| {
+    let choose = |value: &str, label: &str, now: &str, key| {
+        set(menu_item(ui, label, "", value == now), value, key)
+    };
+    let program = |line: Line, name: &str, command: &str, now: &str, picture: Option<&Image>| {
+        let other = if line == Line::Editor {
+            &CODE
+        } else {
+            &TERMINAL
+        };
         let to = command.to_owned();
-        menu_item(ui, name, "", command == now)
+        let picture = picture.map(|i| i.pixels());
+        menu_item_with(ui, program_icon(ui, picture, other), name, command == now)
             .key(format!("item-{command}"))
             .on_press(move |a: &mut App| a.choose_program(line, &to))
     };
     let programs = |line, found: &[Program], key| -> Vec<El> {
         let now = app.prefs.string(key);
-        let auto = program(line, "Automatic", "", now);
+        let auto = program(line, "Automatic", "", now, None);
         let found = found
             .iter()
-            .map(|p| program(line, &p.name, &p.command, now));
+            .map(|p| program(line, &p.name, &p.command, now, p.picture.as_ref()));
         [auto].into_iter().chain(found).collect()
     };
     let items: Vec<El> = match which {
@@ -680,7 +767,11 @@ pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
             let now = app.theme_id();
             let all = app.theme_choices();
             all.iter()
-                .map(|(id, l)| choose(id, l, now, "theme"))
+                .map(|(id, l)| {
+                    let sample = theme_sample(ui, &app.ui_in(id, ui));
+                    let item = menu_item_with(ui, sample, l, id == now);
+                    set(item, id, "theme")
+                })
                 .collect()
         }
         Menu::DefaultModel => {
@@ -688,8 +779,8 @@ pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
             let one = |(v, l): &(&str, &str)| choose(v, l, now, "defaultModel");
             MODELS.iter().map(one).collect()
         }
-        Menu::Editor => programs(Line::Editor, &page.editors, "editorCommand"),
-        Menu::Terminal => programs(Line::Terminal, &page.terminals, "terminalCommand"),
+        Menu::Editor => programs(Line::Editor, &app.programs.editors, "editorCommand"),
+        Menu::Terminal => programs(Line::Terminal, &app.programs.terminals, "terminalCommand"),
         _ => return None,
     };
     let close = |a: &mut App| a.menu = None;
@@ -782,6 +873,11 @@ pub fn confirm_dialog(app: &App, ui: &Ui, what: &Confirm) -> El {
             "Restart Mandor?".into(),
             format!("{} This window connects again by itself.", stops(app)),
             "Restart",
+        ),
+        Confirm::NoRemote => (
+            "Turn off remote access?".into(),
+            "Browsers, phones and this window come in through it. Once Mandor has restarted, only its own window can turn it on again.".into(),
+            "Turn off",
         ),
         Confirm::Quit => (
             "Quit Mandor?".into(),
