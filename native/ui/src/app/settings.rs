@@ -1,0 +1,355 @@
+//! The settings page: reading what it needs, and saving what is changed at once.
+
+use rune::edit::TextEdit;
+use serde_json::{Value, json};
+
+use super::menus::Dialog;
+use super::{App, Msg, Shown};
+use crate::sessions::Place;
+use crate::settings::{Line, Page, Prefs, Profile, Program, Section, parse_palette};
+use crate::start::Folder;
+use crate::theme::DEFAULT_THEME;
+
+pub enum SettingsMsg {
+    Programs(Vec<Program>, Vec<Program>),
+    Profiles(Vec<Profile>),
+    About {
+        version: String,
+        host: String,
+        update: bool,
+    },
+    Failed(String),
+    /// What was being added is there now.
+    Added,
+    Folder(Folder),
+}
+
+/// What is asked before it is done.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Confirm {
+    DeleteProfile(Profile),
+    Restart,
+    Quit,
+}
+
+/// A group's settings while they are edited.
+pub struct GroupEdit {
+    pub place: Place,
+    pub id: String,
+    pub name: TextEdit,
+    pub prefix: TextEdit,
+    pub worktree: bool,
+    /// `None` for the default setting.
+    pub model: Option<String>,
+}
+
+fn read<T: serde::de::DeserializeOwned + Default>(value: anyhow::Result<Value>) -> T {
+    let value = value.ok().and_then(|v| serde_json::from_value(v).ok());
+    value.unwrap_or_default()
+}
+
+impl App {
+    pub fn open_settings(&mut self) {
+        if self.settings.is_some() {
+            return;
+        }
+        self.menu = None;
+        self.context = None;
+        self.settings = Some(Page::new(&self.prefs));
+        self.shown = Shown::Session;
+        self.link.work(|link, api| {
+            let programs = |command| read::<Vec<Program>>(api.invoke(command, json!({})));
+            let post = |msg| link.post(Msg::Settings(msg));
+            post(SettingsMsg::Profiles(read(
+                api.invoke("get_profiles", json!({})),
+            )));
+            let info = api.invoke("app_info", json!({})).unwrap_or_default();
+            let word = |key: &str| info[key].as_str().unwrap_or("").to_owned();
+            let update = api.invoke("update_available", json!({}));
+            post(SettingsMsg::About {
+                version: word("version"),
+                host: word("host"),
+                update: update.is_ok_and(|u| u == true),
+            });
+            post(SettingsMsg::Programs(
+                programs("detect_editors"),
+                programs("detect_terminals"),
+            ));
+        });
+    }
+
+    pub fn close_settings(&mut self) {
+        self.settle_lines();
+        self.settings = None;
+        self.menu = None;
+        if self.current.is_none() {
+            self.shown = Shown::List;
+        }
+    }
+
+    pub fn show_section(&mut self, section: Section) {
+        self.settle_lines();
+        self.menu = None;
+        if let Some(page) = &mut self.settings {
+            page.stop_adding();
+            page.section = section;
+        }
+    }
+
+    pub(super) fn settings_msg(&mut self, msg: SettingsMsg) -> bool {
+        if let SettingsMsg::Folder(folder) = msg {
+            self.dialog = Some(Dialog::DefaultFolder(folder));
+            return true;
+        }
+        let Some(page) = &mut self.settings else {
+            return false;
+        };
+        match msg {
+            SettingsMsg::Programs(editors, terminals) => {
+                (page.editors, page.terminals) = (editors, terminals);
+            }
+            SettingsMsg::Profiles(profiles) => page.profiles = profiles,
+            SettingsMsg::About {
+                version,
+                host,
+                update,
+            } => (page.version, page.host, page.update) = (version, host, update),
+            SettingsMsg::Failed(why) => page.trouble = why,
+            SettingsMsg::Added => page.stop_adding(),
+            SettingsMsg::Folder(_) => {}
+        }
+        true
+    }
+
+    /// Changes a setting here at once, and for every client.
+    pub fn set_pref(&mut self, key: &str, value: Value) {
+        if !self.can_write() && self.link.api.is_some() {
+            self.say("This window only looks, it changes nothing".into());
+            return;
+        }
+        self.prefs.set(key, value.clone());
+        let settings = self.prefs.json();
+        self.apply_settings(&settings);
+        self.act_simply(
+            &Place::default(),
+            "settings_update",
+            json!({ "patch": { key: value } }),
+        );
+    }
+
+    pub fn settings_line(&mut self, line: Line) -> &mut TextEdit {
+        match &mut self.settings {
+            Some(page) => page.line(line),
+            None => &mut self.query,
+        }
+    }
+
+    /// Saves what is written in the lines that are settings themselves.
+    pub fn settle_lines(&mut self) {
+        let lines = [
+            (Line::Editor, "editorCommand"),
+            (Line::Terminal, "terminalCommand"),
+            (Line::Claude, "claudePath"),
+        ];
+        for (line, key) in lines {
+            let Some(page) = &mut self.settings else {
+                return;
+            };
+            let text = page.line(line).text.trim().to_owned();
+            if text == self.prefs.string(key) {
+                continue;
+            }
+            self.set_pref(key, json!(text));
+            if line == Line::Claude {
+                let path = Some(text).filter(|t| !t.is_empty());
+                self.act_simply(
+                    &Place::default(),
+                    "set_claude_path",
+                    json!({ "path": path }),
+                );
+            }
+        }
+    }
+
+    pub fn choose_program(&mut self, line: Line, command: &str) {
+        self.menu = None;
+        *self.settings_line(line) = TextEdit::new(command);
+        self.settle_lines();
+    }
+
+    pub fn browse_default_folder(&mut self, path: Option<&str>) {
+        let args = json!({ "path": path });
+        self.act(&Place::default(), move |api, _| {
+            let folder = serde_json::from_value(api.invoke("browse_dir", args)?)?;
+            Ok(Some(Msg::Settings(SettingsMsg::Folder(folder))))
+        });
+    }
+
+    pub fn take_default_folder(&mut self) {
+        if let Some(Dialog::DefaultFolder(folder)) = self.dialog.take() {
+            self.set_pref("defaultCwd", json!(folder.path));
+        }
+    }
+
+    /// The themes to choose from, by id, the built-in ones first.
+    pub fn theme_choices(&self) -> Vec<(String, String)> {
+        let own: Vec<String> = self
+            .prefs
+            .themes()
+            .iter()
+            .filter_map(|t| t["id"].as_str().map(str::to_owned))
+            .collect();
+        let named = |(id, t): (&String, &crate::theme::Theme)| (id.clone(), t.label.clone());
+        let (mine, mut all): (Vec<_>, Vec<_>) = self
+            .themes
+            .iter()
+            .map(named)
+            .partition(|(id, _)| own.contains(id));
+        all.sort_by_key(|(id, _)| !id.starts_with("neutral"));
+        all.extend(mine);
+        all
+    }
+
+    pub fn theme_id(&self) -> &str {
+        match self.themes.contains_key(&self.theme) {
+            true => &self.theme,
+            false => DEFAULT_THEME,
+        }
+    }
+
+    pub fn add_theme(&mut self) {
+        let id = format!("custom-{:x}", self.now_ms());
+        let Some(page) = &mut self.settings else {
+            return;
+        };
+        let Some(term) = parse_palette(&page.theme_text.text) else {
+            page.trouble = "It needs palette 0 to 15, background and foreground.".into();
+            return;
+        };
+        let label = match page.theme_name.text.trim() {
+            "" => "Custom theme".to_owned(),
+            name => name.to_owned(),
+        };
+        page.stop_adding();
+        let mut themes = self.prefs.themes();
+        themes.push(json!({ "id": id, "label": label, "term": term }));
+        self.set_pref("customThemes", json!(themes));
+        self.set_pref("theme", json!(id));
+    }
+
+    pub fn remove_theme(&mut self, id: &str) {
+        let mut themes = self.prefs.themes();
+        themes.retain(|t| t["id"] != id);
+        if self.theme == id {
+            self.set_pref("theme", json!(DEFAULT_THEME));
+        }
+        self.set_pref("customThemes", json!(themes));
+    }
+
+    pub fn add_profile(&mut self) {
+        let id = format!("p{:x}", self.now_ms());
+        let Some(page) = &mut self.settings else {
+            return;
+        };
+        let name = page.profile_name.text.trim().to_owned();
+        if name.is_empty() {
+            page.trouble = "Give the profile a name.".into();
+            return;
+        }
+        let copy = page.copy_login;
+        self.act(&Place::default(), move |api, _| {
+            let post = |msg| Ok(Some(Msg::Settings(msg)));
+            let add = || -> anyhow::Result<Vec<Profile>> {
+                api.invoke("create_profile", json!({ "id": id, "copyLogin": copy }))?;
+                let all = api.invoke("get_profiles", json!({}))?;
+                let mut all: Vec<Value> = serde_json::from_value(all)?;
+                all.push(json!({ "id": id, "name": name }));
+                api.invoke("save_profiles", json!({ "profiles": all }))?;
+                Ok(serde_json::from_value(json!(all))?)
+            };
+            match add() {
+                Ok(_) => post(SettingsMsg::Added),
+                Err(e) => post(SettingsMsg::Failed(format!("{e:#}"))),
+            }
+        });
+    }
+
+    fn delete_profile(&mut self, id: String) {
+        self.act(&Place::default(), move |api, _| {
+            let all = api.invoke("get_profiles", json!({}))?;
+            let mut all: Vec<Value> = serde_json::from_value(all)?;
+            all.retain(|p| p["id"] != id.as_str());
+            api.invoke("save_profiles", json!({ "profiles": all }))?;
+            api.invoke("delete_profile", json!({ "id": id }))?;
+            Ok(Some(Msg::Settings(SettingsMsg::Added)))
+        });
+    }
+
+    /// Reads the profiles again, here and in the sidebar.
+    pub(super) fn reload_profiles(&mut self) {
+        self.load(None);
+        self.link.call("get_profiles", json!({}), |all| {
+            Some(Msg::Settings(SettingsMsg::Profiles(read(all))))
+        });
+    }
+
+    pub fn confirm(&mut self) {
+        let Some(Dialog::Confirm(what)) = self.dialog.take() else {
+            return;
+        };
+        match what {
+            Confirm::DeleteProfile(p) => self.delete_profile(p.id),
+            Confirm::Restart => self.act_simply(&Place::default(), "restart_app", json!({})),
+            Confirm::Quit => self.act_simply(&Place::default(), "quit_app", json!({})),
+        }
+    }
+
+    pub fn edit_group(&mut self, place: &Place, id: &str) {
+        let Some(g) = self.group(place, id) else {
+            return;
+        };
+        self.dialog = Some(Dialog::Group(GroupEdit {
+            place: place.clone(),
+            id: id.to_owned(),
+            name: TextEdit::new(&g.name),
+            prefix: TextEdit::new(g.name_prefix.as_deref().unwrap_or("")),
+            worktree: g.worktree,
+            model: g.model.clone(),
+        }));
+    }
+
+    pub fn save_group(&mut self) {
+        let Some(Dialog::Group(g)) = self.dialog.take() else {
+            return;
+        };
+        let mut patch = json!({
+            "namePrefix": g.prefix.text.trim(),
+            "worktree": g.worktree,
+            "model": g.model,
+        });
+        let name = g.name.text.trim();
+        if !name.is_empty() {
+            patch["name"] = json!(name);
+        }
+        let args = json!({ "id": g.id, "patch": patch });
+        self.act_simply(&g.place, "group_update", args);
+    }
+
+    pub fn group_name(&mut self) -> &mut TextEdit {
+        match &mut self.dialog {
+            Some(Dialog::Group(g)) => &mut g.name,
+            _ => &mut self.query,
+        }
+    }
+
+    pub fn group_prefix(&mut self) -> &mut TextEdit {
+        match &mut self.dialog {
+            Some(Dialog::Group(g)) => &mut g.prefix,
+            _ => &mut self.query,
+        }
+    }
+
+    pub(super) fn keep_prefs(&mut self, settings: &Value) {
+        self.prefs = Prefs::new(settings);
+    }
+}

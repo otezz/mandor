@@ -1,0 +1,604 @@
+//! The settings page.
+
+use rune::{El, Side, Tx};
+use serde_json::{Value, json};
+
+use crate::app::{App, Confirm, Dialog, GroupEdit, Menu, short_path};
+use crate::components::icons::{BACK, CLOSE};
+use crate::components::*;
+use crate::settings::{Line, Page, Program, SECTIONS, Section};
+use crate::start::MODELS;
+use crate::style::Ui;
+
+const HOURS: (f64, f64) = (1.0, 168.0);
+const POINTS: (f64, f64) = (6.0, 24.0);
+
+pub fn view(app: &App, ui: &Ui, page: &Page, beside_sidebar: bool) -> El {
+    let (icon, label) = if ui.narrow {
+        (&BACK, "Back to sessions")
+    } else {
+        (&CLOSE, "Close settings")
+    };
+    let close = icon_button(ui, icon, label)
+        .key("close-settings")
+        .on_press(App::close_settings);
+    let head = header_bar(ui);
+    let head = if ui.narrow {
+        head.child(close).child(title(ui, "", "Settings"))
+    } else {
+        head.child(title(ui, "", "Settings")).child(close)
+    };
+    let tabs = SECTIONS.map(|(section, label)| {
+        tab(ui, label, None, section == page.section)
+            .key(format!("section-{label}"))
+            .on_press(move |a: &mut App| a.show_section(section))
+    });
+    let rows = match page.section {
+        Section::General => general(app, ui, page),
+        Section::Appearance => appearance(app, ui, page),
+        Section::Sessions => sessions(app, ui),
+        Section::Notifications => notifications(app, ui),
+        Section::Groups => groups(app, ui),
+        Section::Profiles => profiles(ui, page),
+        Section::About => about(ui, page),
+    };
+    main_panel(ui, beside_sidebar)
+        .child(head)
+        .child(settings_tabs(ui, tabs))
+        .child(settings_page(ui, rows))
+}
+
+fn flag(app: &App, ui: &Ui, key: &'static str, name: &str, about: &str) -> El {
+    let on = app.prefs.on(key);
+    let control = switch(ui, name, on)
+        .key(format!("set-{key}"))
+        .on_press(move |a: &mut App| a.set_pref(key, json!(!on)));
+    setting_row(ui, name, about, control)
+}
+
+fn act(ui: &Ui, key: &str, label: &str, run: impl Fn(&mut App) + 'static) -> El {
+    button(ui, label, false).key(key.to_owned()).on_press(run)
+}
+
+fn pick(app: &App, ui: &Ui, menu: Menu, what: &str, value: &str) -> El {
+    picker(ui, what, value, app.menu == Some(menu))
+        .key(menu.key())
+        .on_press(move |a: &mut App| a.menu = Some(menu))
+}
+
+fn number(ui: &Ui, key: &'static str, now: f64, (least, most): (f64, f64), words: &str) -> El {
+    let step = |sign: &str, label: &str, by: f64| {
+        let to = (now + by).clamp(least, most);
+        step_button(ui, sign, label)
+            .key(format!("{label}-{key}"))
+            .on_press(move |a: &mut App| a.set_pref(key, json!(to as i64)))
+    };
+    let (less, more) = (step("\u{2212}", "Less", -1.0), step("+", "More", 1.0));
+    stepper(ui, words, less, more)
+}
+
+fn program_label(found: &[Program], command: &str, none: &str) -> String {
+    let known = found.iter().find(|p| p.command == command);
+    match known {
+        Some(p) => p.name.clone(),
+        None if command.is_empty() => none.into(),
+        None => "Own command".into(),
+    }
+}
+
+fn first_terminal(page: &Page) -> &str {
+    page.terminals.first().map_or("Automatic", |p| &p.name)
+}
+
+fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
+    let editor = app.prefs.string("editorCommand");
+    let terminal = app.prefs.string("terminalCommand");
+    let editor_name = program_label(&page.editors, editor, "VS Code");
+    let terminal_name = program_label(&page.terminals, terminal, first_terminal(page));
+    let command = |line: Line| {
+        let (key, name, hint, value, field): (_, _, _, _, fn(&mut App) -> &mut _) = match line {
+            Line::Editor => (
+                "editor-command",
+                "Editor command",
+                "code --wait",
+                &page.editor,
+                |a| a.settings_line(Line::Editor),
+            ),
+            Line::Terminal => (
+                "terminal-command",
+                "Terminal command, {path} is the folder",
+                "ghostty --working-directory={path}",
+                &page.terminal,
+                |a| a.settings_line(Line::Terminal),
+            ),
+            _ => (
+                "claude-path",
+                "Path to claude",
+                "The one on PATH",
+                &page.claude,
+                |a| a.settings_line(Line::Claude),
+            ),
+        };
+        text_field(
+            ui,
+            key,
+            name,
+            hint,
+            value,
+            field,
+            |a: &mut App, _: &mut Tx| {
+                a.settle_lines();
+            },
+        )
+    };
+    vec![
+        flag(
+            app,
+            ui,
+            "resumeOnStart",
+            "Resume sessions after a restart",
+            "Starts every session again when Mandor starts, one at a time.",
+        ),
+        flag(
+            app,
+            ui,
+            "startHidden",
+            "Start in the tray",
+            "Mandor starts without its own window. Sessions run as usual.",
+        ),
+        setting_row(
+            ui,
+            "Editor",
+            "For \u{201c}Open in editor\u{201d}.",
+            pick(app, ui, Menu::Editor, "Editor", &editor_name),
+        ),
+        setting_row(
+            ui,
+            "Terminal",
+            "For \u{201c}Open in terminal\u{201d}.",
+            pick(app, ui, Menu::Terminal, "Terminal", &terminal_name),
+        ),
+        setting_part(
+            ui,
+            [
+                dialog_text(ui, "Commands of your own. Enter saves."),
+                command(Line::Editor),
+                command(Line::Terminal),
+                command(Line::Claude),
+            ],
+        ),
+    ]
+}
+
+fn appearance(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
+    let choices = app.theme_choices();
+    let id = app.theme_id();
+    let name = choices.iter().find(|(i, _)| i == id).map_or("", |(_, l)| l);
+    let points = app.prefs.number("terminalFontSize", 11.0);
+    let add = act(ui, "add-theme", "Add", |a| {
+        if let Some(page) = &mut a.settings {
+            page.adding = true;
+        }
+    });
+    let mut rows = vec![
+        setting_row(
+            ui,
+            "Theme",
+            "For this window and Mandor's own.",
+            pick(app, ui, Menu::Theme, "Theme", name),
+        ),
+        setting_row(
+            ui,
+            "Terminal text size",
+            "In points. Ctrl and + or \u{2212} makes all of this window larger or smaller.",
+            number(ui, "terminalFontSize", points, POINTS, &points.to_string()),
+        ),
+        setting_row(
+            ui,
+            "Your themes",
+            "Paste the palette of a Ghostty theme file.",
+            add,
+        ),
+    ];
+    if page.adding {
+        let name = text_field(
+            ui,
+            "theme-name",
+            "Name",
+            "Custom theme",
+            &page.theme_name,
+            |a: &mut App| a.settings_line(Line::ThemeName),
+            |a: &mut App, _: &mut Tx| a.add_theme(),
+        );
+        let paste = text_area(
+            ui,
+            "theme-text",
+            "Palette",
+            "palette = 0=#1d1f21\nbackground = #282c34\nforeground = #ffffff",
+            &page.theme_text,
+            |a: &mut App| a.settings_line(Line::ThemeText),
+        );
+        rows.push(adding(ui, page, [name, paste], "Add theme", App::add_theme));
+    }
+    for t in app.prefs.themes() {
+        let id = t["id"].as_str().unwrap_or("").to_owned();
+        let label = t["label"].as_str().unwrap_or("Custom theme");
+        let key = format!("remove-theme-{id}");
+        let remove = act(ui, &key, "Remove", move |a| a.remove_theme(&id));
+        rows.push(setting_row(ui, label, "", remove));
+    }
+    rows
+}
+
+fn adding(
+    ui: &Ui,
+    page: &Page,
+    fields: impl IntoIterator<Item = El>,
+    label: &str,
+    add: fn(&mut App),
+) -> El {
+    let trouble = (!page.trouble.is_empty()).then(|| event_line(ui, &page.trouble, true));
+    let cancel = act(ui, "cancel-adding", "Cancel", |a| {
+        if let Some(page) = &mut a.settings {
+            page.stop_adding();
+        }
+    });
+    let ok = button(ui, label, true).key("add-it").on_press(add);
+    let buttons = ask_actions().child(ok).child(cancel);
+    let fields = fields.into_iter().chain(trouble).chain([buttons]);
+    setting_part(ui, fields)
+}
+
+fn sessions(app: &App, ui: &Ui) -> Vec<El> {
+    let folder = app.prefs.string("defaultCwd").to_owned();
+    let shown = match folder.as_str() {
+        "" => "None: new sessions start where the last one did.".into(),
+        folder => short_path(folder),
+    };
+    let from = Some(folder.clone()).filter(|f| !f.is_empty());
+    let choose = act(ui, "choose-folder", "Choose", move |a| {
+        a.browse_default_folder(from.as_deref());
+    });
+    let clear = (!folder.is_empty()).then(|| {
+        act(ui, "clear-folder", "Clear", |a| {
+            a.set_pref("defaultCwd", json!(""));
+        })
+    });
+    let buttons = clear.into_iter().chain([choose]);
+    let model = app.prefs.string("defaultModel");
+    let model = MODELS.iter().find(|(v, _)| *v == model);
+    let mut rows = vec![
+        setting_row(ui, "Default folder", &shown, picker_row(ui, buttons)),
+        setting_row(
+            ui,
+            "Model for new sessions",
+            "",
+            pick(
+                app,
+                ui,
+                Menu::DefaultModel,
+                "Model",
+                model.map_or("Default model", |(_, l)| l),
+            ),
+        ),
+        flag(
+            app,
+            ui,
+            "chatByDefault",
+            "Chat view for new sessions",
+            "Off starts new and resumed sessions in the terminal view.",
+        ),
+        flag(
+            app,
+            ui,
+            "remoteByDefault",
+            "Remote control for new sessions",
+            "Shows them in the Claude app.",
+        ),
+        flag(
+            app,
+            ui,
+            "closeWithoutApproval",
+            "Let sessions close sessions freely",
+            "Without asking you first. Those that work, wait for you or are incognito stay.",
+        ),
+        flag(
+            app,
+            ui,
+            "suspendIdle",
+            "Suspend idle sessions",
+            "Stops their claude to free memory. They stay in the list and continue when opened.",
+        ),
+    ];
+    if app.prefs.on("suspendIdle") {
+        let hours = app.prefs.number("suspendIdleHours", 3.0);
+        let words = format!("{hours} h");
+        let control = number(ui, "suspendIdleHours", hours, HOURS, &words);
+        rows.push(setting_row(
+            ui,
+            "Suspend after",
+            "Hours without anything happening.",
+            control,
+        ));
+    }
+    rows
+}
+
+fn notifications(app: &App, ui: &Ui) -> Vec<El> {
+    vec![
+        flag(
+            app,
+            ui,
+            "notifications",
+            "Desktop notifications",
+            "When a session needs you and you aren't in this window or Mandor's own.",
+        ),
+        flag(
+            app,
+            ui,
+            "notifyTurnDone",
+            "Also when a turn finishes",
+            "Not only when Claude asks something.",
+        ),
+        flag(
+            app,
+            ui,
+            "pushWhileFocused",
+            "Always push to phones",
+            "Even while you are at this computer. Phones are set up from the phone.",
+        ),
+        flag(
+            app,
+            ui,
+            "bellSound",
+            "Bell sound",
+            "Mandor's own window plays it when a session needs you.",
+        ),
+    ]
+}
+
+fn groups(app: &App, ui: &Ui) -> Vec<El> {
+    let place = crate::sessions::Place::default();
+    let new = act(ui, "new-group", "New group", {
+        let place = place.clone();
+        move |a| a.ask_new_group_plainly(place.clone())
+    });
+    let mut rows = vec![setting_row(
+        ui,
+        "Groups",
+        "Sessions started in a group's folder join it.",
+        new,
+    )];
+    let section = app.sections.iter().find(|s| s.place == place);
+    for g in section.iter().flat_map(|s| &s.list.groups) {
+        let (id, to) = (g.id.clone(), place.clone());
+        let about = match &g.dir {
+            Some(dir) => short_path(dir),
+            None => "Collects no folder".into(),
+        };
+        let edit = act(ui, &format!("edit-group-{id}"), "Edit", move |a| {
+            a.edit_group(&to, &id);
+        });
+        rows.push(setting_row(ui, &g.name, &about, edit));
+    }
+    rows
+}
+
+fn profiles(ui: &Ui, page: &Page) -> Vec<El> {
+    let add = act(ui, "add-profile", "Add", |a| {
+        if let Some(page) = &mut a.settings {
+            page.adding = true;
+        }
+    });
+    let mut rows = vec![setting_row(
+        ui,
+        "Profiles",
+        "Each is a Claude login and history of its own. Your own ~/.claude stays as it is.",
+        add,
+    )];
+    if page.adding {
+        let name = text_field(
+            ui,
+            "profile-name",
+            "Name",
+            "Personal",
+            &page.profile_name,
+            |a: &mut App| a.settings_line(Line::ProfileName),
+            |a: &mut App, _: &mut Tx| a.add_profile(),
+        );
+        let copy = check_row(
+            ui,
+            "Copy my login",
+            "Off starts logged out, to log in with another account",
+            page.copy_login,
+        )
+        .key("copy-login")
+        .on_press(|a: &mut App| {
+            if let Some(page) = &mut a.settings {
+                page.copy_login = !page.copy_login;
+            }
+        });
+        rows.push(adding(
+            ui,
+            page,
+            [name, copy],
+            "Add profile",
+            App::add_profile,
+        ));
+    }
+    for p in &page.profiles {
+        let what = p.clone();
+        let key = format!("delete-profile-{}", p.id);
+        let delete = act(ui, &key, "Delete", move |a| {
+            a.dialog = Some(Dialog::Confirm(Confirm::DeleteProfile(what.clone())));
+        });
+        rows.push(setting_row(ui, &p.name, "", delete));
+    }
+    rows
+}
+
+fn about(ui: &Ui, page: &Page) -> Vec<El> {
+    let ask = |key: &str, label: &str, what: Confirm| {
+        act(ui, key, label, move |a| {
+            a.dialog = Some(Dialog::Confirm(what.clone()));
+        })
+    };
+    let newer = match page.update {
+        true => ". A newer one is installed: restart to use it.",
+        false => "",
+    };
+    let version = format!("{} on {}{newer}", page.version, page.host);
+    vec![
+        setting_row(ui, "Version", &version, nothing()),
+        setting_row(
+            ui,
+            "Restart Mandor",
+            "Its sessions stop, and start again when resuming after a restart is on.",
+            ask("restart", "Restart", Confirm::Restart),
+        ),
+        setting_row(
+            ui,
+            "Quit Mandor",
+            "Stops every running session.",
+            ask("quit", "Quit", Confirm::Quit),
+        ),
+        setting_row(
+            ui,
+            "Remote access and machines",
+            "Set these up in Mandor's own window: they hold access tokens, so they can't be changed from outside.",
+            nothing(),
+        ),
+    ]
+}
+
+/// The menus of the page.
+pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
+    let page = app.settings.as_ref()?;
+    let which = app.menu?;
+    let choose = |value: &str, label: &str, now: &str, key: &'static str| {
+        let to: Value = json!(value);
+        menu_item(ui, label, "", value == now)
+            .key(format!("item-{value}"))
+            .on_press(move |a: &mut App| {
+                a.menu = None;
+                a.set_pref(key, to.clone());
+            })
+    };
+    let program = |line: Line, name: &str, command: &str, now: &str| {
+        let to = command.to_owned();
+        menu_item(ui, name, "", command == now)
+            .key(format!("item-{command}"))
+            .on_press(move |a: &mut App| a.choose_program(line, &to))
+    };
+    let programs = |line, found: &[Program], key| -> Vec<El> {
+        let now = app.prefs.string(key);
+        let auto = program(line, "Automatic", "", now);
+        let found = found
+            .iter()
+            .map(|p| program(line, &p.name, &p.command, now));
+        [auto].into_iter().chain(found).collect()
+    };
+    let items: Vec<El> = match which {
+        Menu::Theme => {
+            let now = app.theme_id();
+            let all = app.theme_choices();
+            all.iter()
+                .map(|(id, l)| choose(id, l, now, "theme"))
+                .collect()
+        }
+        Menu::DefaultModel => {
+            let now = app.prefs.string("defaultModel");
+            let one = |(v, l): &(&str, &str)| choose(v, l, now, "defaultModel");
+            MODELS.iter().map(one).collect()
+        }
+        Menu::Editor => programs(Line::Editor, &page.editors, "editorCommand"),
+        Menu::Terminal => programs(Line::Terminal, &page.terminals, "terminalCommand"),
+        _ => return None,
+    };
+    let close = |a: &mut App| a.menu = None;
+    Some(menu(ui, which.key(), Side::Bottom, "", items, close))
+}
+
+pub fn group_dialog(ui: &Ui, g: &GroupEdit) -> El {
+    let close = |a: &mut App| a.dialog = None;
+    let save = |a: &mut App, _: &mut Tx| a.save_group();
+    let models = [(None, "Default setting"), (Some(""), "Claude's own")]
+        .into_iter()
+        .chain(MODELS[1..].iter().map(|(v, l)| (Some(*v), *l)));
+    let models = models.map(|(value, label)| {
+        let to = value.map(str::to_owned);
+        tab(ui, label, None, g.model.as_deref() == value)
+            .key(format!("group-model-{label}"))
+            .on_press(move |a: &mut App| {
+                if let Some(Dialog::Group(g)) = &mut a.dialog {
+                    g.model.clone_from(&to);
+                }
+            })
+    });
+    let worktree = check_row(
+        ui,
+        "Worktree",
+        "New sessions work in a copy of the repository",
+        g.worktree,
+    )
+    .key("group-worktree")
+    .on_press(|a: &mut App| {
+        if let Some(Dialog::Group(g)) = &mut a.dialog {
+            g.worktree = !g.worktree;
+        }
+    });
+    let content = [
+        text_field(ui, "group-name", "Name", "", &g.name, App::group_name, save),
+        text_field(
+            ui,
+            "group-prefix",
+            "New sessions' names start with",
+            "Nothing",
+            &g.prefix,
+            App::group_prefix,
+            save,
+        ),
+        dialog_text(ui, "Model for new sessions"),
+        tab_bar(ui).children(models),
+        worktree,
+    ];
+    let buttons = [
+        button(ui, "Cancel", false)
+            .key("dialog-cancel")
+            .on_press(close),
+        button(ui, "Save", true)
+            .key("dialog-ok")
+            .on_press(App::save_group),
+    ];
+    dialog(ui, "Edit group", content, buttons, close)
+}
+
+pub fn confirm_dialog(ui: &Ui, what: &Confirm) -> El {
+    let (heading, words, ok) = match what {
+        Confirm::DeleteProfile(p) => (
+            format!("Delete {}?", p.name),
+            "Its login, settings and conversations are deleted for good.",
+            "Delete",
+        ),
+        Confirm::Restart => (
+            "Restart Mandor?".into(),
+            "Every running session stops. This window connects again by itself.",
+            "Restart",
+        ),
+        Confirm::Quit => (
+            "Quit Mandor?".into(),
+            "Every running session stops, and this window has nothing to show until Mandor runs again.",
+            "Quit",
+        ),
+    };
+    let close = |a: &mut App| a.dialog = None;
+    let buttons = [
+        button(ui, "Cancel", true)
+            .key("dialog-cancel")
+            .on_press(close),
+        button(ui, ok, false)
+            .key("dialog-ok")
+            .on_press(App::confirm),
+    ];
+    dialog(ui, &heading, [dialog_text(ui, words)], buttons, close)
+}

@@ -341,15 +341,22 @@ pub async fn session_close(
 // --- what clients show, which the idle sweep leaves running ---
 
 #[derive(Default)]
-pub struct Viewing(Mutex<HashMap<String, (Vec<String>, Instant)>>);
+pub struct Viewing(Mutex<HashMap<String, View>>);
+
+struct View {
+    ids: Vec<String>,
+    /// The user is at this client now.
+    focused: bool,
+    at: Instant,
+}
 
 impl Viewing {
-    fn set(&self, client_id: String, ids: Vec<String>, now: Instant) {
+    fn set(&self, client_id: String, ids: Vec<String>, focused: bool, at: Instant) {
         if let Ok(mut m) = self.0.lock() {
-            if ids.is_empty() {
+            if ids.is_empty() && !focused {
                 m.remove(&client_id);
             } else {
-                m.insert(client_id, (ids, now));
+                m.insert(client_id, View { ids, focused, at });
             }
         }
     }
@@ -371,18 +378,27 @@ impl Viewing {
         let Ok(mut m) = self.0.lock() else {
             return HashSet::new();
         };
-        m.retain(|_, (_, at)| now.duration_since(*at) < VIEWING_TTL);
-        m.values()
-            .flat_map(|(ids, _)| ids.iter().cloned())
-            .collect()
+        m.retain(|_, v| now.duration_since(v.at) < VIEWING_TTL);
+        m.values().flat_map(|v| v.ids.iter().cloned()).collect()
+    }
+
+    /// The user is at one of the clients, which shows them what happens.
+    pub fn focused(&self, now: Instant) -> bool {
+        let fresh = |v: &View| v.focused && now.duration_since(v.at) < VIEWING_TTL;
+        self.0.lock().is_ok_and(|m| m.values().any(fresh))
     }
 }
 
 /// The sessions a client shows now (all of them, replacing its last report).
 /// Report again at least once a minute while they stay shown.
 #[tauri::command]
-pub fn set_viewing(state: State<Viewing>, client_id: String, ids: Vec<String>) {
-    state.set(client_id, ids, Instant::now());
+pub fn set_viewing(
+    state: State<Viewing>,
+    client_id: String,
+    ids: Vec<String>,
+    focused: Option<bool>,
+) {
+    state.set(client_id, ids, focused == Some(true), Instant::now());
 }
 
 /// "Resume sessions on start" for a Mandor with no window (--headless), where
@@ -502,21 +518,34 @@ mod tests {
     }
 
     #[test]
+    fn a_focused_client_counts_until_its_report_is_old() {
+        let v = Viewing::default();
+        let t0 = Instant::now();
+        v.set("a".into(), vec!["s1".into()], false, t0);
+        assert!(!v.focused(t0));
+        v.set("a".into(), vec![], true, t0);
+        assert!(v.focused(t0), "with nothing shown too");
+        assert!(!v.focused(t0 + VIEWING_TTL));
+        v.forget("a");
+        assert!(!v.focused(t0));
+    }
+
+    #[test]
     fn viewing_replaces_expires_and_forgets() {
         let v = Viewing::default();
         let t0 = Instant::now();
-        v.set("a".into(), vec!["s1".into(), "s2".into()], t0);
-        v.set("b".into(), vec!["s3".into()], t0);
-        v.set("a".into(), vec!["s2".into()], t0);
+        v.set("a".into(), vec!["s1".into(), "s2".into()], false, t0);
+        v.set("b".into(), vec!["s3".into()], false, t0);
+        v.set("a".into(), vec!["s2".into()], false, t0);
         let ids = |now| {
             let mut ids: Vec<String> = v.shown(now).into_iter().collect();
             ids.sort();
             ids
         };
         assert_eq!(ids(t0), ["s2", "s3"]);
-        v.set("b".into(), vec![], t0);
+        v.set("b".into(), vec![], false, t0);
         assert_eq!(ids(t0), ["s2"]);
-        v.set("b".into(), vec!["s3".into()], t0 + VIEWING_TTL);
+        v.set("b".into(), vec!["s3".into()], false, t0 + VIEWING_TTL);
         assert_eq!(ids(t0 + VIEWING_TTL), ["s3"]);
         v.forget("b");
         assert!(ids(t0 + VIEWING_TTL).is_empty());
@@ -526,9 +555,9 @@ mod tests {
     fn forget_drops_the_clients_pages_only() {
         let v = Viewing::default();
         let t0 = Instant::now();
-        v.set("c".into(), vec!["s1".into()], t0);
-        v.set("c:p1".into(), vec!["s2".into()], t0);
-        v.set("cx:p1".into(), vec!["s3".into()], t0);
+        v.set("c".into(), vec!["s1".into()], false, t0);
+        v.set("c:p1".into(), vec!["s2".into()], false, t0);
+        v.set("cx:p1".into(), vec!["s3".into()], false, t0);
         v.forget("c");
         assert_eq!(v.shown(t0).into_iter().collect::<Vec<_>>(), ["s3"]);
     }

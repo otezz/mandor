@@ -8,6 +8,7 @@ use crate::components::*;
 use crate::sessions::{Place, SessionRef};
 use crate::style::Ui;
 use crate::views::chat::servers_dialog;
+use crate::views::settings::{confirm_dialog, group_dialog};
 use crate::views::start::browser;
 
 pub fn overlays(app: &App, ui: &Ui) -> Option<El> {
@@ -175,11 +176,13 @@ fn group(app: &App, ui: &Ui, place: &Place, id: Option<&str>) -> Option<Vec<El>>
         a.browse_group_folder(&to, &group, dir.as_deref());
     });
     let (to, group) = (place.clone(), id.to_owned());
+    let edit = item(ui, "Edit", "", false, move |a, _| a.edit_group(&to, &group));
+    let (to, group) = (place.clone(), id.to_owned());
     let label = "Delete group";
     let delete = act(menu_danger(ui, label), label, move |a, _| {
         a.delete_group(&to, &group);
     });
-    Some(vec![new, rename, folder, menu_divider(ui), delete])
+    Some(vec![new, rename, edit, folder, menu_divider(ui), delete])
 }
 
 fn cancel(ui: &Ui) -> El {
@@ -203,6 +206,15 @@ fn open_dialog(app: &App, ui: &Ui, open: &Dialog) -> El {
             worktree,
             remove,
         } => closing(app, ui, at, worktree.as_ref(), *remove),
+        Dialog::Confirm(what) => confirm_dialog(ui, what),
+        Dialog::Group(g) => group_dialog(ui, g),
+        Dialog::DefaultFolder(folder) => browser(
+            ui,
+            folder,
+            |a, path| a.browse_default_folder(Some(path)),
+            App::take_default_folder,
+            |a| a.dialog = None,
+        ),
         Dialog::Servers(s) => servers_dialog(app, ui, s),
         Dialog::GroupFolder(place, id, folder) => {
             let (place, id) = (place.clone(), id.clone());

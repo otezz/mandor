@@ -29,8 +29,13 @@ pub fn set_foreground(window: tauri::Window, state: tauri::State<Foreground>, fo
     }
 }
 
-/// The user is looking at the window that shows this profile's sessions.
+/// The user is looking at the window that shows this profile's sessions, or at
+/// a client that says so.
 fn looking(app: &AppHandle, profile: Option<&str>) -> bool {
+    let clients = app.state::<crate::client_api::Viewing>();
+    if clients.focused(std::time::Instant::now()) {
+        return true;
+    }
     let label = window_label(profile);
     app.get_webview_window(&label).is_some()
         && app

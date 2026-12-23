@@ -46,6 +46,9 @@ impl App {
 
     /// Opens the page for `place`, for one of its groups if named.
     pub fn new_session(&mut self, place: Place, group: Option<&str>, tx: &mut Tx) {
+        if self.settings.is_some() {
+            self.close_settings();
+        }
         let from = self.current.take();
         if from.is_some() {
             self.swap_draft(from);

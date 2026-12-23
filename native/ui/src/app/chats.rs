@@ -61,6 +61,11 @@ pub enum Menu {
     Options,
     /// What the session has used.
     Usage,
+    /// Those of the settings page.
+    Theme,
+    Editor,
+    Terminal,
+    DefaultModel,
 }
 
 impl Menu {
@@ -76,6 +81,10 @@ impl Menu {
             Self::NewModel => "pick-new-model",
             Self::Options => "pick-options",
             Self::Usage => "usage",
+            Self::Theme => "pick-theme",
+            Self::Editor => "pick-editor",
+            Self::Terminal => "pick-terminal",
+            Self::DefaultModel => "pick-default-model",
         }
     }
 }

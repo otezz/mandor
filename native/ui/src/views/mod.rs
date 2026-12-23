@@ -3,6 +3,7 @@
 mod chat;
 mod menus;
 mod panel;
+mod settings;
 mod sidebar;
 mod start;
 mod terminal;
@@ -25,13 +26,17 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         (app.sidebar_open, true)
     };
     let sidebar = list.then(|| sidebar::view(app, &ui));
-    let panel = main.then(|| panel::view(app, &ui, list));
+    let panel = main.then(|| match &app.settings {
+        Some(page) => settings::view(app, &ui, page, list),
+        None => panel::view(app, &ui, list),
+    });
     screen(&ui)
         .child(title_bar(&ui, cx.chrome_insets(), window_buttons(app, &ui)))
         .child(panes(sidebar.into_iter().chain(panel)))
         .children(chat::suggestions(app, &ui))
         .children(chat::open_menu(app, &ui))
         .children(start::overlays(app, &ui))
+        .children(settings::open_menu(app, &ui))
         .children(menus::overlays(app, &ui))
         .children(app.said().map(|words| toast(&ui, words)))
 }

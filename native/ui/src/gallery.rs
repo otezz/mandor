@@ -543,9 +543,39 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         ),
     ]);
     let under = menu_at(ui, (480.0, 360.0), "", items, |_: &mut App| {});
+    let settings = col().w(400.0).h(420.0).child(settings_page(
+        ui,
+        [
+            settings_tabs(ui, [tab(ui, "General", None, true)]),
+            setting_row(ui, "On", "What it does.", switch(ui, "On", true)),
+            setting_row(ui, "Off", "", switch(ui, "Off", false)),
+            setting_row(
+                ui,
+                "Text size",
+                "",
+                stepper(
+                    ui,
+                    "11",
+                    step_button(ui, "\u{2212}", "Less"),
+                    step_button(ui, "+", "More"),
+                ),
+            ),
+            setting_part(
+                ui,
+                [text_area(
+                    ui,
+                    "gallery-area",
+                    "Palette",
+                    "Paste it here",
+                    &app.start.name,
+                    App::start_name,
+                )],
+            ),
+        ],
+    ));
     screen(ui)
         .child(
-            panes([parts, column().child(page), beside])
+            panes([parts, column().child(page).child(settings), beside])
                 .padding(space::S5)
                 .gap(space::S6),
         )

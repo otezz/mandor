@@ -669,6 +669,7 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
                 req_str(&args, "clientId")?,
                 serde_json::from_value(args.get("ids").cloned().unwrap_or(Value::Null))
                     .map_err(|e| format!("missing/invalid field: ids ({e})"))?,
+                Some(flag(&args, "focused")),
             );
             Ok(Value::Null)
         }
@@ -825,6 +826,8 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
         }
         "app_info" => Ok(super::app_info()),
         "is_dev" => Ok(json!(super::is_dev())),
+        "detect_editors" => to_value(super::detect_editors().await),
+        "detect_terminals" => to_value(super::detect_terminals().await),
         "list_fonts" => to_value(super::list_fonts().await?),
         "push_public_key" => Ok(json!(crate::push::push_public_key()?)),
         "push_subscribe" => {

@@ -5,6 +5,7 @@
 
 use mandor_ui::api::{Api, token_from_env};
 use mandor_ui::app::{App, From, Menu, Target};
+use mandor_ui::settings::Section;
 use mandor_ui::{demo, gallery, style, views};
 use rune::{AppSpec, Cx, El, Titlebar};
 
@@ -46,6 +47,18 @@ const SCENES: &[Scene] = &[
     ("servers", |a| {
         replace(a, demo::servers());
         a.open_servers();
+    }),
+    ("settings", |a| replace(a, demo::settings(Section::General))),
+    ("settings-look", |a| {
+        replace(a, demo::settings(Section::Appearance));
+        a.settings.as_mut().unwrap().adding = true;
+    }),
+    ("settings-theme", |a| {
+        replace(a, demo::settings(Section::Appearance));
+        a.menu = Some(Menu::Theme);
+    }),
+    ("settings-groups", |a| {
+        replace(a, demo::settings(Section::Groups));
     }),
     ("question", |a| replace(a, demo::question())),
     ("plan", |a| replace(a, demo::plan())),

@@ -12,6 +12,7 @@ mod dialog;
 mod field;
 mod layout;
 mod row;
+mod setting;
 mod status;
 
 pub use button::{icon_button, nav_button, tab};
@@ -35,6 +36,10 @@ pub use layout::{
 };
 pub use row::{
     earlier_row, empty_line, group_header, label_header, landing_mark, place_header, session_row,
+};
+pub use setting::{
+    setting_part, setting_row, settings_page, settings_tabs, step_button, stepper, switch,
+    text_area,
 };
 pub use status::{
     fact, meter, server_row, state_mark, tile, unseen_dot, usage, usage_ring, working_mark,

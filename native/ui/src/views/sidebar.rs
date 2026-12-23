@@ -130,5 +130,9 @@ fn footer(app: &App, ui: &Ui) -> El {
         Some(trouble) => trouble.clone(),
         None => needs_you(&app.sections),
     };
-    footer_bar(ui, &status).child(icon_button(ui, &GEAR, "Settings").key("settings"))
+    footer_bar(ui, &status).child(
+        icon_button(ui, &GEAR, "Settings")
+            .key("settings")
+            .on_press(App::open_settings),
+    )
 }

@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::mcp::Servers;
+use super::settings::{Confirm, GroupEdit};
 use super::terminals::TERMINAL;
 use super::{App, COMPOSER, Msg, Shown};
 use crate::api::Api;
@@ -68,6 +69,10 @@ pub enum Dialog {
     },
     /// The MCP servers of the session on screen.
     Servers(Servers),
+    Confirm(Confirm),
+    Group(GroupEdit),
+    /// The folder new sessions start in.
+    DefaultFolder(Folder),
     /// The folder whose sessions join a group.
     GroupFolder(Place, String, Folder),
 }
@@ -103,7 +108,7 @@ impl App {
     }
 
     /// Does something on the computer of `place`, off the window's thread; a failure is said.
-    fn act(
+    pub(super) fn act(
         &mut self,
         place: &Place,
         work: impl FnOnce(&Api, &Place) -> anyhow::Result<Option<Msg>> + Send + 'static,
@@ -216,6 +221,10 @@ impl App {
         let name = named(name);
         self.dialog = Some(Dialog::Rename(target, name));
         tx.focus_when_shown(NAME, false);
+    }
+
+    pub fn ask_new_group_plainly(&mut self, place: Place) {
+        self.dialog = Some(Dialog::NewGroup(place, None, named("")));
     }
 
     pub fn ask_new_group(&mut self, place: Place, session: Option<String>, tx: &mut Tx) {

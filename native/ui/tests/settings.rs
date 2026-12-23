@@ -1,0 +1,139 @@
+//! Drives the settings page without a window.
+
+use mandor_ui::app::{App, Confirm, Dialog, Menu};
+use mandor_ui::settings::Section;
+use mandor_ui::{demo, views};
+use rune::{Env, Key, Runtime};
+
+fn window(app: App, size: (f32, f32)) -> Runtime<App> {
+    let mut rt = Runtime::new(app, views::root, size, Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.02);
+    rt
+}
+
+fn at(section: Section) -> Runtime<App> {
+    window(demo::settings(section), (1240.0, 900.0))
+}
+
+fn click(rt: &mut Runtime<App>, key: &str) {
+    assert!(rt.find(key).is_some(), "no {key} on screen");
+    rt.click(key);
+    rt.frame(0.02);
+    rt.frame(0.02);
+}
+
+fn write(rt: &mut Runtime<App>, key: &str, words: &str) {
+    click(rt, key);
+    rt.key(Key::Text(words.into()).into());
+    rt.frame(0.02);
+}
+
+#[test]
+fn the_page_opens_and_closes_around_a_session() {
+    let mut rt = window(demo::app(), (1240.0, 900.0));
+    let before = rt.state.current.clone();
+    click(&mut rt, "settings");
+    assert!(rt.state.settings.is_some());
+    click(&mut rt, "section-About");
+    assert!(rt.find("restart").is_some());
+    click(&mut rt, "close-settings");
+    assert!(rt.state.settings.is_none());
+    assert_eq!(rt.state.current, before);
+}
+
+#[test]
+fn opening_a_session_leaves_the_page() {
+    let mut rt = at(Section::General);
+    rt.state.open(demo::here("titles"));
+    rt.frame(0.02);
+    assert!(rt.state.settings.is_none());
+}
+
+#[test]
+fn switches_and_numbers_change_their_setting() {
+    let mut rt = at(Section::Sessions);
+    assert!(rt.find("More-suspendIdleHours").is_none());
+    click(&mut rt, "set-suspendIdle");
+    assert!(rt.state.prefs.on("suspendIdle"));
+    click(&mut rt, "More-suspendIdleHours");
+    assert_eq!(rt.state.prefs.number("suspendIdleHours", 3.0), 4.0);
+    click(&mut rt, "set-chatByDefault");
+    assert!(!rt.state.prefs.on("chatByDefault"));
+}
+
+#[test]
+fn a_theme_is_chosen_from_its_menu() {
+    let mut rt = at(Section::Appearance);
+    click(&mut rt, "pick-theme");
+    assert_eq!(rt.state.menu, Some(Menu::Theme));
+    click(&mut rt, "item-mocha");
+    assert_eq!(rt.state.menu, None);
+    assert_eq!(rt.state.theme_id(), "mocha");
+}
+
+#[test]
+fn a_pasted_theme_is_used_and_can_go_again() {
+    let mut rt = at(Section::Appearance);
+    click(&mut rt, "add-theme");
+    click(&mut rt, "add-it");
+    assert!(!rt.state.settings.as_ref().unwrap().trouble.is_empty());
+    let mut palette = String::from("background = #101010\nforeground = #eeeeee\n");
+    for i in 0..16 {
+        palette += &format!("palette = {i}=#0000{i:02x}\n");
+    }
+    write(&mut rt, "theme-name", "Mine");
+    write(&mut rt, "theme-text", &palette);
+    click(&mut rt, "add-it");
+    let id = rt.state.theme_id().to_owned();
+    assert!(id.starts_with("custom-"), "{id}");
+    click(&mut rt, &format!("remove-theme-{id}"));
+    assert!(!rt.state.theme_id().starts_with("custom-"));
+    assert!(rt.state.prefs.themes().is_empty());
+}
+
+#[test]
+fn a_command_of_your_own_is_saved_when_the_page_closes() {
+    let mut rt = at(Section::General);
+    write(&mut rt, "editor-command", "vim");
+    click(&mut rt, "close-settings");
+    assert_eq!(rt.state.prefs.string("editorCommand"), "vim");
+}
+
+#[test]
+fn deleting_quitting_and_restarting_ask_first() {
+    let mut rt = at(Section::Profiles);
+    click(&mut rt, "delete-profile-p1");
+    let asks = |rt: &Runtime<App>, what: fn(&Confirm) -> bool| matches!(&rt.state.dialog, Some(Dialog::Confirm(c)) if what(c));
+    assert!(asks(&rt, |c| matches!(c, Confirm::DeleteProfile(_))));
+    click(&mut rt, "dialog-cancel");
+    assert!(rt.state.dialog.is_none());
+    click(&mut rt, "section-About");
+    click(&mut rt, "quit");
+    assert!(asks(&rt, |c| *c == Confirm::Quit));
+}
+
+#[test]
+fn a_group_can_be_edited() {
+    let mut rt = at(Section::Groups);
+    let group = rt.state.sections[0].list.groups[0].id.clone();
+    click(&mut rt, &format!("edit-group-{group}"));
+    let was = |rt: &Runtime<App>| match &rt.state.dialog {
+        Some(Dialog::Group(g)) => (g.worktree, g.model.clone()),
+        _ => panic!("no group dialog"),
+    };
+    let (before, _) = was(&rt);
+    click(&mut rt, "group-worktree");
+    click(&mut rt, "group-model-Claude's own");
+    assert_eq!(was(&rt), (!before, Some(String::new())));
+}
+
+#[test]
+fn every_section_fits_a_small_window() {
+    use mandor_ui::settings::SECTIONS;
+    for (section, label) in SECTIONS {
+        let mut rt = window(demo::settings(section), (390.0, 800.0));
+        rt.frame(0.02);
+        assert!(rt.find("close-settings").is_some(), "{label}");
+    }
+}

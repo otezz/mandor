@@ -5,6 +5,7 @@ mod chats;
 mod compose;
 mod mcp;
 mod menus;
+mod settings;
 mod start;
 mod terminals;
 
@@ -24,6 +25,7 @@ use crate::sessions::{
     Edge, Filter, GroupRow, Item, ListView, Machine, Place, ProfileList, Section, SessionRef, find,
     items, set_lists, set_machines,
 };
+use crate::settings::{Page, Prefs};
 use crate::start::{Folder, Start};
 use crate::style::Ui;
 use crate::theme::{DEFAULT_THEME, Theme, builtin};
@@ -34,6 +36,8 @@ use chats::{ChatMsg, Chats};
 use compose::Added;
 pub use mcp::{Act, Servers};
 pub use menus::{Context, Dialog, From, NAME, Target, Worktree};
+use settings::SettingsMsg;
+pub use settings::{Confirm, GroupEdit};
 use start::StartMsg;
 pub use terminals::TERMINAL;
 use terminals::{TerminalMsg, Terminals};
@@ -50,6 +54,7 @@ pub enum Msg {
     Lists(Option<String>, Result<Vec<ProfileList>>),
     Machines(Result<Value>),
     Store(Result<Value>),
+    Settings(SettingsMsg),
     Chat(SessionRef, ChatMsg),
     Terminal(SessionRef, TerminalMsg),
     /// A passing word for the user.
@@ -160,6 +165,9 @@ pub struct App {
     /// The menu of a session or a group.
     pub context: Option<Context>,
     pub dialog: Option<Dialog>,
+    pub prefs: Prefs,
+    /// The settings page, in place of a session.
+    pub settings: Option<Page>,
     /// Where what is dragged would land.
     pub landing: Option<(Target, Edge)>,
     /// Files are held over the conversation.
@@ -212,6 +220,8 @@ impl App {
             menu: None,
             context: None,
             dialog: None,
+            prefs: Prefs::default(),
+            settings: None,
             landing: None,
             dropping: false,
             pictures: None,
@@ -337,6 +347,11 @@ impl App {
                 self.dialog = Some(Dialog::GroupFolder(place, id, folder));
                 true
             }
+            Msg::Settings(SettingsMsg::Added) => {
+                self.reload_profiles();
+                self.settings_msg(SettingsMsg::Added)
+            }
+            Msg::Settings(msg) => self.settings_msg(msg),
             Msg::Added(at, added) => {
                 self.added(at, added);
                 true
@@ -485,6 +500,7 @@ impl App {
     }
 
     fn apply_settings(&mut self, settings: &Value) -> bool {
+        self.keep_prefs(settings);
         self.themes = builtin();
         for t in settings["customThemes"].as_array().into_iter().flatten() {
             let id = t["id"].as_str().unwrap_or_default();
@@ -531,6 +547,9 @@ impl App {
     }
 
     pub fn open(&mut self, at: SessionRef) {
+        if self.settings.is_some() {
+            self.close_settings();
+        }
         let from = self.current.replace(at);
         self.swap_draft(from);
         self.shown = Shown::Session;

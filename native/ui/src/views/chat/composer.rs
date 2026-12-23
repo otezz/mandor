@@ -226,7 +226,7 @@ pub fn suggestions(app: &App, ui: &Ui) -> Option<El> {
 
 /// The menu a picker opened, over everything else.
 pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
-    let which = app.menu?;
+    let which = app.menu.filter(|_| app.settings.is_none())?;
     if which == Menu::Usage {
         return super::servers::usage_menu(app, ui);
     }

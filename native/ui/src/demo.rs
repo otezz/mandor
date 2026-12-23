@@ -6,6 +6,7 @@ use crate::app::{App, Dialog, Shown, Worktree};
 use crate::chat::ChatModel;
 use crate::conversation::{Conversation, Location};
 use crate::sessions::{Group, Heading, Place, Section, Session, SessionList, SessionRef};
+use crate::settings::{self, Profile, Program};
 use crate::start::{Earlier, Folder};
 use crate::terminal::Terminal;
 
@@ -441,4 +442,25 @@ fn config() -> Vec<Value> {
     all.push(json!({"type": "mandor_user", "queued": 1, "uuid": "u1",
         "text": "Also add a test for a config file with no version field."}));
     all
+}
+
+/// The settings page, with some things found on the computer.
+pub fn settings(section: settings::Section) -> App {
+    let mut app = app();
+    app.open_settings();
+    let program = |name: &str, command: &str| Program {
+        name: name.into(),
+        command: command.into(),
+    };
+    let page = app.settings.as_mut().unwrap();
+    page.section = section;
+    page.editors = vec![program("VS Code", "code"), program("Zed", "zed")];
+    page.terminals = vec![program("Ghostty", "ghostty --working-directory={path}")];
+    page.profiles = vec![Profile {
+        id: "p1".into(),
+        name: "Personal".into(),
+    }];
+    page.version = "0.11.0".into();
+    page.host = "desk".into();
+    app
 }

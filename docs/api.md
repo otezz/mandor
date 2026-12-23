@@ -126,7 +126,9 @@ Each change reaches every client through `store-update` and the exit or start ev
 
 ### `set_viewing`
 
-`{ clientId, ids }`: the sessions this client shows now (replaces its last report; `[]` clears it). Mandor's idle auto-suspend (Settings) never suspends a session a client shows. Send it whenever what you show changes, and again at least once a minute while it stays: a report older than 3 minutes stops counting, so a phone that sleeps doesn't keep sessions alive forever.
+`{ clientId, ids, focused? }`: the sessions this client shows now (replaces its last report; `[]` clears it). Mandor's idle auto-suspend (Settings) never suspends a session a client shows. Send it whenever what you show changes, and again at least once a minute while it stays: a report older than 3 minutes stops counting, so a phone that sleeps doesn't keep sessions alive forever.
+
+`focused: true` says the user is at this client now (a desktop window with the keyboard, not a phone): Mandor then sends no desktop notifications, and no pushes unless `pushWhileFocused` is on. It ends the same way, so report again when that changes.
 
 Use `clientId` as given to `/ws`, or `<clientId>:<anything>` for several views in one client; closing the socket clears them all.
 
@@ -176,6 +178,7 @@ Each is one small change, saved at once and sent to every client as `store-updat
 - `group_update { id, patch }`: any of `name`, `dir` (a folder or `null`), `model` (a model, `""` for claude's own default, `null` for the default model setting), `namePrefix`, `worktree`, `collapsed`.
 - `group_move { id, beforeId? }`: just before group `beforeId`, or else last.
 - `group_delete { id }`: its sessions stay, ungrouped.
+- `detect_editors`, `detect_terminals`: `[{ name, command, icon }]`, the known ones installed on the Mandor machine, for the settings `editorCommand` and `terminalCommand`.
 - `settings_update { patch }`: each key replaces that setting; keys not in `patch` stay. Setting names and values are the desktop window's (see `settings` in `get_store`).
 
 ## Other machines

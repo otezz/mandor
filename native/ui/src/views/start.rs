@@ -148,7 +148,7 @@ fn options_label(s: &Start) -> String {
 
 /// The page's menus and the folder browser, over everything else.
 pub fn overlays(app: &App, ui: &Ui) -> Option<El> {
-    if app.current.is_some() {
+    if app.current.is_some() || app.settings.is_some() {
         return None;
     }
     if let Some(folder) = &app.start.folder {

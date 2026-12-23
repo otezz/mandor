@@ -77,8 +77,9 @@ Then what the web interface has besides:
 - [x] Dialog: close (with its worktree)
 - [ ] Dialogs: quit, restart after an update
 - [ ] Notifications and the bell sound
-- [ ] Settings: general, appearance (theme, fonts, custom themes), sessions, notifications,
-      groups, profiles, machines, remote access, claude executable
+- [x] Settings: general, appearance (theme, custom themes), sessions, notifications, groups,
+      profiles, claude executable. Machines, remote access and launch at login stay in Mandor's
+      own window: they hold tokens, or belong to the computer Mandor runs on
 - [ ] Take over a terminal's size
 - [ ] Zoom and the other keyboard shortcuts
 - [ ] Tray, launch at login, single instance

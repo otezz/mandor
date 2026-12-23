@@ -1,0 +1,130 @@
+use rune::edit::TextEdit;
+use rune::{El, auto_grow, col, el, row, text, text_input};
+
+use super::composer::button;
+use super::layout::hairline;
+use crate::style::{COLUMN_W, Ui, radius, space};
+
+/// A page of settings in the reading column; it scrolls.
+pub fn settings_page(ui: &Ui, rows: impl IntoIterator<Item = El>) -> El {
+    let side = ui.pick(space::S5, space::S4);
+    let column = col()
+        .w_full()
+        .max_w(COLUMN_W + 2.0 * side)
+        .px(side)
+        .py(space::S3)
+        .children(rows);
+    col()
+        .key("settings-page")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec::default())
+        .child(col().w_full().items_center().child(column))
+}
+
+/// Holds the sections of the settings, over the page.
+pub fn settings_tabs(ui: &Ui, tabs: impl IntoIterator<Item = El>) -> El {
+    row()
+        .w_full()
+        .px(ui.pick(space::S5, space::S4))
+        .gap(space::S4)
+        .flex_wrap()
+        .justify_center()
+        .children(tabs)
+}
+
+/// A setting: its name, what it does, and what changes it.
+pub fn setting_row(ui: &Ui, name: &str, about: &str, control: El) -> El {
+    let mut words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(text(name).font(ui.body_strong()).color(ui.c.text).wrap());
+    if !about.is_empty() {
+        words = words.child(text(about).font(ui.body()).color(ui.c.quiet).wrap());
+    }
+    let line = row()
+        .w_full()
+        .py(space::S3)
+        .gap(space::S5)
+        .center_y()
+        .child(words)
+        .child(control);
+    col().w_full().child(line).child(hairline(ui))
+}
+
+/// More about the setting above it, or something being added.
+pub fn setting_part(ui: &Ui, parts: impl IntoIterator<Item = El>) -> El {
+    col()
+        .w_full()
+        .my(space::S3)
+        .padding(space::S4)
+        .gap(space::S3)
+        .radius(radius::CARD)
+        .border(1.0, ui.c.line)
+        .children(parts)
+}
+
+/// On or off.
+pub fn switch(ui: &Ui, name: &str, on: bool) -> El {
+    let (track, knob) = if on {
+        (ui.c.button, ui.c.button_text)
+    } else {
+        (ui.c.control, ui.c.quiet)
+    };
+    let knob = el().size(14.0, 14.0).radius(7.0).fill(knob);
+    let track = row()
+        .size(34.0, 20.0)
+        .px(3.0)
+        .center_y()
+        .radius(10.0)
+        .fill(track);
+    let track = if on { track.justify_end() } else { track };
+    track.role("switch").label(name).checked(on).child(knob)
+}
+
+/// A number with buttons to make it less or more.
+pub fn stepper(ui: &Ui, value: &str, less: El, more: El) -> El {
+    row()
+        .gap(space::S2)
+        .center_y()
+        .child(less)
+        .child(
+            row()
+                .min_w(36.0)
+                .justify_center()
+                .child(text(value).font(ui.body()).color(ui.c.text)),
+        )
+        .child(more)
+}
+
+/// A step of a `stepper`.
+pub fn step_button(ui: &Ui, sign: &str, label: &str) -> El {
+    button(ui, sign, false).label(label).help(label)
+}
+
+/// Several lines to paste something in.
+pub fn text_area<S: 'static>(
+    ui: &Ui,
+    key: &'static str,
+    name: &str,
+    hint: &str,
+    value: &TextEdit,
+    field: fn(&mut S) -> &mut TextEdit,
+) -> El {
+    let input = text_input(value, ui.code())
+        .key(key)
+        .w_full()
+        .color(ui.c.text)
+        .placeholder(hint, ui.c.faint)
+        .label(name)
+        .on_edit(field);
+    col()
+        .w_full()
+        .padding(space::S2)
+        .radius(radius::SMALL)
+        .fill(ui.c.surface)
+        .border(1.0, ui.c.line)
+        .child(auto_grow(input, 5, 10))
+}
