@@ -112,6 +112,7 @@ impl Sieve {
             Kind::User { text, .. } | Kind::Note { text, .. } | Kind::Output(text) => {
                 self.has(text)
             }
+            Kind::Answers(pairs) => pairs.iter().any(|(q, a)| self.has(q) || self.has(a)),
             Kind::Peer { from, body } => self.has(from) || self.has(body),
             Kind::Reply { text, .. } => self.has(text),
             Kind::Thought(t) => self.has(&t.text),

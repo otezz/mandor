@@ -425,8 +425,10 @@ impl App {
             ChatMsg::Loaded(_, Err(e)) => c.load = Load::Failed(format!("{e:#}")),
             ChatMsg::Location(location) => c.location = location,
             ChatMsg::Image(key, image) => {
-                if let Some(data) = image["data"].as_str() {
-                    c.image(self.pictures.as_deref(), &key, data);
+                let data = image["data"].as_str();
+                let cache = self.pictures.as_deref();
+                if data.and_then(|data| c.image(cache, &key, data)).is_none() {
+                    c.missing.insert(key);
                 }
             }
             ChatMsg::ServerCall(server, sent) => {
@@ -515,7 +517,10 @@ impl App {
             args["id"] = json!(at.id);
             match api.invoke_on(at.place.machine.as_ref(), "chat_image", args) {
                 Ok(image) => link.chat(&at, ChatMsg::Image(key, image)),
-                Err(e) => log::warn!("{e:#}"),
+                Err(e) => {
+                    log::warn!("{e:#}");
+                    link.chat(&at, ChatMsg::Image(key, Value::Null));
+                }
             }
         });
     }
@@ -646,25 +651,49 @@ impl App {
         }
     }
 
-    /// Answers the question on screen.
-    pub fn answer(&mut self, text: String) {
-        let response = self.conversation_mut().and_then(|c| c.answer(text));
-        if let Some(response) = response {
+    /// Sends the answers to claude's questions once all are given.
+    pub fn send_answers(&mut self) {
+        if let Some(response) = self.conversation().and_then(Conversation::answered) {
             self.respond(response);
+        }
+    }
+
+    /// A single question needs no more than its answer.
+    fn send_only_answer(&mut self) {
+        if self
+            .conversation()
+            .is_some_and(|c| c.questions().len() == 1)
+        {
+            self.send_answers();
         }
     }
 
     fn answer_instead(&mut self, text: String) {
         let ask = self.conversation().and_then(|c| c.model.asks.first());
         match ask.map(|a| &a.kind) {
-            Some(AskKind::Questions(_)) => self.answer(text),
+            Some(AskKind::Questions(_)) => {
+                if let Some(c) = self.conversation_mut() {
+                    c.write_answer(text);
+                }
+                self.send_only_answer();
+            }
             _ => self.reply(Reply::Instead(text)),
         }
     }
 
-    pub fn pick(&mut self, option: usize) {
+    pub fn pick(&mut self, question: usize, option: usize) {
+        let Some(c) = self.conversation_mut() else {
+            return;
+        };
+        c.pick(question, option);
+        if !c.questions().get(question).is_some_and(|q| q.several) {
+            self.send_only_answer();
+        }
+    }
+
+    pub fn forget_own_answer(&mut self, question: usize) {
         if let Some(c) = self.conversation_mut() {
-            c.pick(option);
+            c.forget_own(question);
         }
     }
 
@@ -693,13 +722,6 @@ impl App {
             "subtype": "apply_flag_settings",
             "settings": { "effortLevel": effort },
         }));
-    }
-
-    /// The answer to a question that takes several.
-    pub fn answer_picked(&mut self) {
-        if let Some(text) = self.conversation().and_then(Conversation::picked) {
-            self.answer(text);
-        }
     }
 
     pub fn choose(&mut self, value: &str) {

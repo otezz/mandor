@@ -102,7 +102,7 @@ pub fn hits(app: &App, ui: &Ui, query: &str) -> Vec<Hit> {
                 now: None,
                 into: Some(&found),
             };
-            drop(entry::view(app, ui, c, e, &marks));
+            drop(entry::view(app, ui, c, e, &marks, false));
         }
     }
     found.into_inner()

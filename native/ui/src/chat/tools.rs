@@ -16,6 +16,24 @@ pub enum CallState {
     Stopped,
 }
 
+/// How a request to use a tool was answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Allowed,
+    Denied,
+    Cancelled,
+}
+
+impl Verdict {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Allowed => "Allowed",
+            Self::Denied => "Denied",
+            Self::Cancelled => "Cancelled",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Call {
     pub id: String,
@@ -24,6 +42,8 @@ pub struct Call {
     pub arg: String,
     pub detail: Detail,
     pub state: CallState,
+    /// If the user was asked.
+    pub verdict: Option<Verdict>,
     pub result: String,
     /// The result is, or has, a picture to fetch with `chat_image`.
     pub image: bool,
@@ -118,6 +138,7 @@ pub fn detail(name: &str, input: &Value) -> Detail {
             _ => Detail::None,
         },
         "Read" | "Grep" | "Glob" | "LS" => Detail::None,
+        "ExitPlanMode" if input["plan"].is_string() => Detail::Text(s(input, "plan").to_owned()),
         "TodoWrite" => {
             let todos = input["todos"].as_array().into_iter().flatten();
             let todo = |t: &Value| {
@@ -238,7 +259,13 @@ pub fn summary<'a>(calls: impl Iterator<Item = &'a Call> + Clone) -> String {
         1 => parts.push(format!("used {}", others.first().unwrap())),
         n => parts.push(format!("used {n} other tools")),
     }
-    let failed = calls.filter(|c| c.state == CallState::Failed).count();
+    let denied = |c: &&Call| c.verdict == Some(Verdict::Denied);
+    let refused = calls.clone().filter(denied).count();
+    if refused > 0 {
+        parts.push(format!("{refused} denied"));
+    }
+    let failed = calls.filter(|c| c.state == CallState::Failed && !denied(c));
+    let failed = failed.count();
     if failed > 0 {
         parts.push(format!("{failed} failed"));
     }
@@ -294,7 +321,15 @@ mod tests {
             state: CallState::Failed,
             ..bash
         };
-        assert_eq!(sum(&[failed]), "Ran 1 command, 1 failed");
+        assert_eq!(
+            sum(std::slice::from_ref(&failed)),
+            "Ran 1 command, 1 failed"
+        );
+        let denied = Call {
+            verdict: Some(Verdict::Denied),
+            ..failed.clone()
+        };
+        assert_eq!(sum(&[failed, denied]), "Ran 2 commands, 1 denied, 1 failed");
         let mcp = call("mcp__issue_tracker__get_issue", json!({}));
         assert_eq!(sum(&[mcp.clone(), mcp]), "Used issue tracker: get issue");
     }

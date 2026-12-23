@@ -38,8 +38,8 @@ impl App {
             let Some(c) = self.conversation_of_mut(&at) else {
                 continue;
             };
-            for path in c.new_pictures() {
-                self.want_image(&at, &path, json!({ "path": path }));
+            for (source, path) in c.new_pictures() {
+                self.want_image(&at, &source, json!({ "path": path }));
             }
         }
     }

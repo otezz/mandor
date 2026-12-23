@@ -57,6 +57,8 @@ pub struct Conversation {
     looked_through: u64,
     /// Pictures asked for, so each is asked for once.
     pub wanted: HashSet<String>,
+    /// Those that can't be had.
+    pub missing: HashSet<String>,
     /// What is being done to its MCP servers.
     pub servers: Work,
 }
@@ -71,9 +73,33 @@ impl Pictures {
     }
 }
 
-/// Sources of the pictures `![...](/on/this/computer.png)` in a reply, as written.
-fn local_pictures(text: &str) -> Vec<String> {
-    let starts = text.match_indices("](/").filter(|(at, _)| {
+/// The path a picture's source in a reply stands for, if it is on the session's computer.
+fn picture_path(source: &str) -> Option<String> {
+    let path = source.strip_prefix("file://").unwrap_or(source);
+    if !path.starts_with('/') || path.starts_with("//") {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut rest = path.as_bytes();
+    while let [first, more @ ..] = rest {
+        let code = (*first == b'%').then(|| path.get(path.len() - more.len()..)?.get(..2));
+        match code.flatten().map(|c| u8::from_str_radix(c, 16)) {
+            Some(Ok(byte)) => {
+                bytes.push(byte);
+                rest = &more[2..];
+            }
+            _ => {
+                bytes.push(*first);
+                rest = more;
+            }
+        }
+    }
+    Some(String::from_utf8(bytes).unwrap_or_else(|_| path.to_owned()))
+}
+
+/// Sources of the pictures `![...](/on/its/computer.png)` in a reply, as written.
+pub fn local_pictures(text: &str) -> Vec<String> {
+    let starts = text.match_indices("](").filter(|(at, _)| {
         let label = text[..*at].rfind('[');
         label.is_some_and(|l| text[..l].ends_with('!'))
     });
@@ -82,7 +108,13 @@ fn local_pictures(text: &str) -> Vec<String> {
         let end = rest.find([')', ' ', '\n']);
         end.map(|end| rest[..end].to_owned())
     };
-    starts.filter_map(source).collect()
+    let here = |source: &String| picture_path(source).is_some();
+    starts.filter_map(source).filter(here).collect()
+}
+
+/// Names a block of code as something that can be toggled.
+pub fn unwrap_row(entry: u64, block: impl std::fmt::Display) -> String {
+    format!("unwrap-{entry}-{block}")
 }
 
 /// What was read of a session, off the window's thread.
@@ -93,13 +125,15 @@ pub struct Loaded {
 
 impl Conversation {
     pub fn ready(model: ChatModel) -> Self {
-        Self {
+        let mut c = Self {
             model,
             load: Load::Ready,
             running: true,
             at_bottom: true,
             ..Self::default()
-        }
+        };
+        c.keep_answer();
+        c
     }
 
     pub fn reload(&mut self) {
@@ -140,6 +174,15 @@ impl Conversation {
         self.toggled.contains(row) != at_first
     }
 
+    /// The blocks of code in an entry whose long lines aren't wrapped.
+    pub fn unwrapped(&self, entry: u64) -> Vec<usize> {
+        let start = unwrap_row(entry, "");
+        let blocks = self.toggled.iter().filter_map(|t| t.strip_prefix(&start));
+        let mut blocks: Vec<usize> = blocks.filter_map(|n| n.parse().ok()).collect();
+        blocks.sort_unstable();
+        blocks
+    }
+
     /// Small changes show as soon as their run of tools is unfolded.
     pub fn opens_small(lines: usize) -> bool {
         lines <= SMALL_DIFF
@@ -156,7 +199,8 @@ impl Conversation {
     }
 
     /// Paths of pictures in replies that weren't looked at before.
-    pub fn new_pictures(&mut self) -> Vec<String> {
+    /// Each as written, with the path it stands for.
+    pub fn new_pictures(&mut self) -> Vec<(String, String)> {
         let mut found = Vec::new();
         for e in &self.model.entries {
             let Kind::Reply { text, streaming } = &e.kind else {
@@ -166,7 +210,8 @@ impl Conversation {
                 break;
             }
             if e.id > self.looked_through {
-                found.extend(local_pictures(text));
+                let sources = local_pictures(text).into_iter();
+                found.extend(sources.filter_map(|s| Some((s.clone(), picture_path(&s)?))));
                 self.looked_through = e.id;
             }
         }
@@ -174,74 +219,116 @@ impl Conversation {
     }
 
     fn keep_answer(&mut self) {
-        let current = self.model.asks.first().map(|a| a.id.as_str());
-        if current != Some(&self.answer.ask) {
+        let ask = self.model.asks.first();
+        let current = ask.map_or("", |a| a.id.as_str());
+        if current != self.answer.ask {
+            let questions = match ask.map(|a| &a.kind) {
+                Some(AskKind::Questions(all)) => all.len(),
+                _ => 0,
+            };
             self.answer = Answer {
-                ask: current.unwrap_or_default().to_owned(),
-                ..Answer::default()
+                ask: current.to_owned(),
+                to: vec![Given::default(); questions],
             };
         }
     }
 
-    /// The question on screen of the ones asked together, with its place among them.
-    pub fn question(&self) -> Option<(&Question, usize, usize)> {
-        let AskKind::Questions(all) = &self.model.asks.first()?.kind else {
-            return None;
-        };
-        let i = self.answer.given.len();
-        Some((all.get(i)?, i, all.len()))
+    /// What claude asks, if these are questions with answers to choose from.
+    pub fn questions(&self) -> &[Question] {
+        match self.model.asks.first().map(|a| &a.kind) {
+            Some(AskKind::Questions(all)) => all,
+            _ => &[],
+        }
     }
 }
 
-/// The answers given so far to a set of questions, one question at a time.
+/// The answers so far to the questions asked together. They can change until they are sent.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Answer {
     ask: String,
-    given: Vec<String>,
+    to: Vec<Given>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Given {
     pub picked: BTreeSet<usize>,
+    /// In the user's own words.
+    pub own: Option<String>,
 }
 
 impl Conversation {
-    pub fn pick(&mut self, option: usize) {
-        if !self.answer.picked.remove(&option) {
-            self.answer.picked.insert(option);
+    pub fn given(&self, question: usize) -> Option<&Given> {
+        self.answer.to.get(question)
+    }
+
+    pub fn pick(&mut self, question: usize, option: usize) {
+        let several = self.questions().get(question).is_some_and(|q| q.several);
+        let Some(given) = self.answer.to.get_mut(question) else {
+            return;
+        };
+        if !several {
+            *given = Given {
+                picked: [option].into(),
+                own: None,
+            };
+        } else if !given.picked.remove(&option) {
+            given.picked.insert(option);
         }
     }
 
-    /// Answers the question on screen, and returns the permission response once it was the
-    /// last one.
-    pub fn answer(&mut self, text: String) -> Option<Value> {
-        let (_, i, n) = self.question()?;
-        self.answer.given.push(text);
-        self.answer.picked.clear();
-        if i + 1 < n {
-            return None;
+    /// Takes an answer in the user's own words back.
+    pub fn forget_own(&mut self, question: usize) {
+        if let Some(given) = self.answer.to.get_mut(question) {
+            given.own = None;
         }
-        let ask = self.model.asks.first()?;
-        let AskKind::Questions(all) = &ask.kind else {
-            return None;
-        };
-        let questions = all.iter().map(|q| q.text.clone());
-        let given = questions.zip(self.answer.given.iter().cloned().map(Value::from));
-        let mut input = ask.input.clone();
-        input["answers"] = Value::Object(given.collect());
+    }
+
+    /// The question that what is written answers: the first without an answer, or the last.
+    pub fn written_to(&self) -> usize {
+        let all = 0..self.answer.to.len();
+        let open = all.clone().find(|i| self.answer_to(*i).is_none());
+        open.or(all.last()).unwrap_or(0)
+    }
+
+    pub fn write_answer(&mut self, text: String) {
+        let i = self.written_to();
+        let several = self.questions().get(i).is_some_and(|q| q.several);
+        if let Some(given) = self.answer.to.get_mut(i) {
+            if !several {
+                given.picked.clear();
+            }
+            given.own = Some(text);
+        }
+    }
+
+    pub fn has_answer(&self, question: usize) -> bool {
+        self.answer_to(question).is_some()
+    }
+
+    fn answer_to(&self, question: usize) -> Option<String> {
+        let (q, given) = (self.questions().get(question)?, self.given(question)?);
+        let label = |i: &usize| q.options.get(*i).map(|(label, _)| label.as_str());
+        let picked = given.picked.iter().filter_map(label);
+        let all: Vec<_> = picked.chain(given.own.as_deref()).collect();
+        (!all.is_empty()).then(|| all.join(", "))
+    }
+
+    /// The permission response, once every question has an answer.
+    pub fn answered(&self) -> Option<Value> {
+        let questions = self.questions();
+        let given = questions.iter().enumerate();
+        let given = given.map(|(i, q)| Some((q.text.clone(), self.answer_to(i)?.into())));
+        let given: Option<serde_json::Map<String, Value>> = given.collect();
+        let mut input = self.model.asks.first()?.input.clone();
+        input["answers"] = Value::Object(given.filter(|g| !g.is_empty())?);
         Some(json!({ "behavior": "allow", "updatedInput": input }))
     }
 
     /// An answer didn't arrive: ask again.
     pub fn retry(&mut self) {
-        self.answer.given.clear();
         for ask in &mut self.model.asks {
             ask.answering = false;
         }
-    }
-
-    /// The picked options as one answer.
-    pub fn picked(&self) -> Option<String> {
-        let (question, ..) = self.question()?;
-        let label = |i: &usize| question.options.get(*i).map(|(label, _)| label.as_str());
-        let labels: Vec<_> = self.answer.picked.iter().filter_map(label).collect();
-        (!labels.is_empty()).then(|| labels.join(", "))
     }
 }
 
@@ -364,6 +451,10 @@ mod tests {
     fn pictures_in_replies_are_found_once() {
         let text = "See ![a](/tmp/a.png) and ![b](/tmp/b.png \"B\"), not [c](/tmp/c.png) or ![d](https://x/d.png)";
         assert_eq!(local_pictures(text), ["/tmp/a.png", "/tmp/b.png"]);
+        let path = |source| picture_path(source).unwrap_or_default();
+        assert_eq!(path("file:///tmp/my%20plot.png"), "/tmp/my plot.png");
+        assert_eq!(path("/tmp/caf%C3%A9-100%.png"), "/tmp/caf\u{e9}-100%.png");
+        assert_eq!(path("//example.com/a.png"), "");
         let mut model = ChatModel::new("/tmp", 0);
         let said =
             json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}});
@@ -397,30 +488,31 @@ mod tests {
     }
 
     #[test]
-    fn questions_are_answered_one_at_a_time() {
+    fn answers_can_change_until_all_are_given() {
         let option = |l: &str| json!({"label": l, "description": ""});
         let mut c = asking(
             "AskUserQuestion",
             json!({"questions": [
                 {"question": "Which?", "multiSelect": true, "options": [option("A"), option("B"), option("C")]},
-                {"question": "Why?", "options": [option("X")]},
+                {"question": "Why?", "options": [option("X"), option("Y")]},
             ]}),
         );
-        assert_eq!(c.question().unwrap().1, 0);
-        assert_eq!(c.picked(), None);
-        c.pick(2);
-        c.pick(0);
-        c.pick(1);
-        c.pick(1);
-        let picked = c.picked().unwrap();
-        assert_eq!(c.answer(picked), None);
-        assert_eq!((c.question().unwrap().1, c.picked()), (1, None));
-        let response = c.answer("because".into()).unwrap();
-        assert_eq!(
-            response["updatedInput"]["answers"],
-            json!({"Which?": "A, C", "Why?": "because"})
-        );
-        assert_eq!(response["behavior"], "allow");
+        assert_eq!((c.questions().len(), c.written_to()), (2, 0));
+        for option in [2, 0, 1, 1] {
+            c.pick(0, option);
+        }
+        assert_eq!((c.answered(), c.written_to()), (None, 1));
+        c.pick(1, 0);
+        c.pick(1, 1);
+        let answers = |c: &Conversation| c.answered().unwrap()["updatedInput"]["answers"].clone();
+        assert_eq!(answers(&c), json!({"Which?": "A, C", "Why?": "Y"}));
+        c.write_answer("because".into());
+        assert_eq!(answers(&c)["Why?"], "because");
+        c.forget_own(1);
+        assert_eq!(c.answered(), None);
+        c.pick(1, 0);
+        assert_eq!(answers(&c)["Why?"], "X");
+        assert_eq!(c.answered().unwrap()["behavior"], "allow");
     }
 
     #[test]

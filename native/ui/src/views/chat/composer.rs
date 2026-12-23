@@ -39,6 +39,10 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
     }
     inside = inside.children(attached(ui, draft));
     let hint = match ask.map(|a| &a.kind) {
+        Some(AskKind::Questions(all)) if all.len() > 1 => &format!(
+            "Or write your own answer to question {}",
+            c.written_to() + 1
+        ),
         Some(AskKind::Questions(_)) => "Or write your own answer",
         Some(_) => "Or tell Claude what to do instead",
         None if c.model.busy => "Add a message for the next turn",
@@ -134,17 +138,23 @@ fn foot(app: &App, ui: &Ui, c: &Conversation, draft: &Draft, what: BoxFor, curre
     }
     let no_command = what == BoxFor::Shell && draft.shell_command() == Some("");
     let empty = draft.is_empty() || no_command;
-    let stop = c.model.busy && empty;
-    let send = send_button(ui, stop, stop || !empty).key("send");
-    let send = match (stop, empty) {
-        (true, _) => send.on_press(|a: &mut App| a.stop()),
-        (_, false) => send.on_press(|a: &mut App, tx: &mut Tx| a.send(tx)),
-        _ => send,
-    };
+    let stop = c.model.busy.then(|| {
+        send_button(ui, true, true)
+            .key("stop")
+            .on_press(|a: &mut App| a.stop())
+    });
+    let send = (!empty || !c.model.busy).then(|| {
+        let send = send_button(ui, false, !empty).key("send");
+        match empty {
+            true => send,
+            false => send.on_press(|a: &mut App, tx: &mut Tx| a.send(tx)),
+        }
+    });
     let add = icon_button(ui, &CLIP, "Add pictures or files")
         .key("add-files")
         .on_press(|a: &mut App, tx: &mut Tx| a.pick_files(tx));
-    foot.child(spacer()).child(add).child(send)
+    let buttons = [add].into_iter().chain(stop).chain(send);
+    foot.child(spacer()).children(buttons)
 }
 
 /// The pictures and files that go along.
@@ -203,44 +213,69 @@ fn asked(ui: &Ui, c: &Conversation, ask: &Ask) -> El {
                     .child(answer("Start", true, Reply::Once))
                     .child(answer("Keep planning", false, Reply::No)),
             ),
-        AskKind::Questions(_) => match c.question() {
-            Some((q, i, n)) => question(ui, c, q, i, n).child(question_actions(
-                ui,
-                q,
-                answer("Skip", false, Reply::No),
-            )),
-            None => ask_panel(ui, &ask.title, "", "Sending your answers"),
+        AskKind::Questions(_) if ask.answering => {
+            ask_panel(ui, &ask.title, "", "Sending your answers")
+        }
+        AskKind::Questions(all) => questions(ui, c, all, answer("Skip", false, Reply::No)),
+    }
+}
+
+fn questions(ui: &Ui, c: &Conversation, all: &[Question], skip: El) -> El {
+    let ready = c.answered().is_some();
+    let send = button(
+        ui,
+        if all.len() > 1 {
+            "Send answers"
+        } else {
+            "Done"
         },
-    }
-}
-
-fn question(ui: &Ui, c: &Conversation, q: &Question, i: usize, n: usize) -> El {
-    let count = if n > 1 {
-        format!("{} of {n}", i + 1)
-    } else {
-        String::new()
+        ready,
+    );
+    let send = send.key("answer-Done");
+    let send = match ready {
+        true => send.on_press(|a: &mut App| a.send_answers()),
+        false => send,
     };
-    let several = q.several;
-    let choices = q.options.iter().enumerate().map(|(o, (label, about))| {
-        let text = label.clone();
-        choice(ui, label, about, c.answer.picked.contains(&o))
-            .key(format!("choice-{o}"))
-            .on_press(move |a: &mut App| match several {
-                true => a.pick(o),
-                false => a.answer(text.clone()),
-            })
-    });
-    let about = if several { "Pick any that apply." } else { "" };
-    ask_panel(ui, &q.text, &count, about).child(choice_list(ui, choices))
+    let [q] = all else {
+        let given = (0..all.len()).filter(|i| c.has_answer(*i)).count();
+        let heading = format!("Claude has {} questions", all.len());
+        let count = format!("{given} of {} answered", all.len());
+        let part = |(i, q): (usize, &Question)| {
+            question_part(ui, &q.text, about(q), choices(ui, c, q, i)).key(format!("question-{i}"))
+        };
+        return ask_panel(ui, &heading, &count, "")
+            .child(question_list(ui, all.iter().enumerate().map(part)))
+            .child(ask_actions().child(send).child(skip));
+    };
+    let actions = ask_actions().children(q.several.then_some(send));
+    ask_panel(ui, &q.text, "", about(q))
+        .child(choice_list(ui, choices(ui, c, q, 0)))
+        .child(actions.child(skip))
 }
 
-fn question_actions(ui: &Ui, q: &Question, skip: El) -> El {
-    let mut actions = ask_actions();
+fn about(q: &Question) -> &'static str {
     if q.several {
-        let done = button(ui, "Done", true).key("answer-Done");
-        actions = actions.child(done.on_press(|a: &mut App| a.answer_picked()));
+        "Pick any that apply."
+    } else {
+        ""
     }
-    actions.child(skip)
+}
+
+/// The choices of the `i`th question, and the user's own answer if there is one.
+fn choices(ui: &Ui, c: &Conversation, q: &Question, i: usize) -> Vec<El> {
+    let given = c.given(i);
+    let picked = |o: &usize| given.is_some_and(|g| g.picked.contains(o));
+    let options = q.options.iter().enumerate().map(|(o, (label, about))| {
+        choice(ui, label, about, picked(&o))
+            .key(format!("choice-{i}-{o}"))
+            .on_press(move |a: &mut App| a.pick(i, o))
+    });
+    let own = given.and_then(|g| g.own.as_deref()).map(|own| {
+        choice(ui, own, "Your own answer; press to take it back", true)
+            .key(format!("own-{i}"))
+            .on_press(move |a: &mut App| a.forget_own_answer(i))
+    });
+    options.chain(own).collect()
 }
 
 /// Commands for what is typed, over the conversation.

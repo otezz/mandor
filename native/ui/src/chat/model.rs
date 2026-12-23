@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::info::Info;
 use super::text::{UserText, classify, first_line, printed};
-use super::tools::{Call, CallState, Detail, arg, detail, tool_label};
+use super::tools::{Call, CallState, Detail, Verdict, arg, detail, tool_label};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -38,6 +38,8 @@ pub enum Kind {
     /// Tool calls one after the other, with the thinking between them.
     Work(Vec<Step>),
     Output(String),
+    /// Questions claude asked, each with what was answered.
+    Answers(Vec<(String, String)>),
     Note {
         text: String,
         error: bool,
@@ -90,6 +92,8 @@ pub struct Ask {
     pub input: Value,
     /// Rules that would stop this question from coming back.
     pub rules: Option<Value>,
+    /// The tool call it is about.
+    call: String,
     pub answering: bool,
 }
 
@@ -154,6 +158,8 @@ pub struct ChatModel {
     pub asks: Vec<Ask>,
     pub info: Info,
     pub busy: bool,
+    /// When the turn that goes on began.
+    since: Option<u64>,
     /// "Compacting" and the like, over what the last tool call says.
     pub doing: Option<String>,
     /// What claude expects to be asked next.
@@ -232,6 +238,12 @@ impl ChatModel {
         self.info.init(&snap["init"]);
         self.apply_events(snap["events"].as_array().map_or(&[], Vec::as_slice));
         self.busy = snap["busy"] == true;
+        let asked = self.entries.iter().rev().find_map(|e| match e.kind {
+            Kind::User { .. } | Kind::Peer { .. } => e.at,
+            _ => None,
+        });
+        self.since = asked.filter(|_| self.busy);
+        self.keep_time();
         // Whatever these asked for happened before.
         self.signals.clear();
     }
@@ -248,6 +260,20 @@ impl ChatModel {
             }
             self.apply(ev, false);
         }
+        self.keep_time();
+    }
+
+    fn keep_time(&mut self) {
+        if !self.busy {
+            self.since = None;
+        } else if self.since.is_none() {
+            self.since = Some(self.now_ms);
+        }
+    }
+
+    /// How long the turn has taken, in seconds.
+    pub fn busy_secs(&self, now_ms: u64) -> Option<u64> {
+        Some(now_ms.saturating_sub(self.since?) / 1000)
     }
 
     fn push(&mut self, ev: &Value, kind: Kind) -> u64 {
@@ -376,9 +402,15 @@ impl ChatModel {
             }
             "system" => self.apply_system(ev, history),
             "control_request" if ev["request"]["subtype"] == "can_use_tool" => self.ask(ev),
-            "control_cancel_request" | "mandor_resolved" => {
-                let id = s(&ev["request_id"]);
-                self.asks.retain(|a| a.id != id);
+            "control_cancel_request" => self.resolve(ev, Verdict::Cancelled),
+            "mandor_resolved" => {
+                let allowed = ev["behavior"] == "allow";
+                let verdict = if allowed {
+                    Verdict::Allowed
+                } else {
+                    Verdict::Denied
+                };
+                self.resolve(ev, verdict);
             }
             "control_response" => self.apply_response(ev),
             "prompt_suggestion" => s(&ev["suggestion"]).trim().clone_into(&mut self.suggestion),
@@ -417,7 +449,10 @@ impl ChatModel {
         let mut typed = Vec::new();
         for b in blocks {
             match s(&b["type"]) {
-                "tool_result" => self.call_result(b),
+                "tool_result" => {
+                    self.call_result(b);
+                    self.answers(ev);
+                }
                 "text" if !parent => match classify(s(&b["text"])) {
                     UserText::Typed(t) if images > 0 => typed.push(t),
                     _ => self.user_text(ev, s(&b["text"])),
@@ -794,6 +829,47 @@ impl ChatModel {
             .is_some_and(|parts| parts.iter().any(is_image));
     }
 
+    /// What was answered to claude's questions. The transcript has it beside the result, under
+    /// another name than the live events.
+    fn answers(&mut self, ev: &Value) {
+        let result = match &ev["tool_use_result"] {
+            Value::Null => &ev["toolUseResult"],
+            result => result,
+        };
+        let given = &result["answers"];
+        let questions = result["questions"].as_array().into_iter().flatten();
+        let pairs = questions.filter_map(|q| {
+            let q = s(&q["question"]);
+            Some((q.to_owned(), given[q].as_str()?.to_owned()))
+        });
+        let pairs: Vec<_> = pairs.collect();
+        if !pairs.is_empty() {
+            self.push(ev, Kind::Answers(pairs));
+        }
+    }
+
+    /// A request that needs no answer any more: how it went stays on what it was about.
+    fn resolve(&mut self, ev: &Value, verdict: Verdict) {
+        let id = s(&ev["request_id"]);
+        let Some(i) = self.asks.iter().position(|a| a.id == id) else {
+            return;
+        };
+        let ask = self.asks.remove(i);
+        let note = match (&ask.kind, verdict) {
+            (_, Verdict::Cancelled) => format!("Cancelled: {}", ask.title),
+            // The answers follow as the tool's result.
+            (AskKind::Questions(_), Verdict::Allowed) => return,
+            (AskKind::Questions(_), Verdict::Denied) => "Questions skipped".into(),
+            (AskKind::Plan(_), Verdict::Allowed) => "Plan approved".into(),
+            (AskKind::Plan(_), Verdict::Denied) => "Plan not approved yet".into(),
+            (AskKind::Tool(_), _) => format!("{}: {}", verdict.word(), ask.title),
+        };
+        match self.call(&ask.call) {
+            Some(call) if matches!(ask.kind, AskKind::Tool(_)) => call.verdict = Some(verdict),
+            _ => self.note(ev, &note, false),
+        }
+    }
+
     fn finish_calls(&mut self) {
         for e in &mut self.entries {
             let Kind::Work(steps) = &mut e.kind else {
@@ -883,6 +959,7 @@ impl ChatModel {
             about,
             kind,
             input: input.clone(),
+            call: s(&r["tool_use_id"]).to_owned(),
             rules: rules
                 .as_array()
                 .filter(|r| !r.is_empty())

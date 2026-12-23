@@ -322,12 +322,13 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 name,
                 arg,
                 changes,
+                verdict: trouble.map(|_| "Allowed"),
                 trouble,
                 open,
             },
         )
     };
-    let said = "Some **bold**, `code` and a [link](https://example.com).\n\n- one\n- two";
+    let said = "Some **bold**, `code` and a [link](https://example.com).\n\n- one\n- two\n\n```rust\nlet a_long_line = \"that is wrapped to the width of the conversation until told otherwise\";\n```";
     let change = diff("a\nold\nb", "a\nnew\nmore\nb");
     let tools = [
         thought_step(ui, "Thinking between two tools."),
@@ -352,7 +353,17 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
     let waits = bubble_foot(ui, "Waits for this turn").child(link_button(ui, "Edit"));
     let talk = col()
         .gap(space::S5)
-        .child(one("Message", bubble(ui, "What you said", vec![], false)))
+        .child(one(
+            "Message",
+            stack([
+                bubble(ui, "What you said", vec![], false),
+                under_bubble(ui, "14:32"),
+            ]),
+        ))
+        .child(one(
+            "Answers",
+            answers_card(ui, [("Which one?", "The first"), ("And where?", "Here")]),
+        ))
         .child(one(
             "Message with a picture, waiting",
             stack([
@@ -369,7 +380,11 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 Seek::default(),
                 |_| None,
                 App::view_picture,
-                App::copy,
+                CodeActions {
+                    copy: App::copy,
+                    unwrapped: vec![],
+                    flip: Some(std::rc::Rc::new(|_, _| {})),
+                },
             ),
         ))
         .child(one(
@@ -398,7 +413,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
         }))
         .child(one("Under a reply", {
             let copy = icon_button(ui, &PEN, "Copy reply");
-            stack([nothing(), under_reply(copy)])
+            stack([nothing(), under_reply(ui, copy, "14:32")])
         }));
     let field = |hint| {
         message_field(
@@ -444,8 +459,16 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 .child(button(ui, "Allow once", true))
                 .child(button(ui, "Deny", false)),
         );
+    let several = [("Which one?", ""), ("And where?", "Pick any that apply.")];
+    let several = several.map(|(q, about)| {
+        let choices = [choice(ui, "An answer", "", about.is_empty())];
+        question_part(ui, q, about, choices)
+    });
+    let several = ask_panel(ui, "Claude has 2 questions", "1 of 2 answered", "")
+        .child(question_list(ui, several));
     let boxes = col()
         .gap(space::S5)
+        .child(one("Several questions", several))
         .child(one(
             "Message box",
             dock(ui)
@@ -529,7 +552,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                     seek,
                     |_| None,
                     App::view_picture,
-                    App::copy,
+                    CodeActions::copy(App::copy),
                 ),
             ])
         }))

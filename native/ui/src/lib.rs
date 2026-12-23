@@ -20,3 +20,4 @@ pub mod term;
 pub mod terminal;
 pub mod theme;
 pub mod views;
+mod when;

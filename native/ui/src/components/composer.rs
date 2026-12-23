@@ -332,6 +332,40 @@ pub fn choice(ui: &Ui, label: &str, about: &str, picked: bool) -> El {
     }
 }
 
+/// One of several questions asked together: what it is, more about it, and its `choice`s.
+pub fn question_part(
+    ui: &Ui,
+    heading: &str,
+    about: &str,
+    choices: impl IntoIterator<Item = El>,
+) -> El {
+    let words = |words: &str, font, color| text(words).font(font).color(color).wrap();
+    let about = (!about.is_empty()).then(|| words(about, ui.body(), ui.c.quiet));
+    let head = col()
+        .w_full()
+        .gap(2.0)
+        .child(words(heading, ui.body_strong(), ui.c.text))
+        .children(about);
+    col()
+        .w_full()
+        .gap(space::S2)
+        .role("group")
+        .label(heading)
+        .child(head)
+        .child(col().w_full().gap(space::S1).children(choices))
+}
+
+/// Holds the `question_part`s.
+pub fn question_list(ui: &Ui, parts: impl IntoIterator<Item = El>) -> El {
+    col()
+        .key("questions")
+        .w_full()
+        .max_h(ui.pick(420.0, 320.0))
+        .gap(space::S5)
+        .scroll(rune::ScrollSpec::default())
+        .children(parts)
+}
+
 /// Holds the `choice`s of a question.
 pub fn choice_list(ui: &Ui, choices: impl IntoIterator<Item = El>) -> El {
     col()

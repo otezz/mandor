@@ -65,18 +65,18 @@ misses it.
 
 ### Reading and answering
 
-- [ ] **18. Answered permission requests and questions stay** in the
+- [x] **18. Answered permission requests and questions stay** in the
       conversation as "Allowed", "Denied" or "Cancelled". Native: they vanish.
-- [ ] **19. Several questions at once,** changeable before sending. Native: one
+- [x] **19. Several questions at once,** changeable before sending. Native: one
       at a time, no way back.
-- [ ] **20. Code blocks:** the language in the header, and a switch to wrap long
+- [x] **20. Code blocks:** the language in the header, and a switch to wrap long
       lines (web wraps by default, native scrolls sideways).
-- [ ] **21. Time of a message** under messages and replies. Native has it but
+- [x] **21. Time of a message** under messages and replies. Native has it but
       doesn't show it.
-- [ ] **22. Seconds in the status line** ("Working, 12s").
-- [ ] **23. The Stop button stays while typing.** Native replaces it with Send;
+- [x] **22. Seconds in the status line** ("Working, 12s").
+- [x] **23. The Stop button stays while typing.** Native replaces it with Send;
       Esc still stops.
-- [ ] **24. Pictures in replies:** `file://` and percent-encoded paths, and
+- [x] **24. Pictures in replies:** `file://` and percent-encoded paths, and
       "Image not available" with the path when one can't be read. Native: plain
       absolute paths only, a failure is only logged (`conversation.rs`,
       `local_pictures`).

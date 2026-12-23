@@ -231,6 +231,7 @@ pub struct App {
     /// The computers whose lists are being read, and whether to read them again after.
     loading: HashMap<Option<String>, bool>,
     next_tick: f64,
+    next_second: f64,
     /// The passing word, and when it goes; `None` until the next poll.
     said: Option<(String, Option<f64>)>,
     /// For the clipboard, at the next poll.
@@ -289,6 +290,7 @@ impl App {
             gallery: None,
             loading: HashMap::new(),
             next_tick: 0.0,
+            next_second: 0.0,
             said: None,
             to_copy: None,
             focus_soon: false,
@@ -333,6 +335,7 @@ impl App {
         if let Some(left) = self.watch_login(clock) {
             tx.wake_after(Duration::from_secs_f64(left));
         }
+        changed |= self.count_seconds(clock, tx);
         if let Some(text) = self.to_copy.take() {
             tx.copy(text);
         }
@@ -349,6 +352,20 @@ impl App {
             }
         }
         changed
+    }
+
+    /// While claude works on screen, how long it has is worth a look every second.
+    fn count_seconds(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        let busy = |at| self.conversation_of(at).is_some_and(|c| c.model.busy);
+        if self.link.api.is_none() || !self.panes().iter().any(busy) {
+            return false;
+        }
+        let due = clock >= self.next_second;
+        if due {
+            self.next_second = clock + 1.0;
+        }
+        tx.wake_after(Duration::from_secs_f64(self.next_second - clock));
+        due
     }
 
     pub fn copy(&mut self, text: &str, tx: &mut Tx) {

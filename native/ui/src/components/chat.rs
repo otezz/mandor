@@ -7,10 +7,10 @@ use rune::{
     El, GrowthSpec, Icon, Image, Pixels, ScrollSpec, SurfaceFit, TextHighlight, Tx, col, el, row,
     text,
 };
-use rune_kit::{Case, Highlight, Markdown};
+use rune_kit::{Case, CodeFrame, Highlight, Markdown};
 
-use super::button::icon_button;
-use super::icons::{BRAIN, CHAT, CHEVRON_RIGHT, COPY, icon, small_icon};
+use super::button::{icon_button, mini_button};
+use super::icons::{BRAIN, CHAT, CHEVRON_RIGHT, COPY, WRAP, icon, small_icon};
 use super::status::working_mark;
 use crate::chat::diff::{Diff, Op};
 use crate::find::ranges;
@@ -195,14 +195,91 @@ fn copyable<S: 'static>(ui: &Ui, shown: El, code: &str, copy: Copier<S>) -> El {
     col().w_full().hover_group().child(shown).child(button)
 }
 
-fn markdown<S: 'static>(ui: &Ui, source: &Arc<str>, streaming: bool, copy: Copier<S>) -> Markdown {
+/// What can be done with the blocks of code in Markdown.
+pub struct CodeActions<S> {
+    pub copy: Copier<S>,
+    /// The blocks whose long lines scroll sideways instead of being wrapped.
+    pub unwrapped: Vec<usize>,
+    /// Changes that for one; without it they stay wrapped.
+    pub flip: Option<Rc<dyn Fn(&mut S, usize)>>,
+}
+
+impl<S> CodeActions<S> {
+    pub fn copy(copy: Copier<S>) -> Self {
+        Self {
+            copy,
+            unwrapped: Vec::new(),
+            flip: None,
+        }
+    }
+}
+
+/// A line this long is worth offering to wrap or not, whatever the width.
+const LONG_LINE: usize = 72;
+
+/// A block of code in Markdown under a line with its language and what can be done with it.
+fn code_card<S: 'static>(
+    ui: &Ui,
+    card: El,
+    code: &CodeFrame,
+    copy: Copier<S>,
+    flip: Option<Rc<dyn Fn(&mut S, usize)>>,
+) -> El {
+    let long = code.source.lines().any(|l| l.chars().count() > LONG_LINE);
+    let index = code.index;
+    let wrap = flip.filter(|_| long).map(|flip| {
+        let label = if code.wrapped {
+            "Don't wrap lines"
+        } else {
+            "Wrap lines"
+        };
+        mini_button(ui, &WRAP, label)
+            .key("wrap-code")
+            .on_press(move |s: &mut S| flip(s, index))
+    });
+    let source: Rc<str> = code.source.into();
+    let copy = mini_button(ui, &COPY, "Copy code")
+        .key("copy-code")
+        .on_press(move |s: &mut S, tx: &mut Tx| copy(s, &source, tx));
+    let language = text(code.language.unwrap_or_default())
+        .font(ui.small())
+        .color(ui.c.faint)
+        .grow(1.0)
+        .truncate();
+    let head = row()
+        .w_full()
+        .pl(space::S4)
+        .pr(space::S2)
+        .pt(space::S1)
+        .gap(2.0)
+        .center_y()
+        .child(language)
+        .children(wrap)
+        .child(copy);
+    col()
+        .key(format!("code-{index}"))
+        .w_full()
+        .radius(radius::CARD)
+        .fill(ui.code_fill())
+        .child(head)
+        .child(card)
+}
+
+fn markdown<S: 'static>(
+    ui: &Ui,
+    source: &Arc<str>,
+    streaming: bool,
+    code: CodeActions<S>,
+) -> Markdown {
     let look = *ui;
+    let (copy, flip, unwrapped) = (code.copy, code.flip, code.unwrapped);
+    let state = format!("{look:?}{unwrapped:?}");
     Markdown::from_shared(source.clone())
-        .code_frame(move |card, code| {
-            copyable(&look, card, code.source, copy).key(format!("code-{}", code.index))
-        })
+        .code_frame(move |card, code| code_card(&look, card, code, copy, flip.clone()))
         // What the frame looks like, so that code that is done isn't drawn again and again.
-        .code_frame_key(format!("{look:?}"))
+        .code_frame_key(&state)
+        .code_wrap(move |block, _| !unwrapped.contains(&block))
+        .code_wrap_key(&state)
         .selectable(true)
         .streaming(streaming)
         .scroll_wide(true)
@@ -221,9 +298,9 @@ pub fn prose<S: 'static>(
     seek: Seek,
     pictures: impl Fn(&str) -> Option<Image> + 'static,
     open: fn(&mut S, &str),
-    copy: Copier<S>,
+    code: CodeActions<S>,
 ) -> El {
-    let prose = markdown::<S>(ui, source, streaming, copy)
+    let prose = markdown::<S>(ui, source, streaming, code)
         .images(pictures)
         .image_frame(move |picture, frame| {
             let source = frame.src.to_owned();
@@ -235,7 +312,11 @@ pub fn prose<S: 'static>(
 
 /// Markdown in a card or a panel, at the size of the text around it.
 pub fn small_prose<S: 'static>(ui: &Ui, source: &Arc<str>, seek: Seek, copy: Copier<S>) -> El {
-    let marked = seek.mark(ui, source, markdown::<S>(ui, source, false, copy));
+    let marked = seek.mark(
+        ui,
+        source,
+        markdown::<S>(ui, source, false, CodeActions::copy(copy)),
+    );
     col().w_full().child(marked.render(&ui.small_prose()))
 }
 
@@ -337,6 +418,8 @@ pub struct ToolLine<'a> {
     pub arg: &'a str,
     /// Lines added and removed.
     pub changes: Option<(usize, usize)>,
+    /// What the user said to it, if that was asked.
+    pub verdict: Option<&'a str>,
     /// How it ended, if not well.
     pub trouble: Option<&'a str>,
     /// `None` when there is nothing to unfold.
@@ -366,6 +449,9 @@ pub fn tool_row(ui: &Ui, t: &ToolLine) -> El {
         if removed > 0 {
             line = line.child(count("-", removed).color(ui.c.del));
         }
+    }
+    if let Some(verdict) = t.verdict {
+        line = line.child(text(verdict).font(ui.small()).color(ui.c.faint));
     }
     if let Some(trouble) = t.trouble {
         line = line.child(text(trouble).font(ui.small()).color(ui.c.del));
@@ -545,9 +631,48 @@ pub fn stack(parts: impl IntoIterator<Item = El>) -> El {
     col().w_full().children(parts)
 }
 
-/// Room for small buttons close under a reply.
-pub fn under_reply(buttons: El) -> El {
-    row().w_full().mt(-space::S2).ml(-6.0).child(buttons)
+/// Room for small buttons close under a reply, and when it came.
+pub fn under_reply(ui: &Ui, buttons: El, time: &str) -> El {
+    row()
+        .w_full()
+        .mt(-space::S2)
+        .ml(-6.0)
+        .gap(space::S1)
+        .center_y()
+        .child(buttons)
+        .child(text(time).font(ui.small()).color(ui.c.faint))
+}
+
+/// When a message was sent, under it.
+pub fn under_bubble(ui: &Ui, time: &str) -> El {
+    row()
+        .w_full()
+        .justify_end()
+        .pt(space::S1)
+        .child(text(time).font(ui.small()).color(ui.c.faint))
+}
+
+/// What claude asked and what the user answered.
+pub fn answers_card<'a>(ui: &Ui, pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> El {
+    let words = |words: &str, font, color| {
+        let words = text(words).font(font).color(color);
+        words.w_full().wrap().selectable(true)
+    };
+    let pair = |(question, answer): (&str, &str)| {
+        col()
+            .w_full()
+            .gap(2.0)
+            .child(words(question, ui.body(), ui.c.quiet))
+            .child(words(answer, ui.body_strong(), ui.c.text))
+    };
+    col()
+        .w_full()
+        .px(space::S4)
+        .py(space::S3)
+        .gap(space::S3)
+        .radius(radius::CARD)
+        .border(1.0, ui.c.line)
+        .children(pairs.into_iter().map(pair))
 }
 
 /// Things to do, each with how far along it is.

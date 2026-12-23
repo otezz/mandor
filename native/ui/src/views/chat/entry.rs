@@ -1,23 +1,34 @@
 //! One entry of the conversation.
 
+use std::rc::Rc;
+
 use rune::{El, Icon, PopupItem, Tx};
 
 use super::find::Marks;
 use crate::app::App;
-use crate::chat::tools::{Detail, Sort, TodoState, sort, summary, tool_label};
+use crate::chat::tools::{Detail, Sort, TodoState, Verdict, sort, summary, tool_label};
 use crate::chat::{Call, CallState, Entry, Kind, Queued, Step, Thought, text};
 use crate::components::icons::{
-    BRAIN, CHAT, EYE, GLOBE, LIST, PEN, PICTURE, PLUG, SEARCH, TERMINAL,
+    BRAIN, CHAT, COPY, EYE, GLOBE, LIST, PEN, PICTURE, PLUG, SEARCH, TERMINAL,
 };
 use crate::components::*;
-use crate::conversation::Conversation;
+use crate::conversation::{Conversation, local_pictures, unwrap_row};
 use crate::style::Ui;
+use crate::when::clock_text;
 
 /// In the menu of a message's text.
 const COPY_MESSAGE: &str = "copy-message";
 
-pub fn view(app: &App, ui: &Ui, c: &Conversation, e: &Entry, m: &Marks) -> El {
-    let row = transcript_row(ui, kind(app, ui, c, e.id, &e.kind, false, m));
+/// `ends_turn` when it is a reply after which claude waited for the user.
+pub fn view(app: &App, ui: &Ui, c: &Conversation, e: &Entry, m: &Marks, ends_turn: bool) -> El {
+    let shown = kind(app, ui, c, e.id, &e.kind, false, m);
+    let foot = foot(app, ui, e, ends_turn);
+    let missing = missing_pictures(ui, c, &e.kind);
+    let shown = match foot.is_some() || !missing.is_empty() {
+        true => stack([shown].into_iter().chain(missing).chain(foot)),
+        false => shown,
+    };
+    let row = transcript_row(ui, shown);
     if e.kind.said().is_none() {
         return row;
     }
@@ -30,6 +41,35 @@ pub fn view(app: &App, ui: &Ui, c: &Conversation, e: &Entry, m: &Marks) -> El {
             }
         },
     )
+}
+
+/// When it was said, and for a reply a button to copy it.
+fn foot(app: &App, ui: &Ui, e: &Entry, ends_turn: bool) -> Option<El> {
+    let time = e.at.map(|at| clock_text(at, app.now_ms()));
+    match &e.kind {
+        Kind::User { .. } => Some(under_bubble(ui, &time?)),
+        Kind::Reply { text, .. } if ends_turn => {
+            let reply = text.clone();
+            let copy = icon_button(ui, &COPY, "Copy reply")
+                .key("copy-reply")
+                .on_press(move |a: &mut App, tx: &mut Tx| a.copy(&reply, tx));
+            Some(under_reply(ui, copy, &time.unwrap_or_default()))
+        }
+        _ => None,
+    }
+}
+
+fn missing_pictures(ui: &Ui, c: &Conversation, kind: &Kind) -> Vec<El> {
+    let Kind::Reply { text, .. } = kind else {
+        return Vec::new();
+    };
+    if c.missing.is_empty() {
+        return Vec::new();
+    }
+    let gone = local_pictures(text).into_iter();
+    let gone = gone.filter(|source| c.missing.contains(source));
+    gone.map(|source| event_line(ui, &format!("Picture not available: {source}"), false))
+        .collect()
 }
 
 /// A message that waits for the turn to end.
@@ -97,6 +137,12 @@ fn kind(
         Kind::Reply { text, streaming } => m.in_prose(text, "reply", &[], |seek| {
             let shelf = c.pictures.clone();
             let pictures = move |source: &str| shelf.get(source);
+            let flip = move |a: &mut App, block| a.toggle_row(&unwrap_row(id, block));
+            let code = CodeActions {
+                copy: App::copy,
+                unwrapped: c.unwrapped(id),
+                flip: Some(Rc::new(flip)),
+            };
             prose(
                 ui,
                 text,
@@ -104,7 +150,7 @@ fn kind(
                 seek,
                 pictures,
                 App::view_picture,
-                App::copy,
+                code,
             )
         }),
         Kind::Thought(t) => {
@@ -120,6 +166,10 @@ fn kind(
         }
         Kind::Work(steps) => work(ui, c, id, steps, m),
         Kind::Output(out) => m.on(ui, code_block(ui, out, App::copy), "output", &[]),
+        Kind::Answers(pairs) => {
+            let pairs = pairs.iter().map(|(q, a)| (q.as_str(), a.as_str()));
+            m.on(ui, answers_card(ui, pairs), "answers", &[])
+        }
         Kind::Note { text, error } => m.on(ui, event_line(ui, text, *error), "note", &[]),
     }
 }
@@ -189,7 +239,9 @@ fn tool(ui: &Ui, c: &Conversation, call: &Call, work: &str, m: &Marks) -> Vec<El
         name: &tool_label(&call.name),
         arg: &call.arg,
         changes: call.changes(),
+        verdict: call.verdict.map(Verdict::word),
         trouble: match call.state {
+            CallState::Failed if call.verdict == Some(Verdict::Denied) => None,
             CallState::Failed => Some("Failed"),
             CallState::Stopped => Some("Stopped"),
             CallState::Running | CallState::Done => None,

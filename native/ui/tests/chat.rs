@@ -116,17 +116,32 @@ fn a_picker_opens_a_menu_that_changes_it() {
 }
 
 #[test]
-fn questions_come_one_at_a_time() {
+fn questions_are_answered_together() {
     let mut rt = window(demo::question());
-    click(&mut rt, "choice-1");
-    let on_screen = |rt: &Runtime<App>| rt.state.conversation().unwrap().question().map(|q| q.1);
-    assert_eq!(on_screen(&rt), Some(1));
-    click(&mut rt, "choice-0");
-    click(&mut rt, "choice-1");
-    let picked = rt.state.conversation().unwrap().picked();
-    assert_eq!(picked.as_deref(), Some("Desktop, Phone"));
+    let c = |rt: &Runtime<App>, i| rt.state.conversation().unwrap().given(i).unwrap().clone();
+    let answering = |rt: &Runtime<App>| rt.state.conversation().unwrap().model.asks[0].answering;
+    click(&mut rt, "choice-0-1");
+    click(&mut rt, "choice-1-0");
+    click(&mut rt, "choice-1-1");
+    click(&mut rt, "choice-0-0");
+    assert_eq!(c(&rt, 0).picked, [0].into());
+    assert_eq!(c(&rt, 1).picked, [0, 1].into());
+    assert!(!answering(&rt));
     click(&mut rt, "answer-Done");
-    assert_eq!(on_screen(&rt), None);
+    assert!(answering(&rt));
+}
+
+#[test]
+fn an_answer_of_ones_own_goes_to_the_open_question() {
+    let mut rt = window(demo::question());
+    click(&mut rt, "choice-0-1");
+    let c = rt.state.conversation_mut().unwrap();
+    c.write_answer("The watch".into());
+    click(&mut rt, "choice-0-0");
+    let given = rt.state.conversation().unwrap().given(1).cloned();
+    assert_eq!(given.unwrap().own.as_deref(), Some("The watch"));
+    click(&mut rt, "own-1");
+    assert!(rt.find("own-1").is_none());
 }
 
 #[test]

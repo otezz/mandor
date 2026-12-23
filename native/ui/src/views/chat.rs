@@ -17,14 +17,13 @@ use rune::El;
 
 use crate::app::{App, Menu, transcript_key};
 use crate::chat::Kind;
-use crate::components::icons::COPY;
 use crate::components::{
-    icon_button, live_line, note, nothing, picture_viewer, tasks_button, transcript,
-    transcript_row, under_reply, usage,
+    live_line, note, nothing, picture_viewer, tasks_button, transcript, transcript_row, usage,
 };
 use crate::conversation::{Conversation, Load};
 use crate::sessions::SessionRef;
 use crate::style::Ui;
+use crate::when::span_text;
 
 /// `current` when the session has the keyboard.
 pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> Vec<El> {
@@ -127,9 +126,13 @@ fn row(app: &App, ui: &Ui, at: &SessionRef, i: usize) -> El {
     match i.checked_sub(entries.len()) {
         None => {
             let e = &entries[i];
-            entry::view(app, ui, c, e, &Marks::of(app, at, e.id))
+            let ends_turn = match entries.get(i + 1).map(|e| &e.kind) {
+                None => !c.model.busy,
+                Some(next) => matches!(next, Kind::User { .. } | Kind::Peer { .. }),
+            };
+            entry::view(app, ui, c, e, &Marks::of(app, at, e.id), ends_turn)
         }
-        Some(0) => now(ui, c),
+        Some(0) => now(app, ui, c),
         Some(n) => match c.model.queued.get(n - 1) {
             Some(queued) => entry::queued(app, ui, c, queued),
             None => nothing(),
@@ -137,21 +140,18 @@ fn row(app: &App, ui: &Ui, at: &SessionRef, i: usize) -> El {
     }
 }
 
-/// What claude is doing, or once it is done, a button to copy its reply.
-fn now(ui: &Ui, c: &Conversation) -> El {
-    if c.model.busy {
-        return transcript_row(ui, live_line(ui, &c.model.activity()));
+/// What claude is doing, and for how long.
+fn now(app: &App, ui: &Ui, c: &Conversation) -> El {
+    if !c.model.busy {
+        return nothing();
     }
-    match c.model.entries.last().map(|e| &e.kind) {
-        Some(Kind::Reply { text, .. }) => {
-            let reply = text.clone();
-            let copy = icon_button(ui, &COPY, "Copy reply")
-                .key("copy-reply")
-                .on_press(move |a: &mut App, tx: &mut rune::Tx| a.copy(&reply, tx));
-            transcript_row(ui, under_reply(copy))
-        }
-        _ => nothing(),
-    }
+    let doing = c.model.activity();
+    let secs = c.model.busy_secs(app.now_ms()).filter(|n| *n > 0);
+    let line = match secs.filter(|_| c.model.asks.is_empty()) {
+        Some(secs) => format!("{doing} \u{b7} {}", span_text(secs)),
+        None => doing,
+    };
+    transcript_row(ui, live_line(ui, &line))
 }
 
 #[cfg(test)]

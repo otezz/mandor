@@ -73,7 +73,8 @@ fn a_picture_in_a_reply_shows_once_it_is_there() {
     assert!(!shown(&rt), "only its name so far");
     let cache = rt.state.pictures.clone();
     let c = rt.state.conversation_mut().unwrap();
-    assert_eq!(c.new_pictures(), ["/tmp/chart.png"]);
+    let chart = "/tmp/chart.png".to_owned();
+    assert_eq!(c.new_pictures(), [(chart.clone(), chart)]);
     c.image(cache.as_deref(), "/tmp/chart.png", &picture(300, 200));
     settle(&mut rt);
     let labels: Vec<_> = rt

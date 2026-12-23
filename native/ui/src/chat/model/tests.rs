@@ -1,3 +1,4 @@
+use super::super::tools::Verdict;
 use super::*;
 use serde_json::json;
 
@@ -31,6 +32,7 @@ fn outline(m: &ChatModel) -> Vec<String> {
         Step::Call(c) => format!("{}:{:?}", c.name, c.state),
     };
     let entry = |e: &Entry| match &e.kind {
+        Kind::Answers(pairs) => format!("answers {}", pairs.len()),
         Kind::User { text, images } => format!("> {text}{}", "#".repeat(images.len())),
         Kind::Peer { from, body } => format!("@{from} {body}"),
         Kind::Reply { text, streaming } => format!("{text}{}", if *streaming { "..." } else { "" }),
@@ -299,4 +301,75 @@ fn settings_name_the_model_and_effort() {
         "response": {"applied": {"model": "claude-haiku-5-5", "effort": "medium"}}}})]);
     assert_eq!(m.info.model_label(), "Haiku 5.5");
     assert_eq!(m.info.effort, "medium");
+}
+
+#[test]
+fn how_a_request_was_answered_stays_on_its_tool() {
+    let mut m = ChatModel::new("/w", 0);
+    let ask = |id: &str, tool: &str, input: Value| {
+        json!({"type": "control_request", "request_id": id, "request": {
+            "subtype": "can_use_tool", "tool_name": tool, "input": input, "tool_use_id": id}})
+    };
+    let call = json!({"type": "assistant", "message": {"id": "m", "content": [
+        {"type": "tool_use", "id": "1", "name": "Bash", "input": {"command": "ls"}}]}});
+    let resolved =
+        |id: &str, how: &str| json!({"type": "mandor_resolved", "request_id": id, "behavior": how});
+    m.apply_events(&[
+        call,
+        ask("1", "Bash", json!({"command": "ls"})),
+        resolved("1", "deny"),
+    ]);
+    let Kind::Work(steps) = &m.entries[0].kind else {
+        panic!("a tool call")
+    };
+    assert!(matches!(&steps[0], Step::Call(c) if c.verdict == Some(Verdict::Denied)));
+    assert_eq!((m.entries.len(), m.asks.len()), (1, 0));
+    // An agent's calls aren't in the conversation by themselves.
+    m.apply_events(&[ask("2", "Read", json!({})), resolved("2", "allow")]);
+    m.apply_events(&[
+        ask("3", "ExitPlanMode", json!({"plan": "x"})),
+        resolved("3", "allow"),
+    ]);
+    let notes: Vec<_> = m.entries[1..].iter().map(|e| e.kind.clone()).collect();
+    let note = |text: &str| Kind::Note {
+        text: text.into(),
+        error: false,
+    };
+    assert_eq!(
+        notes,
+        [note("Allowed: Read a file?"), note("Plan approved")]
+    );
+}
+
+#[test]
+fn answers_are_shown_from_events_and_transcripts() {
+    let result = json!({
+        "questions": [{"question": "Why?"}, {"question": "Where?"}, {"question": "Not said"}],
+        "answers": {"Where?": "Here", "Why?": "Because"}});
+    for name in ["tool_use_result", "toolUseResult"] {
+        let mut m = ChatModel::new("/w", 0);
+        let mut ev = json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "q", "content": "said"}]}});
+        ev[name] = result.clone();
+        m.apply_events(&[ev]);
+        let pair = |q: &str, a: &str| (q.to_owned(), a.to_owned());
+        let want = vec![pair("Why?", "Because"), pair("Where?", "Here")];
+        assert_eq!(m.entries[0].kind, Kind::Answers(want));
+    }
+}
+
+#[test]
+fn a_turn_is_timed_from_its_message() {
+    let mut m = ChatModel::new("/w", 70_000);
+    let sent = json!({"seq": 1, "type": "mandor_user", "text": "go", "at": 10_000});
+    m.load_snapshot(&json!({"init": null, "busy": true, "events": [sent]}));
+    assert_eq!(
+        m.busy_secs(70_000),
+        Some(60),
+        "it went on before this window looked"
+    );
+    m.apply_events(&[json!({"seq": 2, "type": "result"})]);
+    assert_eq!(m.busy_secs(70_000), None);
+    m.apply_events(&[json!({"seq": 3, "type": "mandor_user", "text": "more"})]);
+    assert_eq!(m.busy_secs(75_000), Some(5));
 }
