@@ -77,6 +77,17 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
+/// In words for the user; the log has the rest.
+fn no_answer(base: &str, command: &str, e: &ureq::Error) -> anyhow::Error {
+    log::warn!("{command}: {e}");
+    match e {
+        ureq::Error::Timeout(_) => {
+            anyhow!("Mandor didn't answer in time. It may still have done this.")
+        }
+        _ => anyhow!("Can't reach Mandor at {base}."),
+    }
+}
+
 pub struct Event {
     pub name: String,
     pub payload: Value,
@@ -174,7 +185,7 @@ impl Api {
             .post(&url)
             .header("Authorization", &format!("Bearer {token}"))
             .send_json(&args)
-            .with_context(|| format!("invoke {command}"))?;
+            .map_err(|e| no_answer(&base, command, &e))?;
         let status = res.status().as_u16();
         let body: Value = res.body_mut().read_json().unwrap_or(Value::Null);
         if status == 200 {
@@ -182,11 +193,12 @@ impl Api {
         } else if status == 401 {
             Err(Refused.into())
         } else {
-            let msg = body["error"]
-                .as_str()
-                .unwrap_or("request failed")
-                .to_owned();
-            Err(anyhow!("{command}: {status} {msg}"))
+            let msg = body["error"].as_str().filter(|m| !m.is_empty());
+            log::warn!("{what}: {status} {}", msg.unwrap_or_default());
+            Err(match msg {
+                Some(msg) => anyhow!("{msg}"),
+                None => anyhow!("Mandor couldn't do this (error {status})."),
+            })
         }
     }
 
@@ -247,7 +259,8 @@ impl Api {
             .post(format!("{base}/api/upload"))
             .query("name", name)
             .header("Authorization", &format!("Bearer {token}"))
-            .send(&bytes[..])?;
+            .send(&bytes[..])
+            .map_err(|e| no_answer(&base, "upload", &e))?;
         let body: Value = res.body_mut().read_json().unwrap_or(Value::Null);
         match body["path"].as_str() {
             Some(path) => Ok(path.to_owned()),
@@ -443,6 +456,32 @@ mod tests {
         let server = std::net::TcpListener::bind(at).unwrap();
         let _socket = tungstenite::accept(server.accept().unwrap().0).unwrap();
         assert_eq!(rx.iter().find(|s| *s == "connected"), Some("connected"));
+    }
+
+    #[test]
+    fn a_failure_is_told_in_words() {
+        use std::io::{Read as _, Write as _};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.local_addr().unwrap());
+        let api = Api::new(base.clone(), "t".into(), false);
+        let answers = std::thread::spawn(move || {
+            for body in [r#"{"error":"no such session"}"#, "{}"] {
+                let mut socket = server.accept().unwrap().0;
+                let mut asked = Vec::new();
+                while !asked.windows(2).any(|w| w == b"{}") {
+                    let mut part = [0; 4096];
+                    let n = socket.read(&mut part).unwrap();
+                    asked.extend_from_slice(&part[..n]);
+                }
+                let head = "HTTP/1.1 500 Oops\r\nConnection: close\r\nContent-Length: ";
+                write!(socket, "{head}{}\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let told = || format!("{:#}", api.invoke("chat_send", json!({})).unwrap_err());
+        assert_eq!(told(), "no such session");
+        assert_eq!(told(), "Mandor couldn't do this (error 500).");
+        answers.join().unwrap();
+        assert_eq!(told(), format!("Can't reach Mandor at {base}."));
     }
 
     #[test]
