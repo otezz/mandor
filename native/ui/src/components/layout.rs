@@ -123,7 +123,7 @@ pub fn banner(ui: &Ui, words: &str) -> El {
         .py(space::S2)
         .justify_center()
         .role("status")
-        .child(words.shrink().wrap())
+        .child(words.shrink().wrap_anywhere())
 }
 
 /// The surface the conversation sits on, inset from the window's edges.
@@ -308,7 +308,7 @@ pub fn toast(ui: &Ui, words: &str, error: bool, clear: f32) -> El {
         .border(1.0, edge)
         .shadow(2.0, 8.0, ui.c.shadow)
         .font(ui.body())
-        .wrap()
+        .wrap_anywhere()
         .color(ink);
     floating(card).px(space::S4).pb(clear).key("toast").inert()
 }

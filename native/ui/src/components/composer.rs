@@ -249,7 +249,7 @@ pub fn ask_panel(ui: &Ui, heading: &str, count: &str, about: &str) -> El {
             .color(ui.c.text)
             .grow(1.0)
             .min_w(0.0)
-            .wrap(),
+            .wrap_anywhere(),
     );
     if !count.is_empty() {
         let count = text(count).font(ui.small()).color(ui.c.quiet);
@@ -267,7 +267,10 @@ pub fn ask_panel(ui: &Ui, heading: &str, count: &str, about: &str) -> El {
     if about.is_empty() {
         return panel.child(head);
     }
-    let about = text(about).font(ui.body()).color(ui.c.quiet).wrap();
+    let about = text(about)
+        .font(ui.body())
+        .color(ui.c.quiet)
+        .wrap_anywhere();
     panel.child(col().w_full().gap(2.0).child(head).child(about))
 }
 
@@ -296,7 +299,7 @@ pub fn ask_code(ui: &Ui, code: &str) -> El {
         .font(ui.code())
         .color(ui.c.text)
         .w_full()
-        .wrap()
+        .wrap_anywhere()
         .selectable(true)
 }
 

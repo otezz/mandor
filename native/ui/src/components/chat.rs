@@ -115,7 +115,7 @@ pub fn bubble(ui: &Ui, words: &str, pictures: Vec<El>, waiting: bool) -> El {
             text(words)
                 .font(ui.reading())
                 .color(ui.c.text)
-                .wrap()
+                .wrap_anywhere()
                 .selectable(true),
         );
     }
@@ -667,7 +667,7 @@ pub fn under_bubble(ui: &Ui, time: &str) -> El {
 pub fn answers_card<'a>(ui: &Ui, pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> El {
     let words = |words: &str, font, color| {
         let words = text(words).font(font).color(color);
-        words.w_full().wrap().selectable(true)
+        words.w_full().wrap_anywhere().selectable(true)
     };
     let pair = |(question, answer): (&str, &str)| {
         col()
