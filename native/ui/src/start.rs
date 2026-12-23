@@ -68,6 +68,7 @@ pub struct Start {
     pub worktree: bool,
     pub remote: bool,
     pub yolo: bool,
+    pub incognito: bool,
     pub name: TextEdit,
     /// Folders used before, the last one first.
     pub recent: Vec<String>,
@@ -179,8 +180,11 @@ impl Start {
             "remoteControl": self.remote,
             "yolo": self.yolo,
         });
-        if let Some(group) = &self.group {
-            options["groupId"] = json!(group);
+        // An empty one asks for no group, whatever the folder is in.
+        options["groupId"] = json!(self.group.as_deref().unwrap_or(""));
+        if self.incognito {
+            // An older Mandor refuses it, where it wouldn't mind an option it doesn't know.
+            options["kind"] = json!("incognito");
         }
         if !prompt.is_empty() {
             options["prompt"] = json!(prompt);
@@ -290,5 +294,9 @@ mod tests {
         assert!(s.options("").get("prompt").is_none());
         s.name = TextEdit::new(" Mine ");
         assert_eq!(s.options("")["name"], "Mine");
+        assert_eq!(s.options("")["groupId"], "");
+        assert!(s.options("").get("kind").is_none());
+        s.incognito = true;
+        assert_eq!(s.options("")["kind"], "incognito");
     }
 }

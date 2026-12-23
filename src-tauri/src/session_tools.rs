@@ -309,6 +309,8 @@ pub(crate) struct Fresh {
     pub worktree: bool,
     pub model: Option<String>,
     pub prompt: Option<String>,
+    /// Keeps nothing on disk. Only for a terminal session.
+    pub incognito: bool,
 }
 
 /// Starts claude for a session in the chosen view: fresh, or resuming its
@@ -326,9 +328,9 @@ pub(crate) fn spawn(
 ) -> Result<(), String> {
     let resume = fresh.is_none().then(|| id.to_string());
     let session_id = fresh.is_some().then(|| id.to_string());
-    let (name, worktree, model, prompt) = match fresh {
-        Some(f) => (f.name, f.worktree, f.model, f.prompt),
-        None => (None, false, None, None),
+    let (name, worktree, model, prompt, incognito) = match fresh {
+        Some(f) => (f.name, f.worktree, f.model, f.prompt, f.incognito),
+        None => (None, false, None, None, false),
     };
     let profile = profile.map(str::to_string);
     if chat {
@@ -373,7 +375,7 @@ pub(crate) fn spawn(
             session_id,
             model,
             remote,
-            false,
+            incognito,
             profile,
             yolo,
             prompt,
@@ -470,6 +472,7 @@ fn create(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String>
             worktree,
             model,
             prompt: Some(message),
+            incognito: false,
         }),
     )
     .map_err(|e| format!("claude failed to start in {cwd}: {e}"))?;

@@ -86,6 +86,9 @@ fn list(app: &AppHandle, profile: Option<&str>) -> Value {
             obj.insert("status".into(), json!(e.status));
             obj.insert("live".into(), json!(e.live.is_some()));
             obj.insert("waiting".into(), json!(waiting));
+            if app.state::<PtyState>().is_incognito(&e.id) {
+                obj.insert("incognito".into(), json!(true));
+            }
             let idle = idle.get(e.id.as_str()).copied();
             obj.insert("idleMs".into(), json!(idle.map(|d| d.as_millis() as u64)));
             obj.insert(
@@ -116,8 +119,10 @@ fn last_active_at(now_ms: u64, idle: Option<Duration>, mtime_secs: Option<u64>) 
 pub struct NewSession {
     pub cwd: String,
     pub name: Option<String>,
+    /// The group whose folder holds `cwd` when absent, none when empty.
     pub group_id: Option<String>,
-    /// "chat" or "terminal"; the chat-by-default setting when absent.
+    /// "chat", "terminal", or "incognito": a terminal session that keeps
+    /// nothing on disk. The chat-by-default setting when absent.
     pub kind: Option<String>,
     pub model: Option<String>,
     pub worktree: Option<bool>,
@@ -154,7 +159,8 @@ fn create(app: &AppHandle, profile: Option<&str>, o: NewSession) -> Result<Sessi
         return Err(format!("no folder {cwd}"));
     }
     let snap = snapshot_now(app, profile);
-    let group = match non_empty(o.group_id) {
+    let group = match o.group_id.as_deref().map(str::trim) {
+        Some("") => None,
         Some(id) => Some(
             snap.groups
                 .iter()
@@ -165,11 +171,13 @@ fn create(app: &AppHandle, profile: Option<&str>, o: NewSession) -> Result<Sessi
             .and_then(|id| snap.groups.iter().find(|g| g.id == id)),
     };
     let group_extra = group.map(|g| &g.extra);
+    let incognito = o.kind.as_deref() == Some("incognito");
     let chat = match o.kind.as_deref() {
+        Some("incognito") => false,
         None => snap.settings.chat_by_default,
         Some("chat") => true,
         Some("terminal") => false,
-        Some(k) => return Err(format!("unknown kind {k}; use chat or terminal")),
+        Some(k) => return Err(format!("unknown kind {k}; use chat, terminal or incognito")),
     };
     let name = non_empty(o.name)
         .map(|n| with_prefix(group_extra.map_or("", |x| extra_str(x, "namePrefix")), &n));
@@ -185,6 +193,9 @@ fn create(app: &AppHandle, profile: Option<&str>, o: NewSession) -> Result<Sessi
     let group_id = group.map(|g| g.id.clone());
     let resume = non_empty(o.resume);
     if let Some(r) = &resume {
+        if incognito {
+            return Err("an incognito session can't continue another".into());
+        }
         if !is_session_id(r) {
             return Err(format!("not a session id: {r}"));
         }
@@ -197,13 +208,14 @@ fn create(app: &AppHandle, profile: Option<&str>, o: NewSession) -> Result<Sessi
         worktree,
         model,
         prompt: non_empty(o.prompt),
+        incognito,
     });
     let id = resume.unwrap_or_else(crate::chat::new_uuid);
 
     // Started before it is saved, so every client shows it live from the first.
     spawn(app, chat, &id, &cwd, profile, o.yolo, remote, fresh)
         .map_err(|e| format!("claude failed to start in {cwd}: {e}"))?;
-    let record = new_record(
+    let mut record = new_record(
         &id,
         name.as_deref(),
         &cwd,
@@ -214,6 +226,10 @@ fn create(app: &AppHandle, profile: Option<&str>, o: NewSession) -> Result<Sessi
         false,
         o.yolo,
     );
+    if incognito {
+        record.extra.insert("incognito".into(), json!(true));
+        return Ok(record);
+    }
     let saved = record.clone();
     crate::store::update(app, profile.unwrap_or(""), |view| {
         view.sessions.push(saved);

@@ -167,3 +167,24 @@ fn a_worktree_with_changes_stays() {
     click(&mut rt, "dialog-ok");
     assert!(rt.state.dialog.is_none());
 }
+
+#[test]
+fn an_incognito_session_can_only_be_closed() {
+    let mut app = demo::app();
+    let own = app.sections[0].list.sessions.iter_mut();
+    own.filter(|s| s.id == "stream").for_each(|s| {
+        s.incognito = true;
+        s.name_incognito();
+    });
+    app.open_context(
+        Target::Session(demo::here("stream")),
+        From::Point(20.0, 20.0),
+    );
+    let mut rt = window(app);
+    assert!(rt.find("do-Close session").is_some());
+    for gone in ["do-Rename", "do-Suspend", "do-Restart session"] {
+        assert!(rt.find(gone).is_none(), "{gone}");
+    }
+    rt.click("do-Close session");
+    rt.frame(0.02);
+}

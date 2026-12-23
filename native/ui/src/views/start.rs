@@ -138,6 +138,7 @@ fn options_label(s: &Start) -> String {
         (s.worktree, "Worktree"),
         (s.remote, "Remote control"),
         (s.yolo, "No permissions"),
+        (s.incognito, "Incognito"),
     ];
     let on: Vec<_> = on.iter().filter(|(on, _)| *on).map(|(_, l)| *l).collect();
     match on[..] {
@@ -266,6 +267,14 @@ fn options(ui: &Ui, s: &Start) -> Vec<El> {
         )
         .key("option-yolo")
         .on_press(|a: &mut App| a.start.yolo = !a.start.yolo),
+        check_row(
+            ui,
+            "Incognito",
+            "In the terminal view, with nothing kept on disk",
+            s.incognito,
+        )
+        .key("option-incognito")
+        .on_press(|a: &mut App| a.start.incognito = !a.start.incognito),
     ]
 }
 

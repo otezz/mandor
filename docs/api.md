@@ -92,6 +92,7 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 - `idleMs`: time since the session last did anything, while live; else `null`.
 - `lastActiveAt`: epoch ms of the session's last activity, from `idleMs` while live, else when its transcript was last written; `null` if it has no transcript.
 - `kind` is what runs now when live, else what the record says.
+- `incognito`: only there, and `true`, for a session that is saved nowhere.
 - Records may carry fields not listed here; ignore what you don't know.
 
 ### `session_create`
@@ -99,9 +100,9 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 `{ profileId?, options: { cwd, name?, groupId?, kind?, model?, worktree?, yolo?, remoteControl?, prompt?, resume? } }` starts a session and saves it. Returns its record.
 
 - `cwd` must be an existing folder on the Mandor machine (`browse_dir` lists folders).
-- `groupId` defaults to the group whose folder holds `cwd`. A group's name prefix, worktree and model settings apply as in the window.
+- `groupId` defaults to the group whose folder holds `cwd`; `""` asks for no group. A group's name prefix, worktree and model settings apply as in the window.
 - `model`: `""` asks for claude's own default, also in a group that has a model.
-- `kind`: `chat` or `terminal`; defaults to the "chat by default" setting.
+- `kind`: `chat`, `terminal` or `incognito`; defaults to the "chat by default" setting. An incognito session is a terminal session that isn't saved and keeps nothing on disk: it is in the list only while it runs, in no group, and can't be suspended, restarted or changed.
 - `prompt`: the first message.
 - `yolo`: skip all permission prompts.
 - `resume`: a transcript's session id from `list_sessions`, to continue it (with its history) instead of starting fresh. Its `cwd` is the transcript's folder; `worktree`, `model` and `prompt` don't apply. A session already in the list can't be added again.

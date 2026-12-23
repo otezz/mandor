@@ -211,7 +211,10 @@ impl App {
 
     pub fn ask_name(&mut self, target: Target, tx: &mut Tx) {
         let name = match &target {
-            Target::Session(at) => self.session(at).map(|(_, s)| s.title()),
+            Target::Session(at) => {
+                let session = self.session(at).filter(|(_, s)| !s.incognito);
+                session.map(|(_, s)| s.title())
+            }
             Target::Group(place, id) => {
                 let group = id.as_ref().and_then(|id| self.group(place, id));
                 group.map(|g| g.name.as_str())

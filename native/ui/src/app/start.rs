@@ -127,7 +127,7 @@ impl App {
         true
     }
 
-    fn started(&mut self, visit: u64, session: Session) -> bool {
+    fn started(&mut self, visit: u64, mut session: Session) -> bool {
         let same = visit == self.start.visit;
         let at = SessionRef {
             place: self.start.place.clone(),
@@ -138,6 +138,7 @@ impl App {
             return false;
         }
         self.start.starting = false;
+        session.name_incognito();
         if let Some(section) = self.section_mut(&at.place)
             && !section.list.sessions.iter().any(|s| s.id == at.id)
         {
@@ -183,6 +184,10 @@ impl App {
         }
         if self.start.cwd.is_empty() {
             self.menu = Some(Menu::Folder);
+            return;
+        }
+        if self.start.incognito && !self.chats.draft.images.is_empty() {
+            self.start.trouble = "An incognito session can't start with pictures".into();
             return;
         }
         let draft = self.put_draft(crate::conversation::Draft::default());

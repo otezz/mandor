@@ -658,11 +658,20 @@ impl App {
     /// Keeps the sessions on screen from being suspended for idling.
     fn report_viewing(&self) {
         let Some(api) = &self.link.api else { return };
-        let here = self
-            .panes()
-            .iter()
-            .filter(|at| at.place == Place::default());
-        let ids: Vec<&str> = here.map(|at| at.id.as_str()).collect();
+        let shown_on = |machine: Option<&String>| -> Vec<&str> {
+            let there = |at: &&SessionRef| at.place.machine.as_ref() == machine;
+            let panes = self.panes().iter().filter(there);
+            panes.map(|at| at.id.as_str()).collect()
+        };
+        for m in &self.machines {
+            // A report is forgotten after a while, so none is needed on leaving.
+            let ids = shown_on(Some(m));
+            if !ids.is_empty() {
+                let args = json!({ "clientId": api.client_id(), "ids": ids });
+                self.link.change_on(Some(m.clone()), "set_viewing", args);
+            }
+        }
+        let ids = shown_on(None);
         self.link.change(
             "set_viewing",
             json!({ "clientId": api.client_id(), "ids": ids, "focused": self.focused }),

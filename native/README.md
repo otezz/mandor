@@ -58,7 +58,7 @@ First version:
 - [x] Title bar drawn by the app, with the window's buttons in it
 - [x] Header and conversation
 - [x] Message box, permission requests, questions, plan approval
-- [x] New session, and continuing an earlier one
+- [x] New session (also incognito), and continuing an earlier one
 - [x] Terminal view, and switching a session between the two views
 
 Then what the web interface has besides:

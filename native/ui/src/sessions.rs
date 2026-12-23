@@ -37,6 +37,8 @@ pub struct Session {
     pub no_suspend: bool,
     /// Starts without permission requests.
     pub want_yolo: bool,
+    /// Keeps nothing on disk, and is gone once it stops.
+    pub incognito: bool,
     pub pr: Option<PullRequest>,
 }
 
@@ -54,6 +56,13 @@ impl Session {
             self.folder()
         } else {
             &self.name
+        }
+    }
+
+    /// It has no saved name, and must be known for what it is.
+    pub fn name_incognito(&mut self) {
+        if self.incognito {
+            self.name = format!("Incognito: {}", self.title());
         }
     }
 
@@ -210,7 +219,8 @@ pub fn set_lists(sections: &mut Vec<Section>, machine: Option<&String>, lists: V
     };
     let first = sections[at].heading.clone();
     sections.retain(|s| !theirs(s));
-    let new = lists.into_iter().map(|(profile, name, list)| {
+    let new = lists.into_iter().map(|(profile, name, mut list)| {
+        list.sessions.iter_mut().for_each(Session::name_incognito);
         let heading = match (&profile, &first) {
             (None, first) => first.clone(),
             (Some(_), Some(machine)) => Some(Heading {

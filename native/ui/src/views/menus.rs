@@ -101,6 +101,19 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
     } else {
         "Start session"
     };
+    let close = act(
+        menu_danger(ui, "Close session"),
+        "Close session",
+        own(|a, at, _| a.ask_close(at)),
+    );
+    // Several windows can show a terminal, and it has one size.
+    let fits = app.terminal_of(at).is_some_and(|t| t.running);
+    let fit = fits.then(|| plain("Fit to this window", |a, at, _| a.take_over(at)));
+    if s.incognito {
+        // Nothing of it is saved, so there is nothing to change or to start again.
+        let items = split.into_iter().chain(fit).chain([close]);
+        return Some(items.collect());
+    }
     let mut items = vec![plain("Rename", |a, at, tx| {
         a.ask_name(Target::Session(at.clone()), tx);
     })];
@@ -150,15 +163,10 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
         }));
     }
     items.push(plain(again, |a, at, _| a.restart_session(at)));
-    // Several windows can show a terminal, and it has one size.
-    if app.terminal_of(at).is_some_and(|t| t.running) {
-        items.push(plain("Fit to this window", |a, at, _| a.take_over(at)));
-    }
+    items.extend(fit);
     items.push(plain(other, |a, at, tx| a.switch_view(at, tx)));
     items.push(menu_divider(ui));
-    let close = own(|a, at, _| a.ask_close(at));
-    let label = "Close session";
-    items.push(act(menu_danger(ui, label), label, close));
+    items.push(close);
     Some(items)
 }
 
@@ -300,7 +308,10 @@ fn closing(app: &App, ui: &Ui, at: &SessionRef, worktree: Option<&Worktree>, rem
         Some((_, s)) => format!("\u{201c}{}\u{201d} isn't running.", s.title()),
         None => "It is closed already.".into(),
     };
-    let more = " Its conversation stays on disk and can be continued from the new session page.";
+    let more = match session {
+        Some((_, s)) if s.incognito => " Its conversation is saved nowhere, so it is gone then.",
+        _ => " Its conversation stays on disk and can be continued from the new session page.",
+    };
     let mut content = vec![dialog_text(ui, &(words + more))];
     match worktree {
         Some(w) if w.dirty => content.push(dialog_text(
