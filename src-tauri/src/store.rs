@@ -376,6 +376,7 @@ fn patched_remote_config(config: &RemoteConfig, patch: Value) -> Result<RemoteCo
     let (Some(all_fields), Value::Object(patch)) = (all.as_object_mut(), patch) else {
         return Err("config must be an object".into());
     };
+    let names_token = patch.contains_key("token");
     all_fields.extend(patch);
     let mut new: RemoteConfig =
         serde_json::from_value(all).map_err(|_| "the port must be from 1024 to 65535")?;
@@ -383,7 +384,8 @@ fn patched_remote_config(config: &RemoteConfig, patch: Value) -> Result<RemoteCo
     if new.port < 1024 {
         return Err("the port must be from 1024 to 65535".into());
     }
-    if !new.token.chars().all(|c| c.is_ascii_alphanumeric()) {
+    // One set by hand in the file may have others, and stays as it is.
+    if names_token && !new.token.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("the token can only have letters and digits".into());
     }
     if new.enabled && new.bind_lan && new.token.is_empty() {
@@ -449,6 +451,12 @@ mod tests {
         let new = patched_remote_config(&old, json!({"port": 8000, "bindLan": true})).unwrap();
         assert_eq!((new.port, new.bind_lan), (8000, true));
         assert_eq!(new.token, "abc123", "kept when it isn't named");
+        let own = RemoteConfig {
+            token: "by-hand_1".into(),
+            ..old.clone()
+        };
+        let kept = patched_remote_config(&own, json!({"port": 8000})).unwrap();
+        assert_eq!(kept.token, "by-hand_1");
         let cleared = patched_remote_config(&old, json!({"token": " "})).unwrap();
         assert!(cleared.token.is_empty());
         for bad in [
