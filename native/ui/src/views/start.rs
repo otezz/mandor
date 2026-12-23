@@ -19,6 +19,9 @@ pub fn empty(app: &App, ui: &Ui) -> El {
     } else {
         "No sessions yet"
     };
+    if let (Some(trouble), false) = (&app.trouble, any) {
+        return note(ui, "Mandor isn't there", trouble);
+    }
     let buttons = [
         button(ui, "Resume a session", false)
             .key("empty-resume")

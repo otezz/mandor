@@ -129,6 +129,15 @@ fn its_buttons_stay_in_a_low_window() {
 }
 
 #[test]
+fn without_a_mandor_it_says_so_instead_of_offering_sessions() {
+    let mut app = App::new(None);
+    app.trouble = Some("Turn on Remote access".into());
+    let rt = window(app);
+    assert!(rt.find("note").is_some());
+    assert!(rt.find("empty-new").is_none());
+}
+
+#[test]
 fn with_nothing_open_both_ways_are_offered() {
     let mut rt = window(demo::nothing_open());
     assert!(rt.find("empty-resume").is_some());
