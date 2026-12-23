@@ -471,6 +471,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
             BoxFor::Message,
             hint,
             &app.chats.draft.text,
+            false,
             App::draft_text,
             App::send,
             |_, _, _| false,

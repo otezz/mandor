@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rune::login_item::{self, LoginItemOptions, LoginItemStatus};
-use rune::{CloseResponse, Key, KeyEvent, SelectionChange, Tx, WindowPlacement};
+use rune::{CloseResponse, ColorScheme, Key, KeyEvent, SelectionChange, Tx, WindowPlacement};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -291,6 +291,18 @@ impl App {
             log::warn!("{}: {e}", file.display());
         }
         *kept = look;
+    }
+
+    /// Has a phone's keyboard and status bar go with the theme, whatever the system's look is.
+    pub(super) fn tell_dark(&mut self, tx: &mut Tx) {
+        let dark = Some(self.theme().is_dark());
+        if self.phone && self.told_dark != dark {
+            self.told_dark = dark;
+            tx.set_color_scheme(match dark {
+                Some(true) => ColorScheme::Dark,
+                _ => ColorScheme::Light,
+            });
+        }
     }
 
     /// One step back towards the list, for a swipe from the edge.

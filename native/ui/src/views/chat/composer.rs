@@ -58,6 +58,7 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
             what,
             hint,
             &draft.text,
+            app.phone,
             App::draft_text,
             App::send,
             key,

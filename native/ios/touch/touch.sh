@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Touches the iPhone trial in its simulator, where `simulator.sh` started it. The steps come from
 # standard input, one a line; names are the keys in the code, or the words on the screen:
-#   tap NAME | hold NAME | at X Y | type TEXT | type-file PATH | up | down | back
+#   tap NAME | hold NAME | at X Y | type TEXT | type-file PATH | up | down | back |
+#   drag X Y X Y
 #   wait NAME | gone NAME | sleep SECONDS | home | open | shot PATH.png | tree
 # Nothing is kept of a run, as what is typed would be in it.
 set -euo pipefail

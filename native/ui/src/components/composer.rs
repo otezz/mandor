@@ -46,6 +46,7 @@ pub fn message_box(ui: &Ui, key: impl Into<String>, focused: bool, what: BoxFor)
 }
 
 /// Where the message is written. It grows with what is in it. `keys` sees each key first.
+/// Return sends, unless it `breaks` the line, as on a phone, whose keyboard has no other key for that.
 #[allow(clippy::too_many_arguments)]
 pub fn message_field<S: 'static>(
     ui: &Ui,
@@ -53,6 +54,7 @@ pub fn message_field<S: 'static>(
     what: BoxFor,
     hint: &str,
     value: &TextEdit,
+    breaks: bool,
     field: fn(&mut S) -> &mut TextEdit,
     send: impl Fn(&mut S, &mut Tx) + 'static,
     keys: impl Fn(&mut S, &rune::KeyEvent, &mut Tx) -> bool + 'static,
@@ -68,6 +70,7 @@ pub fn message_field<S: 'static>(
         .color(ui.c.text)
         .placeholder(hint, ui.c.faint)
         .label("Message")
+        .return_inserts_newline(breaks)
         .on_edit(field)
         .on_submit(send)
         .on_input_key(keys)

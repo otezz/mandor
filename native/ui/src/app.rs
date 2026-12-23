@@ -272,6 +272,8 @@ pub struct App {
     pub copy_on_select: bool,
     /// There is no desktop around the app.
     pub phone: bool,
+    /// Whether a phone's keyboard and status bar were told to be dark.
+    told_dark: Option<bool>,
     /// Which Mandor to talk to is being asked.
     pub connecting: Option<Connecting>,
     /// The window goes to the tray when it is closed.
@@ -356,6 +358,7 @@ impl App {
             said: None,
             copy_on_select: false,
             phone: false,
+            told_dark: None,
             connecting: None,
             tray: false,
             show_tray: None,
@@ -415,6 +418,7 @@ impl App {
         }
         self.keep_look();
         self.name_window(tx);
+        self.tell_dark(tx);
         if self.over {
             tx.quit();
         }

@@ -54,6 +54,24 @@ fn a_draft_stays_with_its_session() {
 }
 
 #[test]
+fn return_breaks_the_line_on_a_phone_only() {
+    let written = |phone: bool| {
+        let mut app = demo::app();
+        app.open(demo::here("stream"));
+        if phone {
+            app.on_phone();
+        }
+        let mut rt = window(app);
+        click(&mut rt, COMPOSER);
+        press(&mut rt, Key::Text("one".into()));
+        press(&mut rt, Key::Enter);
+        typed(&rt).to_owned()
+    };
+    assert_eq!(written(true), "one\n");
+    assert_eq!(written(false), "one");
+}
+
+#[test]
 fn a_command_for_the_shell_is_marked() {
     let mut rt = window(demo::app());
     assert!(rt.find("shell").is_none() && rt.find("pick-mode").is_some());
