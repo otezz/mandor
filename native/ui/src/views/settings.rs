@@ -443,8 +443,18 @@ fn machines(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
     let about = "Other computers running Mandor with remote access on. Their sessions show in the \
                  sidebar, and sessions here can work with sessions there.";
     let Some(all) = &app.machines else {
-        let old = "The Mandor that is running is too old for this. Update it first.";
-        return vec![setting_row(ui, "Machines", old, nothing())];
+        let (why, restart) = if app.update {
+            let restart = act(ui, "restart-for-machines", "Restart Mandor", |a| {
+                a.dialog = Some(Dialog::Confirm(Confirm::Restart));
+            });
+            let why = "A newer Mandor is installed, but the old one is still running. Restart it \
+                       to set up machines here.";
+            (why, restart)
+        } else {
+            let why = "The Mandor that is running is too old for this. Update it first.";
+            (why, nothing())
+        };
+        return vec![setting_row(ui, "Machines", why, restart)];
     };
     let add = act(ui, "add-machine", "Add", |a| a.edit_machine(None));
     let mut rows = vec![setting_row(ui, "Machines", about, add)];
