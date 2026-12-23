@@ -1,7 +1,7 @@
 use rune::{El, Tx};
 
 use crate::app::App;
-use crate::components::icons::{GEAR, LAPTOP, PANEL, PEN};
+use crate::components::icons::{GEAR, LAPTOP, PANEL, PEN, PERSON};
 use crate::components::{
     brand_bar, empty_line, footer_bar, group_header, icon_button, label_header, nav_button,
     nav_list, place_header, row_list, search_field, session_row, sidebar_panel, tab, tab_bar,
@@ -63,7 +63,12 @@ fn filters(app: &App, ui: &Ui) -> El {
 fn item(ui: &Ui, item: &Item) -> El {
     match item {
         Item::Heading(h) => {
-            place_header(ui, &LAPTOP, &h.name, &h.note).key(format!("place-{}", h.name))
+            let icon = if h.machine { &LAPTOP } else { &PERSON };
+            let header = place_header(ui, icon, &h.name, &h.note).key(format!("place-{}", h.name));
+            match &h.trouble {
+                Some(trouble) => header.help(trouble.as_str()),
+                None => header,
+            }
         }
         Item::Label { name, count } => label_header(ui, name, *count).key(format!("label-{name}")),
         Item::Empty(text) => empty_line(ui, text).key("empty"),

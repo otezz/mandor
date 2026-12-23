@@ -54,7 +54,7 @@ First version:
 
 - [x] Themes: colour roles, sizes, built-in and custom themes
 - [x] Sidebar: row states, groups, project tiles, All, Active, Recent, search, "needs you"
-- [ ] Sidebar: other machines, other profiles
+- [x] Sidebar: other machines, other profiles
 - [ ] Header and conversation
 - [ ] Message box, permission requests, questions, plan approval
 - [ ] New session, resume, terminal view

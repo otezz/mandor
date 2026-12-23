@@ -1,6 +1,6 @@
 //! The window's state, and how it stays in step with the Mandor it talks to.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 
 use crate::api::{Api, Event};
 use crate::sessions::{
-    Filter, GroupRow, Item, ListView, Place, Section, SessionList, SessionRef, find, items,
+    Filter, GroupRow, Item, ListView, Machine, Place, ProfileList, Section, SessionRef, find,
+    items, set_lists, set_machines,
 };
 use crate::style::Ui;
 use crate::theme::{DEFAULT_THEME, Theme, builtin};
@@ -24,7 +25,9 @@ const AGE_TICK: Duration = Duration::from_secs(60);
 pub enum Msg {
     Connected,
     Server(Event),
-    List(Result<SessionList>),
+    /// The lists of one computer, `None` for this one.
+    Lists(Option<String>, Result<Vec<ProfileList>>),
+    Machines(Result<Value>),
     Store(Result<Value>),
 }
 
@@ -62,13 +65,38 @@ impl Link {
 
     /// A change the server answers with an event, so only a failure is worth a word.
     fn change(&self, command: &'static str, args: Value) {
-        self.call(command, args, move |result| {
-            if let Err(e) = result {
+        self.change_on(None, command, args);
+    }
+
+    fn change_on(&self, machine: Option<String>, command: &'static str, args: Value) {
+        let Some(api) = self.api.clone() else { return };
+        std::thread::spawn(move || {
+            if let Err(e) = api.invoke_on(machine.as_ref(), command, args) {
                 log::warn!("{e:#}");
             }
-            None
         });
     }
+}
+
+/// Every profile's sessions on one computer, the default profile first.
+fn read_lists(api: &Api, machine: Option<&String>) -> Result<Vec<ProfileList>> {
+    let list = |args: Value| -> Result<_> {
+        let list = api.invoke_on(machine, "session_list", args)?;
+        Ok(serde_json::from_value(list)?)
+    };
+    let mut lists = vec![(None, String::new(), list(json!({}))?)];
+    // An older Mandor can't list its profiles; its default one will do.
+    let profiles = api
+        .invoke_on(machine, "get_profiles", json!({}))
+        .unwrap_or_default();
+    for p in profiles.as_array().into_iter().flatten() {
+        let Some(id) = p["id"].as_str().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let name = p["name"].as_str().unwrap_or("Profile").to_owned();
+        lists.push((Some(id.to_owned()), name, list(json!({ "profileId": id }))?));
+    }
+    Ok(lists)
 }
 
 /// Which half the narrow layout shows.
@@ -99,8 +127,8 @@ pub struct App {
     pub clock_ms: Option<u64>,
     /// Shows every component instead of the app.
     pub gallery: bool,
-    loading: bool,
-    load_again: bool,
+    /// The computers whose lists are being read, and whether to read them again after.
+    loading: HashMap<Option<String>, bool>,
     next_tick: f64,
 }
 
@@ -127,8 +155,7 @@ impl App {
             fixed_theme: None,
             clock_ms: None,
             gallery: false,
-            loading: false,
-            load_again: false,
+            loading: HashMap::new(),
             next_tick: 0.0,
         }
     }
@@ -141,7 +168,7 @@ impl App {
             move |ev| events.post(Msg::Server(ev)),
             move || connects.post(Msg::Connected),
         );
-        self.load();
+        self.load(None);
         self.load_store();
     }
 
@@ -165,61 +192,109 @@ impl App {
     fn receive(&mut self, msg: Msg) -> bool {
         match msg {
             Msg::Connected => {
-                self.load();
+                self.load(None);
                 self.load_store();
+                self.load_machines();
                 self.report_viewing();
                 false
             }
-            Msg::Server(ev) => self.on_event(&ev),
-            Msg::List(result) => {
-                self.loading = false;
-                if std::mem::take(&mut self.load_again) {
-                    self.load();
+            Msg::Server(ev) => self.on_event(None, &ev.name, &ev.payload),
+            Msg::Lists(machine, result) => {
+                if self.loading.remove(&machine) == Some(true) {
+                    self.load(machine.clone());
                 }
                 match result {
-                    Ok(list) => {
-                        self.trouble = None;
-                        self.sections[0].list = list;
+                    Ok(lists) => {
+                        set_lists(&mut self.sections, machine.as_ref(), lists);
+                        if machine.is_none() {
+                            self.trouble = None;
+                        }
                         self.see_current();
                     }
-                    Err(e) => {
+                    Err(e) if machine.is_none() => {
                         log::warn!("{e:#}");
                         self.trouble = Some("Can't reach Mandor".into());
                     }
+                    Err(e) => log::warn!("{e:#}"),
                 }
                 true
             }
+            Msg::Machines(Ok(list)) => self.set_machines(list),
             Msg::Store(Ok(store)) => self.apply_settings(&store["settings"]),
-            Msg::Store(Err(e)) => {
+            // An older Mandor doesn't tell clients about its machines.
+            Msg::Machines(Err(e)) | Msg::Store(Err(e)) => {
                 log::warn!("{e:#}");
                 false
             }
         }
     }
 
-    fn on_event(&mut self, ev: &Event) -> bool {
-        let p = &ev.payload;
-        match ev.name.as_str() {
-            "session-status" => self.set_status(p),
-            "store-update" if p["profileId"].as_str().unwrap_or("").is_empty() => {
-                self.load();
-                self.apply_settings(&p["value"]["settings"])
+    /// An event from this computer's Mandor, or from the one on `machine`.
+    fn on_event(&mut self, machine: Option<String>, name: &str, p: &Value) -> bool {
+        match name {
+            "session-status" => self.set_status(machine, p),
+            "store-update" => {
+                let settings =
+                    machine.is_none() && p["profileId"].as_str().unwrap_or("").is_empty();
+                self.load(machine);
+                settings && self.apply_settings(&p["value"]["settings"])
             }
             "session-started" | "pty-exit" | "chat-exit" => {
-                self.load();
+                self.load(machine);
                 false
+            }
+            "machine-link" => self.set_link(p),
+            "machine-event" if machine.is_none() => {
+                let (Some(from), Some(event)) = (p["machine"].as_str(), p["event"].as_str()) else {
+                    return false;
+                };
+                self.on_event(Some(from.to_owned()), event, &p["payload"])
             }
             _ => false,
         }
     }
 
-    fn set_status(&mut self, p: &Value) -> bool {
+    fn set_machines(&mut self, list: Value) -> bool {
+        let machines: Vec<Machine> = serde_json::from_value(list).unwrap_or_default();
+        set_machines(&mut self.sections, &machines);
+        let ids: Vec<String> = machines.into_iter().map(|m| m.id).collect();
+        if let Some(api) = &self.link.api {
+            api.watch_machines(&ids);
+        }
+        true
+    }
+
+    fn set_link(&mut self, p: &Value) -> bool {
+        let id = p["machine"].as_str();
+        let connected = p["connected"] == true;
+        let own = |s: &&mut Section| id.is_some() && s.place.machine.as_deref() == id;
+        let Some(section) = self.sections.iter_mut().find(own) else {
+            return false;
+        };
+        let Some(h) = &mut section.heading else {
+            return false;
+        };
+        let before = h.clone();
+        h.note = if connected { "Connected" } else { "Offline" }.into();
+        h.trouble = p["error"].as_str().map(str::to_owned);
+        // An unreachable machine is tried again and again, with the same answer.
+        let changed = *h != before;
+        if connected {
+            self.load(id.map(str::to_owned));
+        }
+        changed
+    }
+
+    fn set_status(&mut self, machine: Option<String>, p: &Value) -> bool {
         let (Some(id), Some(status)) = (p["id"].as_str(), p["status"].as_str()) else {
             return false;
         };
         let now = self.now_ms();
-        let sessions = &mut self.sections[0].list.sessions;
-        let Some(s) = sessions.iter_mut().find(|s| s.id == id) else {
+        let own = self
+            .sections
+            .iter_mut()
+            .filter(|s| s.place.machine == machine);
+        let Some(s) = own.flat_map(|s| &mut s.list.sessions).find(|s| s.id == id) else {
             return false;
         };
         status.clone_into(&mut s.status);
@@ -228,26 +303,32 @@ impl App {
         // `waiting` can change without the status, and older servers don't send it.
         match p["waiting"].as_bool() {
             Some(waiting) => s.waiting = waiting,
-            None => self.load(),
+            None => self.load(machine),
         }
         self.see_current();
         true
     }
 
-    /// One `session_list` at a time; a burst of events becomes at most one more.
-    fn load(&mut self) {
-        if self.link.api.is_none() {
+    /// Reads a computer's lists, once at a time: a burst of events becomes at most one more.
+    fn load(&mut self, machine: Option<String>) {
+        let Some(api) = self.link.api.clone() else {
+            return;
+        };
+        if let Some(again) = self.loading.get_mut(&machine) {
+            *again = true;
             return;
         }
-        if self.loading {
-            self.load_again = true;
-            return;
-        }
-        self.loading = true;
-        self.link.call("session_list", json!({}), |result| {
-            Some(Msg::List(
-                result.and_then(|v| Ok(serde_json::from_value(v)?)),
-            ))
+        self.loading.insert(machine.clone(), false);
+        let link = self.link.clone();
+        std::thread::spawn(move || {
+            let lists = read_lists(&api, machine.as_ref());
+            link.post(Msg::Lists(machine, lists));
+        });
+    }
+
+    fn load_machines(&self) {
+        self.link.call("machines_list", json!({}), |result| {
+            Some(Msg::Machines(result))
         });
     }
 
@@ -314,8 +395,9 @@ impl App {
             return;
         };
         let unseen = find(&self.sections, &at).is_some_and(|(_, s)| s.status == "needs-attention");
-        if unseen && at.place == Place::default() {
-            self.link.change("ack_attention", json!({ "id": at.id }));
+        if unseen {
+            let args = json!({ "id": at.id });
+            self.link.change_on(at.place.machine, "ack_attention", args);
         }
     }
 

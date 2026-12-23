@@ -179,6 +179,24 @@ Another Mandor reaches this one through this API with this machine's token (set 
 
 - `peer_tool { tool, args, from: { host, session, name, yolo }, profileId? }`: runs the session tool `tool` (`create_session`, `send_message`, `read_session`, `list_sessions`, `resume_session`, `suspend_session`, `close_session`) with `args`, as session `from.session` on machine `from.host` (its own name for itself). Returns `{ text }`, what the tool returns. Messages and new sessions say which machine the caller is on, named as it is set up here, so a reply can be routed back. The approval for creating or closing sessions was asked on the calling machine, so none is asked here. A `machine` in `args` is ignored: a call isn't forwarded again.
 
+A client of this Mandor can show those machines' sessions too, without knowing their addresses or tokens:
+
+- `machines_list`: `[{ id, name, url, host, hasToken }]`, the machines set up here.
+- `machine_invoke { machine, command, args? }`: runs `command` of this API on machine `machine` (its `id`) and returns its result, or its error. Commands starting with `machine` are refused: a call goes one machine far.
+
+Their events come over the client's own socket, for the machines it names:
+
+```json
+{"machines": {"watch": ["<machineId>"], "show": [{"machine": "<machineId>", "session": "<sessionId>"}]}}
+```
+
+Each message replaces the last, and ends with the socket. Mandor answers with `{"event": "machines", "payload": {"watch": [...], "show": [...]}}`, connects to the machines someone watches, and sends:
+
+| Event | Payload | Meaning |
+| --- | --- | --- |
+| `machine-link` | `{ machine, connected, error }` | The machine came within reach or went out of it. Sent at once if already known. `error` says why, for a person. On `connected`, reload its `session_list`. |
+| `machine-event` | `{ machine, event, payload }` | One of that machine's events (see Events). `chat-event` and `pty-output` only for the sessions in `show`. |
+
 ## Running without a window
 
 `mandor --headless` starts the backend with no desktop window, for a machine reached only through this API (another Mandor, a phone, a native client): WebKit doesn't run, which saves its memory. "Resume sessions on start" still applies, done by the backend. Opening Mandor again (the tray, or launching `mandor` without the flag) opens the window; closing it then closes the page, though WebKit keeps part of its memory until a restart. Quit stops the backend.

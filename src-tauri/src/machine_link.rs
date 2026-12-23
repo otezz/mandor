@@ -1,9 +1,10 @@
-//! Other machines inside the main window: one event socket per machine it
-//! shows, relayed as `machine-event`, and commands forwarded with
-//! `machine_invoke`. Terminal input goes over the socket, in order. Tokens
-//! stay here; the window only names a machine.
+//! Other machines inside the main window and API clients: one event socket per
+//! machine any of them shows, relayed as `machine-event`, and commands forwarded
+//! with `machine_invoke`. Terminal input goes over the socket, in order. Tokens
+//! stay here; a window or client only names a machine.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -25,11 +26,46 @@ const MAX_RETRY: Duration = Duration::from_secs(15);
 const PING_EVERY: Duration = Duration::from_secs(30);
 const SILENT_LIMIT: Duration = Duration::from_secs(75);
 
-/// A session's live output is relayed only while the window shows it: every
-/// event crosses into the webview, and a busy peer streams a lot.
+/// A session's live output is relayed only to who shows it: every event
+/// crosses into a webview or a network, and a busy peer streams a lot.
 const STREAMS: [&str; 2] = ["chat-event", "pty-output"];
 
-type Shown = Arc<Mutex<Option<(String, String)>>>;
+/// A session on a machine: (machine, session).
+type SessionOn = (String, String);
+
+/// Sends one event to an API client.
+pub type Send = Box<dyn Fn(&str, &Value) + std::marker::Send>;
+
+/// What one of the machines' viewers wants to hear.
+#[derive(Default)]
+struct Viewer {
+    watch: HashSet<String>,
+    shown: HashSet<SessionOn>,
+    /// None for the main window.
+    send: Option<Send>,
+}
+
+impl Viewer {
+    fn wants(&self, machine: &str, event: &str, payload: &Value) -> bool {
+        self.watch.contains(machine)
+            && (!STREAMS.contains(&event)
+                || payload["id"].as_str().is_some_and(|session| {
+                    self.shown
+                        .contains(&(machine.to_string(), session.to_string()))
+                }))
+    }
+}
+
+const WINDOW: u64 = 0;
+
+/// Everyone who watches machines, and how each machine's link is doing.
+#[derive(Default)]
+struct Audience {
+    viewers: HashMap<u64, Viewer>,
+    states: HashMap<String, Value>,
+}
+
+type Shared = Arc<Mutex<Audience>>;
 
 struct Link {
     task: JoinHandle<()>,
@@ -39,7 +75,90 @@ struct Link {
 #[derive(Default)]
 pub struct Links {
     links: Mutex<HashMap<String, Link>>,
-    shown: Shown,
+    audience: Shared,
+    next_viewer: AtomicU64,
+}
+
+impl Links {
+    /// Adds an API client, which watches nothing until `watch`.
+    pub fn join(&self, send: Send) -> u64 {
+        let id = self.next_viewer.fetch_add(1, Ordering::Relaxed) + 1;
+        let viewer = Viewer {
+            send: Some(send),
+            ..Default::default()
+        };
+        self.audience.lock().unwrap().viewers.insert(id, viewer);
+        id
+    }
+
+    pub fn leave(&self, app: &AppHandle, viewer: u64) {
+        self.audience.lock().unwrap().viewers.remove(&viewer);
+        self.sync(app);
+    }
+
+    /// Replaces what an API client hears, and tells it how those links are doing.
+    pub fn watch(
+        &self,
+        app: &AppHandle,
+        viewer: u64,
+        watch: HashSet<String>,
+        shown: HashSet<SessionOn>,
+    ) {
+        {
+            let mut audience = self.audience.lock().unwrap();
+            let Audience { viewers, states } = &mut *audience;
+            let Some(v) = viewers.get_mut(&viewer) else {
+                return;
+            };
+            if let Some(send) = &v.send {
+                for state in watch.iter().filter_map(|id| states.get(id)) {
+                    send("machine-link", state);
+                }
+            }
+            v.watch = watch;
+            v.shown = shown;
+        }
+        self.sync(app);
+    }
+
+    fn window(&self, change: impl FnOnce(&mut Viewer)) {
+        change(
+            self.audience
+                .lock()
+                .unwrap()
+                .viewers
+                .entry(WINDOW)
+                .or_default(),
+        );
+    }
+
+    /// Links exactly the machines someone watches.
+    fn sync(&self, app: &AppHandle) {
+        // Locked first, so two callers can't apply their lists out of order.
+        let mut links = self.links.lock().unwrap();
+        let mut audience = self.audience.lock().unwrap();
+        let wanted: HashSet<String> = audience
+            .viewers
+            .values()
+            .flat_map(|v| v.watch.iter().cloned())
+            .collect();
+        links.retain(|id, link| {
+            let keep = wanted.contains(id);
+            if !keep {
+                link.task.abort();
+            }
+            keep
+        });
+        audience.states.retain(|id, _| wanted.contains(id));
+        for id in wanted {
+            links.entry(id.clone()).or_insert_with(|| {
+                let (input, rx) = unbounded_channel();
+                let task =
+                    tauri::async_runtime::spawn(run(app.clone(), id, self.audience.clone(), rx));
+                Link { task, input }
+            });
+        }
+    }
 }
 
 /// How this Mandor names itself to a peer. The peer drops the terminal sizes
@@ -58,32 +177,47 @@ fn ws_url(m: &Machine) -> Result<String, String> {
     Ok(format!("{rest}/ws?clientId={}", client_id()))
 }
 
-fn emit_link(app: &AppHandle, id: &str, connected: bool, error: Option<String>) {
-    let _ = app.emit_to(
-        "main",
-        "machine-link",
-        json!({ "machine": id, "connected": connected, "error": error }),
-    );
+/// Passes an event on to the viewers that want it.
+fn relay(app: &AppHandle, audience: &Audience, machine: &str, event: &str, payload: Value) {
+    let wanting = |v: &&Viewer| v.wants(machine, event, &payload);
+    let viewers: Vec<&Viewer> = audience.viewers.values().filter(wanting).collect();
+    if viewers.is_empty() {
+        return;
+    }
+    let ev = json!({ "machine": machine, "event": event, "payload": payload });
+    for v in viewers {
+        send_to(app, v, "machine-event", &ev);
+    }
 }
 
-/// What one socket message from a peer becomes in this window, if anything.
-fn relayed(id: &str, text: &str, shown: Option<&(String, String)>) -> Option<Value> {
-    let msg: Value = serde_json::from_str(text).ok()?;
-    let event = msg.get("event")?.as_str()?;
-    let payload = msg.get("payload").cloned().unwrap_or(Value::Null);
-    if STREAMS.contains(&event) {
-        let session = payload.get("id").and_then(Value::as_str);
-        if shown.is_none_or(|(m, s)| m != id || Some(s.as_str()) != session) {
-            return None;
-        }
+fn send_to(app: &AppHandle, viewer: &Viewer, name: &str, payload: &Value) {
+    match &viewer.send {
+        Some(send) => send(name, payload),
+        None => drop(app.emit_to("main", name, payload)),
     }
-    Some(json!({ "machine": id, "event": event, "payload": payload }))
+}
+
+fn emit_link(app: &AppHandle, audience: &Shared, id: &str, connected: bool, error: Option<String>) {
+    let state = json!({ "machine": id, "connected": connected, "error": error });
+    let mut audience = audience.lock().unwrap();
+    for v in audience.viewers.values().filter(|v| v.watch.contains(id)) {
+        send_to(app, v, "machine-link", &state);
+    }
+    audience.states.insert(id.to_string(), state);
+}
+
+/// The event and payload in one socket message from a peer.
+fn parsed(text: &str) -> Option<(String, Value)> {
+    let mut msg: Value = serde_json::from_str(text).ok()?;
+    let event = msg.get("event")?.as_str()?.to_string();
+    let payload = msg.get_mut("payload").map(Value::take);
+    Some((event, payload.unwrap_or(Value::Null)))
 }
 
 async fn session(
     app: &AppHandle,
     m: &Machine,
-    shown: &Shown,
+    audience: &Shared,
     input: &mut UnboundedReceiver<String>,
 ) -> Result<(), String> {
     let mut req = ws_url(m)?
@@ -97,7 +231,7 @@ async fn session(
     let (ws, _) = tokio_tungstenite::connect_async(req)
         .await
         .map_err(|e| link_error(&m.name, &e))?;
-    emit_link(app, &m.id, true, None);
+    emit_link(app, audience, &m.id, true, None);
     let (mut tx, mut rx) = ws.split();
     let mut ping = tokio::time::interval(PING_EVERY);
     let mut heard = tokio::time::Instant::now();
@@ -106,9 +240,8 @@ async fn session(
             msg = rx.next() => match msg {
                 Some(Ok(Message::Text(text))) => {
                     heard = tokio::time::Instant::now();
-                    let ev = relayed(&m.id, &text, shown.lock().unwrap().as_ref());
-                    if let Some(ev) = ev {
-                        let _ = app.emit_to("main", "machine-event", ev);
+                    if let Some((event, payload)) = parsed(&text) {
+                        relay(app, &audience.lock().unwrap(), &m.id, &event, payload);
                     }
                 }
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
@@ -145,18 +278,24 @@ fn link_error(name: &str, e: &tokio_tungstenite::tungstenite::Error) -> String {
 /// Keeps one machine's socket up until its task is aborted or the machine is
 /// removed. Its record is read again on every attempt, so an edited address
 /// or token applies on the next reconnect.
-async fn run(app: AppHandle, id: String, shown: Shown, mut input: UnboundedReceiver<String>) {
+async fn run(app: AppHandle, id: String, audience: Shared, mut input: UnboundedReceiver<String>) {
     let mut delay = FIRST_RETRY;
     loop {
         // Keys typed while it was down would land late and out of context.
         while input.try_recv().is_ok() {}
         let Some(m) = machines::load().into_iter().find(|m| m.id == id) else {
-            emit_link(&app, &id, false, Some("that machine was removed".into()));
+            emit_link(
+                &app,
+                &audience,
+                &id,
+                false,
+                Some("that machine was removed".into()),
+            );
             return;
         };
         let started = tokio::time::Instant::now();
-        let error = session(&app, &m, &shown, &mut input).await.err();
-        emit_link(&app, &id, false, error);
+        let error = session(&app, &m, &audience, &mut input).await.err();
+        emit_link(&app, &audience, &id, false, error);
         if started.elapsed() > MAX_RETRY {
             delay = FIRST_RETRY;
         }
@@ -165,24 +304,11 @@ async fn run(app: AppHandle, id: String, shown: Shown, mut input: UnboundedRecei
     }
 }
 
-/// The machines whose events the main window wants; others stop.
+/// The machines whose events the main window wants.
 #[tauri::command]
 pub fn machine_watch(app: AppHandle, links: State<Links>, ids: Vec<String>) {
-    let mut map = links.links.lock().unwrap();
-    map.retain(|id, link| {
-        let keep = ids.contains(id);
-        if !keep {
-            link.task.abort();
-        }
-        keep
-    });
-    for id in ids {
-        map.entry(id.clone()).or_insert_with(|| {
-            let (input, rx) = unbounded_channel();
-            let task = tauri::async_runtime::spawn(run(app.clone(), id, links.shown.clone(), rx));
-            Link { task, input }
-        });
-    }
+    links.window(|v| v.watch = ids.into_iter().collect());
+    links.sync(&app);
 }
 
 /// Types into a terminal session on a machine, over its socket so keys keep
@@ -254,7 +380,7 @@ fn find(machine: &str) -> Result<Machine, String> {
 /// The other machine's session the main window shows, if any.
 #[tauri::command]
 pub fn machine_show(links: State<Links>, machine: Option<String>, session: Option<String>) {
-    *links.shown.lock().unwrap() = machine.zip(session);
+    links.window(|v| v.shown = machine.zip(session).into_iter().collect());
 }
 
 /// Runs one of a machine's remote API commands and returns its result.
@@ -305,34 +431,32 @@ mod tests {
     }
 
     #[test]
-    fn peer_events_are_tagged_with_their_machine() {
-        let ev = relayed(
-            "m1",
-            r#"{"event":"session-status","payload":{"id":"s","status":"idle"}}"#,
-            None,
-        );
+    fn peer_messages_carry_an_event() {
         assert_eq!(
-            ev,
-            Some(
-                json!({"machine": "m1", "event": "session-status", "payload": {"id": "s", "status": "idle"}})
-            )
+            parsed(r#"{"event":"session-status","payload":{"id":"s"}}"#),
+            Some(("session-status".into(), json!({"id": "s"})))
         );
-        assert_eq!(relayed("m1", "not json", None), None);
-        assert_eq!(relayed("m1", r#"{"payload":{}}"#, None), None);
+        assert_eq!(parsed(r#"{"event":"x"}"#), Some(("x".into(), Value::Null)));
+        assert_eq!(parsed("not json"), None);
+        assert_eq!(parsed(r#"{"payload":{}}"#), None);
     }
 
     #[test]
-    fn only_the_shown_session_streams() {
-        let chat = r#"{"event":"chat-event","payload":{"id":"s1","events":[]}}"#;
-        let pty = r#"{"event":"pty-output","payload":{"id":"s1","data":""}}"#;
-        let shown = ("m1".to_string(), "s1".to_string());
-        assert!(relayed("m1", chat, Some(&shown)).is_some());
-        assert!(relayed("m1", pty, Some(&shown)).is_some());
-        assert_eq!(relayed("m1", chat, None), None);
-        assert_eq!(relayed("m2", chat, Some(&shown)), None);
-        let other = ("m1".to_string(), "s2".to_string());
-        assert_eq!(relayed("m1", chat, Some(&other)), None);
-        let exit = r#"{"event":"chat-exit","payload":{"id":"s1"}}"#;
-        assert!(relayed("m1", exit, None).is_some());
+    fn a_viewer_hears_its_machines_and_streams_only_what_it_shows() {
+        let on = |m: &str, s: &str| (m.to_string(), s.to_string());
+        let viewer = Viewer {
+            watch: ["m1".into(), "m2".into()].into(),
+            shown: [on("m1", "s1"), on("m3", "s1")].into(),
+            send: None,
+        };
+        let s1 = json!({"id": "s1"});
+        assert!(viewer.wants("m1", "chat-event", &s1));
+        assert!(viewer.wants("m1", "pty-output", &s1));
+        assert!(!viewer.wants("m1", "chat-event", &json!({"id": "s2"})));
+        assert!(!viewer.wants("m2", "chat-event", &s1));
+        assert!(viewer.wants("m2", "chat-exit", &s1));
+        assert!(viewer.wants("m2", "store-update", &json!({"profileId": ""})));
+        assert!(!viewer.wants("m3", "chat-event", &s1), "not watched");
+        assert!(!viewer.wants("m3", "session-status", &s1));
     }
 }

@@ -78,10 +78,94 @@ pub struct Section {
     pub list: SessionList,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Heading {
     pub name: String,
+    /// How a machine is doing, in a word.
     pub note: String,
+    /// The same in a sentence, when something is wrong.
+    pub trouble: Option<String>,
+    /// Another machine, rather than a profile of this one.
+    pub machine: bool,
+}
+
+/// Another computer running Mandor, as `machines_list` names it.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Machine {
+    pub id: String,
+    pub name: String,
+}
+
+/// Keeps one section or more per machine, in the machines' order, after this computer's.
+pub fn set_machines(sections: &mut Vec<Section>, machines: &[Machine]) {
+    let old = std::mem::take(sections);
+    let of = |machine: Option<&String>| {
+        let own = old
+            .iter()
+            .filter(move |s| s.place.machine.as_ref() == machine);
+        own.cloned().collect::<Vec<_>>()
+    };
+    sections.extend(of(None));
+    for m in machines {
+        let mut own = of(Some(&m.id));
+        if own.is_empty() {
+            own.push(Section {
+                place: Place {
+                    machine: Some(m.id.clone()),
+                    profile: None,
+                },
+                heading: Some(Heading {
+                    note: "Connecting".into(),
+                    machine: true,
+                    ..Heading::default()
+                }),
+                list: SessionList::default(),
+            });
+        }
+        if let Some(h) = &mut own[0].heading {
+            h.name.clone_from(&m.name);
+        }
+        sections.append(&mut own);
+    }
+}
+
+/// A profile's id (`None` for the default one), its name and its sessions.
+pub type ProfileList = (Option<String>, String, SessionList);
+
+/// Puts a computer's freshly read lists in place of the ones it had.
+pub fn set_lists(sections: &mut Vec<Section>, machine: Option<&String>, lists: Vec<ProfileList>) {
+    let theirs = |s: &Section| s.place.machine.as_ref() == machine;
+    // A machine removed in the meantime has no place left.
+    let Some(at) = sections.iter().position(theirs) else {
+        return;
+    };
+    let first = sections[at].heading.clone();
+    sections.retain(|s| !theirs(s));
+    let new = lists.into_iter().map(|(profile, name, list)| {
+        let heading = match (&profile, &first) {
+            (None, first) => first.clone(),
+            (Some(_), Some(machine)) => Some(Heading {
+                name: format!("{} \u{b7} {name}", machine.name),
+                machine: true,
+                ..Heading::default()
+            }),
+            (Some(_), None) => Some(Heading {
+                name,
+                ..Heading::default()
+            }),
+        };
+        let place = Place {
+            machine: machine.cloned(),
+            profile,
+        };
+        Section {
+            place,
+            heading,
+            list,
+        }
+    });
+    sections.splice(at..at, new);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -540,6 +624,7 @@ mod tests {
             heading: Some(Heading {
                 name: "Studio Mac".into(),
                 note: "Connected".into(),
+                ..Heading::default()
             }),
             list: SessionList {
                 groups: vec![],
@@ -630,5 +715,54 @@ mod tests {
         assert_eq!(needs_you(&s), "1 session needs you");
         s[0].list.sessions[1].waiting = true;
         assert_eq!(needs_you(&s), "2 sessions need you");
+    }
+
+    fn list(ids: &[&str]) -> SessionList {
+        SessionList {
+            groups: Vec::new(),
+            sessions: ids.iter().map(|id| session(id, None, true, 0)).collect(),
+        }
+    }
+
+    fn outline(sections: &[Section]) -> Vec<String> {
+        let line = |s: &Section| {
+            let heading = s.heading.as_ref().map_or("-", |h| &h.name);
+            let ids: Vec<_> = s.list.sessions.iter().map(|s| s.id.as_str()).collect();
+            format!("{heading}: {}", ids.join(" "))
+        };
+        sections.iter().map(line).collect()
+    }
+
+    #[test]
+    fn machines_and_profiles_keep_their_order_as_lists_arrive() {
+        let machine = |id: &str, name: &str| Machine {
+            id: id.into(),
+            name: name.into(),
+        };
+        let work = |ids| (Some("w".to_owned()), "Work".to_owned(), list(ids));
+        let default = |ids| (None, String::new(), list(ids));
+        let (one, two) = ("m1".to_owned(), "m2".to_owned());
+        let mut s = vec![Section::default()];
+        set_machines(&mut s, &[machine("m1", "Studio"), machine("m2", "Attic")]);
+        set_lists(&mut s, Some(&two), vec![default(&["d"])]);
+        set_lists(&mut s, Some(&one), vec![default(&["b"]), work(&["c"])]);
+        set_lists(&mut s, None, vec![default(&["a"]), work(&["w"])]);
+        assert_eq!(
+            outline(&s),
+            [
+                "-: a",
+                "Work: w",
+                "Studio: b",
+                "Studio \u{b7} Work: c",
+                "Attic: d"
+            ]
+        );
+
+        // Read again: replaced, not added, and a renamed machine keeps its sessions.
+        set_lists(&mut s, Some(&one), vec![default(&["b2"])]);
+        set_machines(&mut s, &[machine("m1", "Mac")]);
+        assert_eq!(outline(&s), ["-: a", "Work: w", "Mac: b2"]);
+        set_lists(&mut s, Some(&two), vec![default(&["late"])]);
+        assert_eq!(s.len(), 3);
     }
 }

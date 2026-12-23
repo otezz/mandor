@@ -104,6 +104,8 @@ pub fn app() -> App {
             heading: Some(Heading {
                 name: "Studio Mac".into(),
                 note: "Connected".into(),
+                machine: true,
+                ..Heading::default()
             }),
             list: SessionList {
                 groups: groups(&["tilekit"]),

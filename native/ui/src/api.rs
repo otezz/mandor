@@ -28,6 +28,9 @@ struct Inner {
 /// The commands a read-only client may call: they never change the server's state.
 const READ_COMMANDS: &[&str] = &[
     "session_list",
+    "get_store",
+    "get_profiles",
+    "machines_list",
     "chat_snapshot",
     "chat_history",
     "chat_image",
@@ -74,7 +77,11 @@ impl Api {
 
     /// Blocking; call it off the UI thread.
     pub fn invoke(&self, command: &str, args: Value) -> Result<Value> {
-        if self.inner.readonly && !READ_COMMANDS.contains(&command) {
+        let what = match command {
+            "machine_invoke" => args["command"].as_str().unwrap_or(command),
+            _ => command,
+        };
+        if self.inner.readonly && !READ_COMMANDS.contains(&what) {
             return Err(anyhow!("{command}: refused, read-only client"));
         }
         let url = format!("{}/api/invoke/{command}", self.inner.base);
@@ -96,6 +103,23 @@ impl Api {
                 .to_owned();
             Err(anyhow!("{command}: {status} {msg}"))
         }
+    }
+
+    /// Runs a command on another machine, or here for `None`. Blocking, like `invoke`.
+    pub fn invoke_on(&self, machine: Option<&String>, command: &str, args: Value) -> Result<Value> {
+        match machine {
+            None => self.invoke(command, args),
+            Some(m) => self.invoke(
+                "machine_invoke",
+                json!({ "machine": m, "command": command, "args": args }),
+            ),
+        }
+    }
+
+    /// Asks for these machines' events, until the socket closes.
+    pub fn watch_machines(&self, ids: &[String]) {
+        let msg = json!({ "machines": { "watch": ids } }).to_string();
+        let _ = self.inner.input.send(msg);
     }
 
     /// Terminal input over the socket: ordered and cheap per keystroke.

@@ -48,6 +48,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Listener, Manager};
 
 use crate::chat::{self, ChatState};
+use crate::machine_link::Links;
 use crate::pty::{self, PtyState};
 use crate::store::{self, RemoteConfig, StoreState};
 
@@ -523,6 +524,21 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
         // A session tool call from a session on another Mandor (machines.rs).
         "peer_tool" => {
             crate::session_tools::peer_call(app, &args, opt_str(&args, "profileId")).await
+        }
+        "machines_list" => to_value(crate::machines::machines_list()),
+        "machine_invoke" => {
+            let command = req_str(&args, "command")?;
+            // One hop: a machine's own machines are its business, and two that
+            // name each other would forward for ever.
+            if command.starts_with("machine") {
+                return Err(format!("{command} can't be run on another machine"));
+            }
+            crate::machine_link::machine_invoke(
+                req_str(&args, "machine")?,
+                command,
+                args.get("args").cloned(),
+            )
+            .await
         }
         "session_create" => to_value(
             crate::client_api::session_create(
@@ -1002,6 +1018,17 @@ async fn bridge(
         listener_ids.push(id);
     }
 
+    let links = app.state::<Links>();
+    let viewer = {
+        let (tx, backlog) = (tx.clone(), backlog.clone());
+        links.join(Box::new(move |name, payload| {
+            let msg = bridged(name, &payload.to_string());
+            if backlog.admit(msg.len()) {
+                let _ = tx.send(msg);
+            }
+        }))
+    };
+
     loop {
         tokio::select! {
             outgoing = rx.recv() => {
@@ -1028,7 +1055,7 @@ async fn bridge(
                 // alive; a close or error ends the bridge.
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
-                        if let Some(reply) = client_message(&app, shown.as_deref(), &text) {
+                        if let Some(reply) = client_message(&app, shown.as_deref(), viewer, &text) {
                             if backlog.admit(reply.len()) {
                                 let _ = tx.send(reply);
                             }
@@ -1044,21 +1071,51 @@ async fn bridge(
     for id in listener_ids {
         app.unlisten(id);
     }
+    links.leave(&app, viewer);
     if let Some(client_id) = client_id {
         pty::client_disconnected(app.state::<PtyState>(), &client_id);
         app.state::<crate::client_api::Viewing>().forget(&client_id);
     }
 }
 
-/// A client's message: `{"input": {"id", "data"}}` for a terminal, or
-/// `{"show": [ids]}` on a `streams=shown` socket, which gets a reply.
-fn client_message(app: &AppHandle, shown: Option<&Shown>, text: &str) -> Option<String> {
+/// What a client wants to hear from other machines.
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct MachineWatch {
+    #[serde(default)]
+    watch: std::collections::HashSet<String>,
+    #[serde(default)]
+    show: Vec<SessionOnMachine>,
+}
+
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct SessionOnMachine {
+    machine: String,
+    session: String,
+}
+
+/// A client's message: `{"input": {"id", "data"}}` for a terminal,
+/// `{"show": [ids]}` on a `streams=shown` socket, or `{"machines": {"watch",
+/// "show"}}` for other machines. The last two get a reply.
+fn client_message(
+    app: &AppHandle,
+    shown: Option<&Shown>,
+    viewer: u64,
+    text: &str,
+) -> Option<String> {
     let msg = serde_json::from_str::<Value>(text).ok()?;
     if let Some(input) = msg.get("input") {
         if let (Some(id), Some(data)) = (opt_str(input, "id"), opt_str(input, "data")) {
             let _ = pty::write_pty(app.state::<PtyState>(), id, data);
         }
         return None;
+    }
+    if let Some(wanted) = msg.get("machines") {
+        let wanted: MachineWatch = serde_json::from_value(wanted.clone()).ok()?;
+        let reply = bridged("machines", &json!(wanted).to_string());
+        let show = wanted.show.into_iter().map(|s| (s.machine, s.session));
+        app.state::<Links>()
+            .watch(app, viewer, wanted.watch, show.collect());
+        return Some(reply);
     }
     let ids = msg.get("show")?.as_array()?;
     let ids = ids
@@ -1320,6 +1377,20 @@ mod tests {
         assert!(etag_matches(&with("*"), &etag));
         assert!(!etag_matches(&with("\"other\""), &etag));
         assert!(!etag_matches(&HeaderMap::new(), &etag));
+    }
+
+    #[test]
+    fn a_machine_watch_may_leave_parts_out() {
+        let parse = |v: Value| serde_json::from_value::<MachineWatch>(v).ok();
+        assert_eq!(parse(json!({})), Some(MachineWatch::default()));
+        let full = parse(json!({
+            "watch": ["m1", "m1"],
+            "show": [{ "machine": "m1", "session": "s1" }],
+        }))
+        .unwrap();
+        assert_eq!(full.watch.len(), 1);
+        assert_eq!(full.show[0].session, "s1");
+        assert_eq!(parse(json!({ "watch": "m1" })), None);
     }
 
     #[tokio::test]
