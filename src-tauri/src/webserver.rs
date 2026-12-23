@@ -540,6 +540,17 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             )
             .await
         }
+        "machine_resize" => {
+            crate::machine_link::machine_resize(
+                req_str(&args, "machine")?,
+                req_str(&args, "id")?,
+                num_u16(&args, "cols")?,
+                num_u16(&args, "rows")?,
+                args.get("claim").and_then(Value::as_bool),
+            )
+            .await?;
+            Ok(Value::Null)
+        }
         "session_create" => to_value(
             crate::client_api::session_create(
                 app.clone(),
@@ -1093,7 +1104,7 @@ struct SessionOnMachine {
     session: String,
 }
 
-/// A client's message: `{"input": {"id", "data"}}` for a terminal,
+/// A client's message: `{"input": {"id", "data", "machine"?}}` for a terminal,
 /// `{"show": [ids]}` on a `streams=shown` socket, or `{"machines": {"watch",
 /// "show"}}` for other machines. The last two get a reply.
 fn client_message(
@@ -1105,7 +1116,10 @@ fn client_message(
     let msg = serde_json::from_str::<Value>(text).ok()?;
     if let Some(input) = msg.get("input") {
         if let (Some(id), Some(data)) = (opt_str(input, "id"), opt_str(input, "data")) {
-            let _ = pty::write_pty(app.state::<PtyState>(), id, data);
+            let _ = match opt_str(input, "machine") {
+                Some(m) => crate::machine_link::machine_input(app.state::<Links>(), m, id, data),
+                None => pty::write_pty(app.state::<PtyState>(), id, data),
+            };
         }
         return None;
     }

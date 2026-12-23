@@ -195,11 +195,15 @@ impl Api {
     }
 
     /// Terminal input over the socket: ordered and cheap per keystroke.
-    pub fn send_input(&self, id: &str, data: &str) {
+    pub fn send_input(&self, machine: Option<&str>, id: &str, data: &str) {
         if self.inner.readonly {
             return;
         }
-        let msg = json!({ "input": { "id": id, "data": data } }).to_string();
+        let mut input = json!({ "id": id, "data": data });
+        if let Some(machine) = machine {
+            input["machine"] = json!(machine);
+        }
+        let msg = json!({ "input": input }).to_string();
         let _ = self.inner.input.send(msg);
     }
 

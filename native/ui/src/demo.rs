@@ -7,6 +7,7 @@ use crate::chat::ChatModel;
 use crate::conversation::{Conversation, Location};
 use crate::sessions::{Group, Heading, Place, Section, Session, SessionList, SessionRef};
 use crate::start::{Earlier, Folder};
+use crate::terminal::Terminal;
 
 const NOW: u64 = 1_800_000_000_000;
 const MINUTE: u64 = 60_000;
@@ -162,6 +163,38 @@ pub fn long(times: usize) -> App {
     app.put_conversation(here("stream"), conversation("stream", &events));
     app
 }
+
+/// A session in the terminal view, with a screen like claude's.
+pub fn terminal() -> App {
+    let mut app = app();
+    let sessions = &mut app.sections[0].list.sessions;
+    let own = sessions.iter_mut().find(|s| s.id == "stream").unwrap();
+    own.kind = "terminal".into();
+    app.open(here("stream"));
+    let mut t = Terminal::new(app.terminal_colors());
+    t.write(SCREEN.replace('\n', "\r\n").as_bytes());
+    app.put_terminal(here("stream"), t);
+    app
+}
+
+const SCREEN: &str = "\x1b[38;5;174m \u{2590}\u{259b}\u{2588}\u{2588}\u{2588}\u{259c}\u{258c}\x1b[0m   \x1b[1mClaude Code\x1b[0m
+\x1b[38;5;174m\u{259d}\u{259c}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{259b}\u{2598}\x1b[0m  \x1b[2m~/code/lumen\x1b[0m
+
+\x1b[48;5;237m> Why does the stream drop after a minute?          \x1b[0m
+
+\x1b[32m\u{25cf}\x1b[0m \x1b[1mRead\x1b[0m(src/stream.ts)
+  \u{23bf}  \x1b[2mRead 84 lines\x1b[0m
+
+\x1b[32m\u{25cf}\x1b[0m \x1b[1mUpdate\x1b[0m(src/stream.ts)
+  \u{23bf}  \x1b[31m- stream.onerror = reconnect\x1b[0m
+     \x1b[32m+ const alive = watchdog(stream, reconnect)\x1b[0m
+
+\u{25cf} The proxy closes \x1b[3midle\x1b[0m connections, see \x1b[4mhttps://example.com\x1b[0m.
+  \u{65e5}\u{672c}\u{8a9e} and \u{1f44d} keep to their columns \u{2502}
+
+\x1b[2m\u{256d}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{256e}
+\u{2502}\x1b[0m > add tests\x1b[7m \x1b[27m\x1b[2m
+\u{2570}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{256f}\x1b[0m";
 
 pub fn folder() -> Folder {
     let entry = |name: &str| json!({ "name": name, "path": format!("/home/me/code/{name}") });

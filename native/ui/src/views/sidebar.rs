@@ -1,6 +1,6 @@
 use rune::{El, Tx};
 
-use crate::app::{App, COMPOSER};
+use crate::app::App;
 use crate::components::icons::{GEAR, LAPTOP, PEN, PERSON};
 use crate::components::{
     empty_line, footer_bar, group_header, icon_button, label_header, nav_button, nav_list,
@@ -74,7 +74,7 @@ fn item(ui: &Ui, item: &Item) -> El {
                     tx.instant();
                     a.open(at.clone());
                     if !narrow {
-                        tx.focus_when_shown(COMPOSER, false);
+                        tx.focus_when_shown(a.main_field(), false);
                     }
                 })
         }

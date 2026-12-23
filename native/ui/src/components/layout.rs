@@ -206,3 +206,27 @@ pub fn note(ui: &Ui, heading: &str, detail: &str) -> El {
         .child(text(heading).font(ui.heading()).color(ui.c.text))
         .child(text(detail).font(ui.body()).color(ui.c.quiet))
 }
+
+/// Places something over the bottom of what it is in, in the middle.
+pub fn floating(what: El) -> El {
+    row()
+        .pin(Some(0.0), None, Some(0.0), Some(space::S4))
+        .justify_center()
+        .child(what)
+}
+
+/// A passing word at the bottom of the window.
+pub fn toast(ui: &Ui, words: &str) -> El {
+    let card = text(words)
+        .role("status")
+        .px(space::S4)
+        .py(space::S3)
+        .max_w(COLUMN_W)
+        .radius(radius::CARD)
+        .fill(ui.c.raised)
+        .border(1.0, ui.c.line)
+        .shadow(2.0, 8.0, ui.c.shadow)
+        .font(ui.body())
+        .color(ui.c.text);
+    floating(card).key("toast").inert()
+}

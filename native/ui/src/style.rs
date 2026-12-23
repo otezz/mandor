@@ -49,6 +49,11 @@ fn color(c: Rgba) -> Color {
     Color::srgba_u8(r, g, b, a)
 }
 
+/// A colour a terminal's program or theme chose.
+pub fn solid([r, g, b]: [u8; 3]) -> Color {
+    Color::srgb_u8(r, g, b)
+}
+
 /// The colour roles, ready to draw with.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
@@ -178,6 +183,14 @@ impl Ui {
 
     pub fn small_code(&self) -> TextStyle {
         Self::mono(12.0, 1.45, REGULAR)
+    }
+
+    /// A terminal's text, its size in points as other terminals give it.
+    pub fn terminal(&self, points: f32) -> TextStyle {
+        let mut s = Self::mono(points * 96.0 / 72.0, 1.2, REGULAR);
+        // A joined pair would cover two cells.
+        s.features = "'calt' 0, 'liga' 0";
+        s
     }
 
     pub fn reading_strong(&self) -> TextStyle {

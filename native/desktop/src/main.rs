@@ -40,6 +40,7 @@ const SCENES: &[Scene] = &[
     }),
     // For measuring: far more than anyone scrolls through.
     ("long", |a| replace(a, demo::long(1000))),
+    ("terminal", |a| replace(a, demo::terminal())),
     ("gallery", |a| {
         replace(a, demo::app());
         a.gallery = Some(gallery::view);
@@ -47,6 +48,10 @@ const SCENES: &[Scene] = &[
     ("gallery-dialogs", |a| {
         replace(a, demo::new_session());
         a.gallery = Some(gallery::dialogs);
+    }),
+    ("gallery-terminal", |a| {
+        replace(a, demo::terminal());
+        a.gallery = Some(gallery::terminal);
     }),
     ("gallery-chat", |a| {
         replace(a, demo::app());
@@ -90,6 +95,7 @@ fn main() {
     })
     // The same everywhere, over a desktop that would draw its own frame too.
     .titlebar(Titlebar::new(style::TITLEBAR_H).own_frame(true))
+    .on_ime(App::ime)
     .app_id("com.otezz.mandor-native")
     .run();
 }

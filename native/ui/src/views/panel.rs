@@ -1,11 +1,11 @@
 use rune::El;
 
 use crate::app::{App, Shown};
-use crate::components::icons::BACK;
-use crate::components::{drop_note, header_bar, icon_button, main_panel, note, tile, title};
+use crate::components::icons::{BACK, CHAT, TERMINAL};
+use crate::components::{drop_note, header_bar, icon_button, main_panel, tile, title};
 use crate::sessions::{find, tile_for};
 use crate::style::Ui;
-use crate::views::{chat, start};
+use crate::views::{chat, start, terminal};
 
 pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
     let mut head = header_bar(ui);
@@ -23,11 +23,19 @@ pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
             head = head
                 .child(tile(ui, tile_for(s, &section.list)))
                 .child(title(ui, group, s.title()));
-            if s.kind == "terminal" {
-                vec![note(ui, s.title(), "The terminal view isn't built yet.")]
-            } else {
-                head = head.children(chat::header(app, ui));
-                chat::view(app, ui)
+            let in_terminal = s.kind == "terminal";
+            let (icon, other) = match in_terminal {
+                true => (&CHAT, "Switch to chat view"),
+                false => (&TERMINAL, "Switch to terminal view"),
+            };
+            head = head.children(chat::header(app, ui)).child(
+                icon_button(ui, icon, other)
+                    .key("switch-view")
+                    .on_press(App::switch_view),
+            );
+            match in_terminal {
+                true => terminal::view(app, ui),
+                false => chat::view(app, ui),
             }
         }
         None => {
@@ -36,7 +44,7 @@ pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
         }
     };
     let panel = main_panel(ui, beside_sidebar).child(head).children(body);
-    if open.is_some() && app.conversation().is_none() {
+    if open.is_some() && app.conversation().is_none() && app.terminal().is_none() {
         return panel;
     }
     panel

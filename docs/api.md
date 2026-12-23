@@ -50,7 +50,7 @@ One WebSocket per client. Every server message is text:
 | `approval-request` | `{ id, profileId, title, text, items, okLabel, denyLabel }` | A session asks the user to approve something (another session wants to create or close sessions). Answer with `approval_reply`. |
 | `approval-closed` | `{ id }` | That approval was answered (by any client) or timed out. Dismiss it. |
 
-A client sends terminal input as `{"input": {"id": "<sessionId>", "data": "<text>"}}`, the same as `write_pty` but ordered and cheaper per keystroke. Any other message is ignored, so a ping keeps the socket alive.
+A client sends terminal input as `{"input": {"id": "<sessionId>", "data": "<text>"}}`, the same as `write_pty` but ordered and cheaper per keystroke. Add `"machine": "<machineId>"` for a session on another machine (see Other machines). Any other message is ignored, so a ping keeps the socket alive.
 
 Events are not replayed. On (re)connect, reload state with `session_list`, and for each chat session you show, `chat_snapshot`.
 
@@ -184,6 +184,7 @@ A client of this Mandor can show those machines' sessions too, without knowing t
 
 - `machines_list`: `[{ id, name, url, host, hasToken }]`, the machines set up here.
 - `machine_invoke { machine, command, args? }`: runs `command` of this API on machine `machine` (its `id`) and returns its result, or its error. Commands starting with `machine` are refused: a call goes one machine far.
+- `machine_resize { machine, id, cols, rows, claim? }`: `resize_pty` for a terminal session on machine `machine`, after `claim_control` when `claim` is true. Use it rather than `machine_invoke` with a `clientId` of your own: the size then goes when the connection to that machine does.
 
 Their events come over the client's own socket, for the machines it names:
 

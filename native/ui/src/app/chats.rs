@@ -90,7 +90,7 @@ pub enum ChatMsg {
     Editing(String, Vec<Attachment>),
 }
 
-fn with_profile(at: &SessionRef, mut args: Value) -> Value {
+pub(super) fn with_profile(at: &SessionRef, mut args: Value) -> Value {
     if let Some(profile) = &at.place.profile {
         args["profileId"] = json!(profile);
     }
@@ -190,12 +190,16 @@ impl App {
         self.put_draft(kept.unwrap_or_default());
     }
 
-    pub(super) fn show_chat(&mut self) {
+    pub(super) fn show_session(&mut self) {
         let Some(at) = self.current.clone() else {
             return;
         };
-        let chat = find(&self.sections, &at).is_some_and(|(_, s)| s.kind != "terminal");
-        if !chat || self.link.api.is_none() {
+        let Some((terminal, live)) =
+            find(&self.sections, &at).map(|(_, s)| (s.kind == "terminal", s.live))
+        else {
+            return;
+        };
+        if self.link.api.is_none() {
             return;
         }
         self.chats.recent.retain(|r| *r != at);
@@ -206,10 +210,17 @@ impl App {
             .split_off(KEPT.min(self.chats.recent.len()))
         {
             self.chats.open.remove(&old);
+            self.terminals.open.remove(&old);
         }
-        let conversation = self.chats.open.entry(at).or_default();
-        if matches!(conversation.load, Load::Failed(_)) {
-            conversation.reload();
+        if terminal {
+            self.chats.open.remove(&at);
+            self.show_terminal(&at, live);
+        } else {
+            self.terminals.open.remove(&at);
+            let conversation = self.chats.open.entry(at).or_default();
+            if matches!(conversation.load, Load::Failed(_)) {
+                conversation.reload();
+            }
         }
         self.show_streams();
     }

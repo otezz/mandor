@@ -8,9 +8,11 @@ use crate::chat::diff::diff;
 use crate::components::icons::{
     ALL, EYE, GEAR, LAPTOP, PANEL, PEN, PICTURE, TERMINAL, icon, quiet_icon,
 };
+use crate::components::terminal::Rows;
 use crate::components::*;
 use crate::sessions::{GroupRow, Place, RowState, SessionRef, SessionRow, TILE_COLORS, Tile};
 use crate::style::{SIDEBAR_W, Ui, space};
+use crate::terminal::Drawn;
 
 const STATES: [(RowState, &str); 5] = [
     (RowState::Asks, "Asks you something"),
@@ -193,6 +195,53 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
             )),
     ];
     screen(ui).child(panes(body).padding(space::S5).gap(space::S6))
+}
+
+/// The terminal's components, and what floats over a screen.
+pub fn terminal(app: &App, cx: &mut Cx<App>) -> El {
+    let ui = &app.ui(cx.window_size().0);
+    focus_ring(ui, cx);
+    let Some(t) = app.terminal() else {
+        return screen(ui);
+    };
+    let colors = app.terminal_colors();
+    let shown = |rows: &mut Rows, focused, composing| {
+        let drawn = |d: &mut Drawn| {
+            let frame = &d.frame;
+            terminal_screen(ui, &colors, 11.0, frame, rows, focused, composing)
+        };
+        col().w(680.0).h(400.0).child(t.draw(drawn))
+    };
+    let mut rows = Rows::default();
+    let start = button(ui, "Start", true);
+    let over = main_panel(ui, true).child(floating(jump_button(ui)));
+    let notes = col()
+        .w(400.0)
+        .gap(space::S5)
+        .child(part(
+            ui,
+            "A note under it",
+            terminal_note(ui, "Claude isn't running", Some(start)),
+        ))
+        .child(part(ui, "Floating", col().h(120.0).child(over)))
+        .child(part(
+            ui,
+            "A passing word",
+            col().h(60.0).child(toast(ui, "Copied 24 characters")),
+        ));
+    let screens = col()
+        .gap(space::S5)
+        .child(part(
+            ui,
+            "In use",
+            shown(&mut rows, true, "\u{306b}\u{307b}"),
+        ))
+        .child(part(
+            ui,
+            "Without the keyboard",
+            shown(&mut rows, false, ""),
+        ));
+    screen(ui).child(panes([screens, notes]).padding(space::S5).gap(space::S6))
 }
 
 /// The conversation's components.

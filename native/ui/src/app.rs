@@ -3,6 +3,7 @@
 mod chats;
 mod compose;
 mod start;
+mod terminals;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -28,9 +29,13 @@ pub use chats::{COMPOSER, Menu, TRANSCRIPT, short_path};
 use chats::{ChatMsg, Chats};
 use compose::Added;
 use start::StartMsg;
+pub use terminals::TERMINAL;
+use terminals::{TerminalMsg, Terminals};
 
 /// Ages are in minutes.
 const AGE_TICK: Duration = Duration::from_secs(60);
+/// How long a passing word stays, in seconds.
+const SAID: f64 = 4.0;
 
 pub enum Msg {
     Connected,
@@ -40,6 +45,9 @@ pub enum Msg {
     Machines(Result<Value>),
     Store(Result<Value>),
     Chat(SessionRef, ChatMsg),
+    Terminal(SessionRef, TerminalMsg),
+    /// A passing word for the user.
+    Say(String),
     /// Pictures and files for a message.
     Added(Option<SessionRef>, Added),
     /// For the new session page, by its visit.
@@ -136,6 +144,7 @@ pub struct App {
     pub sidebar_open: bool,
     pub shown: Shown,
     pub chats: Chats,
+    pub terminals: Terminals,
     pub start: Start,
     pub menu: Option<Menu>,
     /// Files are held over the conversation.
@@ -158,6 +167,10 @@ pub struct App {
     /// The computers whose lists are being read, and whether to read them again after.
     loading: HashMap<Option<String>, bool>,
     next_tick: f64,
+    /// The passing word, and when it goes; `None` until the next poll.
+    said: Option<(String, Option<f64>)>,
+    /// For the clipboard, at the next poll.
+    to_copy: Option<String>,
 }
 
 impl App {
@@ -177,6 +190,7 @@ impl App {
             sidebar_open: true,
             shown: Shown::List,
             chats: Chats::default(),
+            terminals: Terminals::default(),
             start: Start::default(),
             menu: None,
             dropping: false,
@@ -191,6 +205,8 @@ impl App {
             gallery: None,
             loading: HashMap::new(),
             next_tick: 0.0,
+            said: None,
+            to_copy: None,
         }
     }
 
@@ -221,7 +237,32 @@ impl App {
             }
             tx.wake_after(Duration::from_secs_f64(self.next_tick - clock));
         }
+        if let Some(text) = self.to_copy.take() {
+            tx.copy(text);
+        }
+        if let Some((_, until)) = &mut self.said {
+            let left = *until.get_or_insert(clock + SAID) - clock;
+            if left > 0.0 {
+                tx.wake_after(Duration::from_secs_f64(left));
+            } else {
+                self.said = None;
+                changed = true;
+            }
+        }
         changed
+    }
+
+    /// Shows a passing word.
+    fn say(&mut self, words: String) {
+        self.said = Some((words, None));
+    }
+
+    pub fn said(&self) -> Option<&str> {
+        self.said.as_ref().map(|(words, _)| words.as_str())
+    }
+
+    pub fn can_write(&self) -> bool {
+        self.link.can_write()
     }
 
     fn receive(&mut self, msg: Msg) -> bool {
@@ -233,6 +274,7 @@ impl App {
                 if self.current.is_none() && self.start.cwd.is_empty() {
                     self.set_start(Place::default(), None);
                 }
+                self.reconnect_terminals();
                 self.reconnect_chats();
                 self.report_viewing();
                 false
@@ -248,6 +290,7 @@ impl App {
                         if machine.is_none() {
                             self.trouble = None;
                         }
+                        self.keep_view();
                         self.see_current();
                     }
                     Err(e) if machine.is_none() => {
@@ -259,6 +302,11 @@ impl App {
                 true
             }
             Msg::Chat(at, msg) => self.chat_msg(at, msg),
+            Msg::Terminal(at, msg) => self.terminal_msg(&at, msg),
+            Msg::Say(words) => {
+                self.say(words);
+                true
+            }
             Msg::Added(at, added) => {
                 self.added(at, added);
                 true
@@ -285,26 +333,31 @@ impl App {
                 settings && self.apply_settings(&p["value"]["settings"])
             }
             "session-started" => {
-                let changed = self.chat_process(machine.as_deref(), p, true);
+                let changed = self.chat_process(machine.as_deref(), p, true)
+                    | self.terminal_process(machine.as_deref(), p, true);
                 self.load(machine);
                 changed
             }
             "chat-exit" | "pty-exit" => {
-                let changed = self.chat_process(machine.as_deref(), p, false);
+                let changed = self.chat_process(machine.as_deref(), p, false)
+                    | self.terminal_process(machine.as_deref(), p, false);
                 self.load(machine);
                 changed
             }
+            "pty-output" => self.terminal_output(machine.as_deref(), p),
             "chat-event" => self.chat_events(machine.as_deref(), p),
             "shown" => {
                 let ids = p["ids"].as_array().into_iter().flatten();
                 let ids: Vec<&str> = ids.filter_map(Value::as_str).collect();
                 self.streams_shown(None, &ids);
+                self.terminals_shown(None, &ids);
                 false
             }
             "machines" => {
                 for s in p["show"].as_array().into_iter().flatten() {
                     if let (Some(m), Some(id)) = (s["machine"].as_str(), s["session"].as_str()) {
                         self.streams_shown(Some(m), &[id]);
+                        self.terminals_shown(Some(m), &[id]);
                     }
                 }
                 false
@@ -413,13 +466,20 @@ impl App {
         if let Some(id) = settings["theme"].as_str() {
             id.clone_into(&mut self.theme);
         }
+        if let Some(points) = settings["terminalFontSize"].as_f64() {
+            self.terminals.points = points.clamp(6.0, 40.0) as f32;
+        }
+        self.recolor_terminals();
         true
     }
 
-    pub fn ui(&self, width: f32) -> Ui {
+    fn theme(&self) -> &Theme {
         let id = self.fixed_theme.as_ref().unwrap_or(&self.theme);
-        let theme = self.themes.get(id).unwrap_or(&self.themes[DEFAULT_THEME]);
-        Ui::new(theme, width)
+        self.themes.get(id).unwrap_or(&self.themes[DEFAULT_THEME])
+    }
+
+    pub fn ui(&self, width: f32) -> Ui {
+        Ui::new(self.theme(), width)
     }
 
     pub fn now_ms(&self) -> u64 {
@@ -444,9 +504,21 @@ impl App {
         let from = self.current.replace(at);
         self.swap_draft(from);
         self.shown = Shown::Session;
-        self.show_chat();
+        self.show_session();
         self.see_current();
         self.report_viewing();
+    }
+
+    /// Follows a session that is shown the other way now.
+    fn keep_view(&mut self) {
+        let shown_as = match (self.terminal(), self.conversation()) {
+            (Some(_), _) => TERMINAL,
+            (_, Some(_)) => COMPOSER,
+            _ => return,
+        };
+        if self.main_field() != shown_as {
+            self.show_session();
+        }
     }
 
     /// The session on screen has been seen, so its "finished" mark goes, everywhere.

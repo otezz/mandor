@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use rune::{ClipboardContent, Tx};
 
 use super::chats::COMPOSER;
+use super::terminals::TERMINAL;
 use super::{App, Msg};
 use crate::chat::info::{Command, slash_word};
 use crate::conversation::Attachment;
@@ -142,6 +143,10 @@ impl App {
 
     pub fn drop_files(&mut self, paths: &[PathBuf], tx: &mut Tx) {
         self.dropping = false;
+        if self.terminal().is_some() {
+            self.files_in_terminal(paths);
+            return tx.focus(TERMINAL, false);
+        }
         self.add_files(paths);
         tx.focus(COMPOSER, false);
     }

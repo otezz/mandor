@@ -59,7 +59,7 @@ First version:
 - [x] Header and conversation
 - [x] Message box, permission requests, questions, plan approval
 - [x] New session, and continuing an earlier one
-- [ ] Terminal view
+- [x] Terminal view, and switching a session between the two views
 
 Then what the web interface has besides:
 

@@ -15,5 +15,6 @@ pub mod sessions;
 pub mod start;
 pub mod style;
 pub mod term;
+pub mod terminal;
 pub mod theme;
 pub mod views;

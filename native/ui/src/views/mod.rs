@@ -4,12 +4,13 @@ mod chat;
 mod panel;
 mod sidebar;
 mod start;
+mod terminal;
 
 use rune::{Cx, El, Tx};
 
 use crate::app::{App, Shown};
 use crate::components::icons::{PANEL, PEN};
-use crate::components::{focus_ring, icon_button, panes, screen, title_bar};
+use crate::components::{focus_ring, icon_button, panes, screen, title_bar, toast};
 use crate::sessions::Place;
 use crate::style::Ui;
 
@@ -30,6 +31,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         .children(chat::suggestions(app, &ui))
         .children(chat::open_menu(app, &ui))
         .children(start::overlays(app, &ui))
+        .children(app.said().map(|words| toast(&ui, words)))
 }
 
 /// What stays in reach whether or not the sidebar is there.

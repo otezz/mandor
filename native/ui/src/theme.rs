@@ -20,6 +20,12 @@ impl Rgba {
         Self([self.0[0], self.0[1], self.0[2], a])
     }
 
+    /// What it looks like on a solid background.
+    pub fn over(self, background: Self) -> [u8; 3] {
+        let [r, g, b, _] = background.mix(self, f64::from(self.0[3]) / 255.).0;
+        [r, g, b]
+    }
+
     fn mix(self, other: Self, t: f64) -> Self {
         let mut out = [255; 4];
         for (i, v) in out.iter_mut().take(3).enumerate() {
