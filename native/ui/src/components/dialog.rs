@@ -58,11 +58,15 @@ fn over_all<S: 'static>(
         .children(content)
         .child(end_buttons(buttons))
         .modal(press_beside, close);
+    let [top, right, bottom, left] = ui.clear;
     col()
         // So that one dialog doesn't turn into the next.
         .key(format!("dialog-{heading}"))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .padding(space::S4)
+        .pt(space::S4 + top)
+        .pr(space::S4 + right)
+        .pb(space::S4 + bottom)
+        .pl(space::S4 + left)
         .center()
         .fill(ui.c.shadow)
         .child(panel)
@@ -75,6 +79,7 @@ pub fn end_buttons(buttons: impl IntoIterator<Item = El>) -> El {
         .w_full()
         .pt(space::S2)
         .gap(space::S2)
+        .flex_wrap()
         .justify_end()
         .children(buttons)
 }

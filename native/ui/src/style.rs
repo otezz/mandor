@@ -122,6 +122,8 @@ pub struct Ui {
     pub dark: bool,
     /// The narrow layout, with larger rows and text.
     pub narrow: bool,
+    /// What a phone has at the edges of its screen, keyboard included, from the top clockwise.
+    pub clear: [f32; 4],
 }
 
 const REGULAR: f32 = 400.0;
@@ -133,6 +135,7 @@ impl Ui {
             c: Palette::new(theme),
             dark: theme.is_dark(),
             narrow: width <= NARROW,
+            clear: [0.0; 4],
         }
     }
 
@@ -218,13 +221,18 @@ impl Ui {
             /// The last looks asked for: building one takes a while, and every reply needs it.
             static MADE: RefCell<Vec<(Ui, bool, Rc<MarkdownStyle>)>> = const { RefCell::new(Vec::new()) };
         }
+        // A keyboard that slides in changes nothing about text.
+        let look = Self {
+            clear: [0.0; 4],
+            ..*self
+        };
         MADE.with_borrow_mut(|made| {
-            if let Some((.., style)) = made.iter().find(|(ui, s, _)| ui == self && *s == small) {
+            if let Some((.., style)) = made.iter().find(|(ui, s, _)| *ui == look && *s == small) {
                 return style.clone();
             }
             let style = Rc::new(self.make_markdown(small));
             made.truncate(3);
-            made.insert(0, (*self, small, style.clone()));
+            made.insert(0, (look, small, style.clone()));
             style
         })
     }

@@ -280,9 +280,33 @@ fn a_long_message_stays_on_a_phones_screen() {
 fn passing_words_stay_on_a_phones_screen() {
     fits(|app, cx| {
         let ui = app.ui(cx.window_size().0);
-        let screen = components::screen(&ui, [0.0; 4]);
+        let screen = components::screen(&ui);
         screen
             .child(components::banner(&ui, WORDS))
-            .child(components::toast(&ui, WORDS, true, 34.0))
+            .child(components::toast(&ui, WORDS, true))
     });
+}
+
+#[test]
+fn a_dialog_stays_above_a_phones_keyboard() {
+    let mut app = demo::new_session();
+    app.picking = Some(demo::picking());
+    let mut rt = phone(app);
+    rt.set_keyboard_inset(336.0);
+    for _ in 0..60 {
+        rt.frame(0.02);
+    }
+    let elements = rt.elements();
+    let ok = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("dialog-ok"));
+    let [_, y, _, h] = ok.unwrap().rect;
+    assert!(y + h < 800.0 - 336.0, "{y}");
+    let new = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("new-folder"));
+    let inside = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("folder-path-field"));
+    assert!(new.unwrap().rect[0] >= inside.unwrap().rect[0] - 0.5);
 }

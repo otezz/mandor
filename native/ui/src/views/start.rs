@@ -101,6 +101,11 @@ pub fn folders(app: &App, ui: &Ui) -> Option<El> {
     let cancel = button(ui, "Cancel", false)
         .key("dialog-cancel")
         .on_press(App::close_folder);
+    let cancel = match app.phone {
+        // Else the path takes the keyboard, which leaves the folders little room.
+        true => cancel.autofocus(),
+        false => cancel,
+    };
     let take = button(ui, "Use this folder", true)
         .key("dialog-ok")
         .on_press(App::take_folder);

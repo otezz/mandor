@@ -32,15 +32,15 @@ const LOST: &str = "Can't reach Mandor. What you see may be out of date; trying 
 pub fn root(app: &App, cx: &mut Cx<App>) -> El {
     app.saw_window(cx.window_size(), cx.is_maximized());
     cx.zoom(app.zoom);
-    let ui = app.ui(cx.window_size().0);
+    let mut ui = app.ui(cx.window_size().0);
     keyboard(&ui, cx);
     cx.caption_color(ui.c.quiet);
-    let clear = {
+    ui.clear = {
         let [top, right, bottom, left] = cx.safe_area();
         [top, right, bottom.max(cx.keyboard_inset()), left]
     };
     if let Some(page) = &app.connecting {
-        return surfaced(&ui, screen(&ui, clear)).child(connect::page(&ui, page));
+        return surfaced(&ui, screen(&ui)).child(connect::page(&ui, page));
     }
     let list = sidebar::sidebar_shown(app, &ui);
     let main = !list || !ui.narrow;
@@ -53,7 +53,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         None => panel::view(app, &ui, list),
     });
     let screen = match (app.phone, list) {
-        (true, false) => surfaced(&ui, screen(&ui, clear)).on_edge_drag(
+        (true, false) => surfaced(&ui, screen(&ui)).on_edge_drag(
             SwipeEdge::Left,
             EDGE,
             |a: &mut App, drag: &mut Drag, _: &mut Tx| {
@@ -62,7 +62,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
                 }
             },
         ),
-        _ => screen(&ui, clear),
+        _ => screen(&ui),
     };
     // A phone has no window to move, and its screen is small.
     let title_bar =
@@ -80,10 +80,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         .children(start::folders(app, &ui))
         .children(start::open_menu(app, &ui))
         .children(menus::text_menu(app, &ui))
-        .children(
-            app.said()
-                .map(|said| toast(&ui, &said.words, said.error, clear[2])),
-        )
+        .children(app.said().map(|said| toast(&ui, &said.words, said.error)))
 }
 
 /// How many sessions want a look, where the sidebar doesn't say so.

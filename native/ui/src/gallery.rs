@@ -291,7 +291,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
             ],
         ),
     ];
-    screen(ui, [0.0; 4]).child(panes(body).padding(space::S5).gap(space::S6))
+    screen(ui).child(panes(body).padding(space::S5).gap(space::S6))
 }
 
 /// The terminal's components, and what floats over a screen.
@@ -299,7 +299,7 @@ pub fn terminal(app: &App, cx: &mut Cx<App>) -> El {
     let ui = &app.ui(cx.window_size().0);
     keyboard(ui, cx);
     let Some(t) = app.terminal() else {
-        return screen(ui, [0.0; 4]);
+        return screen(ui);
     };
     let colors = app.terminal_colors();
     let shown = |rows: &mut Rows, focused, composing| {
@@ -326,14 +326,12 @@ pub fn terminal(app: &App, cx: &mut Cx<App>) -> El {
             "A passing word",
             col()
                 .h(60.0)
-                .child(toast(ui, "Copied 24 characters", false, 0.0)),
+                .child(toast(ui, "Copied 24 characters", false)),
         ))
         .child(part(
             ui,
             "When something went wrong",
-            col()
-                .h(60.0)
-                .child(toast(ui, "The folder is gone", true, 0.0)),
+            col().h(60.0).child(toast(ui, "The folder is gone", true)),
         ));
     let screens = col()
         .gap(space::S5)
@@ -347,7 +345,7 @@ pub fn terminal(app: &App, cx: &mut Cx<App>) -> El {
             "Without the keyboard",
             shown(&mut rows, false, ""),
         ));
-    screen(ui, [0.0; 4]).child(panes([screens, notes]).padding(space::S5).gap(space::S6))
+    screen(ui).child(panes([screens, notes]).padding(space::S5).gap(space::S6))
 }
 
 /// The conversation's components.
@@ -642,7 +640,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 row,
             ))
         }));
-    screen(ui, [0.0; 4])
+    screen(ui)
         .fill(ui.c.surface)
         .child(panes([talk, boxes]).padding(space::S5).gap(space::S6))
 }
@@ -853,7 +851,7 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
             ),
         ],
     ));
-    screen(ui, [0.0; 4])
+    screen(ui)
         .child(
             panes([
                 parts,
@@ -880,5 +878,5 @@ pub fn viewer(app: &App, cx: &mut Cx<App>) -> El {
     let shade = |i: u32| [(i % 320 * 255 / 320) as u8, (i / 320) as u8, 160, 255];
     let picture = rune::Pixels::new();
     picture.set(320, 200, (0..320 * 200).flat_map(shade).collect::<Vec<_>>());
-    screen(ui, [0.0; 4]).child(picture_viewer(ui, &picture, App::close_picture))
+    screen(ui).child(picture_viewer(ui, &picture, App::close_picture))
 }

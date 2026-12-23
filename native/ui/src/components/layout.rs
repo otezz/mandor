@@ -11,10 +11,10 @@ pub fn keyboard<S>(ui: &Ui, cx: &mut Cx<S>) {
     cx.tab_into_view();
 }
 
-/// The window's background, holding everything else, which stays `clear` of what a phone has
-/// at its edges: from the top clockwise.
-pub fn screen(ui: &Ui, clear: [f32; 4]) -> El {
-    let [top, right, bottom, left] = clear;
+/// The window's background, holding everything else, which stays clear of what a phone has at
+/// its edges.
+pub fn screen(ui: &Ui) -> El {
+    let [top, right, bottom, left] = ui.clear;
     let screen = col().w_full().h_full().fill(ui.c.canvas);
     screen.pt(top).pr(right).pb(bottom).pl(left)
 }
@@ -290,9 +290,8 @@ pub fn floating(what: El) -> El {
         .child(what)
 }
 
-/// A passing word at the bottom of the window, `clear` of what a phone has there; `error` when
-/// something went wrong.
-pub fn toast(ui: &Ui, words: &str, error: bool, clear: f32) -> El {
+/// A passing word at the bottom of the window; `error` when something went wrong.
+pub fn toast(ui: &Ui, words: &str, error: bool) -> El {
     let (edge, ink) = match error {
         true => (ui.c.del, ui.c.del),
         false => (ui.c.line, ui.c.text),
@@ -310,5 +309,9 @@ pub fn toast(ui: &Ui, words: &str, error: bool, clear: f32) -> El {
         .font(ui.body())
         .wrap_anywhere()
         .color(ink);
-    floating(card).px(space::S4).pb(clear).key("toast").inert()
+    floating(card)
+        .px(space::S4)
+        .pb(ui.clear[2])
+        .key("toast")
+        .inert()
 }
