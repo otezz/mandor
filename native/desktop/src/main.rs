@@ -87,6 +87,8 @@ const SCENES: &[Scene] = &[
     // For measuring: far more than anyone scrolls through.
     ("long", |a| replace(a, demo::long(1000))),
     ("terminal", |a| replace(a, demo::terminal())),
+    ("split", |a| replace(a, demo::split(2))),
+    ("tiled", |a| replace(a, demo::split(4))),
     ("gallery", |a| {
         replace(a, demo::app());
         a.gallery = Some(gallery::view);

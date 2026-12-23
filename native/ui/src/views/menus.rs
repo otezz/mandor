@@ -88,6 +88,14 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
         "terminal" => "Switch to chat view",
         _ => "Switch to terminal view",
     };
+    let split = if app.panes().len() > 1 && app.panes().contains(at) {
+        Some(plain("Remove from split view", |a, at, tx| {
+            a.remove_pane(at, tx)
+        }))
+    } else {
+        let can = app.can_add_pane(at) && !ui.narrow;
+        can.then(|| plain("Add to split view", |a, at, tx| a.add_pane(at, tx)))
+    };
     let again = if s.live {
         "Restart session"
     } else {
@@ -108,6 +116,7 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
                 }
             }),
     );
+    items.extend(split);
     items.push(menu_divider(ui));
     if here {
         items.push(plain("Open in editor", |a, at, _| {
@@ -141,6 +150,10 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
         }));
     }
     items.push(plain(again, |a, at, _| a.restart_session(at)));
+    // Several windows can show a terminal, and it has one size.
+    if app.terminal_of(at).is_some_and(|t| t.running) {
+        items.push(plain("Fit to this window", |a, at, _| a.take_over(at)));
+    }
     items.push(plain(other, |a, at, tx| a.switch_view(at, tx)));
     items.push(menu_divider(ui));
     let close = own(|a, at, _| a.ask_close(at));
@@ -202,7 +215,18 @@ fn group(app: &App, ui: &Ui, place: &Place, id: Option<&str>) -> Option<Vec<El>>
     let delete = act(menu_danger(ui, label), label, move |a, _| {
         a.delete_group(&to, &group);
     });
-    Some(vec![new, rename, edit, folder, menu_divider(ui), delete])
+    let panes = app.group_panes(place, id);
+    let tile = (panes.len() > 1 && !ui.narrow).then(|| {
+        item(ui, "Tile group", "", false, move |a, tx| {
+            a.tile(panes.clone(), tx);
+        })
+    });
+    let items = [new].into_iter().chain(tile);
+    Some(
+        items
+            .chain([rename, edit, folder, menu_divider(ui), delete])
+            .collect(),
+    )
 }
 
 fn cancel(ui: &Ui) -> El {

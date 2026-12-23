@@ -15,14 +15,14 @@ pub fn dock(ui: &Ui) -> El {
 }
 
 /// The message box itself; `asking` when claude waits for an answer.
-pub fn message_box(ui: &Ui, focused: bool, asking: bool) -> El {
+pub fn message_box(ui: &Ui, key: impl Into<String>, focused: bool, asking: bool) -> El {
     let edge = match (asking, focused) {
         (true, _) => ui.c.needs,
         (false, true) => ui.c.text.alpha(0.3),
         (false, false) => ui.c.line,
     };
     col()
-        .key("box")
+        .key(key.into())
         .w_full()
         .max_w(COLUMN_W + space::S5)
         .radius(radius::COMPOSER)
@@ -52,13 +52,26 @@ pub fn message_field<S: 'static>(
         .on_submit(send)
         .on_input_key(keys)
         .on_input_paste(move |s: &mut S, content, _| paste(s, content));
+    field_place().child(auto_grow(input, 1, 8))
+}
+
+/// A `message_field` of a session that doesn't have the keyboard: it takes the same place.
+pub fn resting_field(ui: &Ui, hint: &str, value: &str) -> El {
+    let (words, color) = match value {
+        "" => (hint, ui.c.faint),
+        value => (value, ui.c.text),
+    };
+    let words = text(words).font(ui.reading()).color(color).w_full();
+    field_place().child(words.max_lines(8))
+}
+
+fn field_place() -> El {
     col()
         .w_full()
         .min_h(58.0)
         .px(space::S4)
         .pt(14.0)
         .pb(space::S2)
-        .child(auto_grow(input, 1, 8))
 }
 
 /// The row under the text: pickers, then the send button.
@@ -347,8 +360,14 @@ pub fn above_box(ui: &Ui, floating: El) -> El {
         .child(floating)
 }
 
-/// Commands for what is typed, on top of the box keyed `anchor`. The text keeps the keyboard.
-pub fn suggestion_list(ui: &Ui, anchor: &str, items: impl IntoIterator<Item = El>) -> El {
+/// Commands for what is typed, on top of the box keyed `anchor` and no further than what is
+/// keyed `within`. The text keeps the keyboard.
+pub fn suggestion_list(
+    ui: &Ui,
+    anchor: &str,
+    within: &str,
+    items: impl IntoIterator<Item = El>,
+) -> El {
     col()
         .key("suggestions")
         .w(ui.pick(480.0, 340.0))
@@ -360,6 +379,7 @@ pub fn suggestion_list(ui: &Ui, anchor: &str, items: impl IntoIterator<Item = El
         .role("listbox")
         .label("Commands")
         .anchored_fit(anchor, Side::Top, Align::Start, space::S1)
+        .anchored_in(within)
         .children(items)
 }
 

@@ -4,10 +4,13 @@ use rune::{El, Tx};
 
 use crate::app::{App, TERMINAL};
 use crate::components::{button, floating, jump_button, note, terminal_note, terminal_screen};
+use crate::sessions::SessionRef;
 use crate::style::Ui;
+use crate::terminal::Terminal;
 
-pub fn view(app: &App, ui: &Ui) -> Vec<El> {
-    let Some(t) = app.terminal() else {
+/// `current` when the session has the keyboard.
+pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> Vec<El> {
+    let Some(t) = app.terminal_of(at) else {
         return vec![note(ui, "", "")];
     };
     let colors = app.terminal_colors();
@@ -18,21 +21,22 @@ pub fn view(app: &App, ui: &Ui) -> Vec<El> {
             app.terminals.points,
             &d.frame,
             &mut d.rows,
-            app.terminals.focused && t.running,
+            current && app.terminals.focused && t.running,
             &t.composing,
         )
     });
+    let (place, wheel) = (at.clone(), at.clone());
     let screen = screen
         .key(TERMINAL)
         .label("Terminal")
         .focusable(true)
         .focus_on_press()
         .no_focus_ring()
-        .on_layout_tx(|a: &mut App, [_, _, w, h], _: &mut Tx| a.place_terminal(w, h))
+        .on_layout_tx(move |a: &mut App, [_, _, w, h], _: &mut Tx| a.place_terminal(&place, w, h))
         .on_focus_change(|a: &mut App, focused, _| a.terminals.focused = focused)
         .on_key(App::terminal_key)
         .on_drag(App::terminal_drag)
-        .on_wheel(App::terminal_wheel);
+        .on_wheel(move |a: &mut App, w, _: &mut Tx| a.terminal_wheel(&wheel, w));
     let jump = t.emulator().scrolled_back().then(|| {
         let jump = jump_button(ui)
             .key("jump")
@@ -40,18 +44,21 @@ pub fn view(app: &App, ui: &Ui) -> Vec<El> {
         floating(jump)
     });
     std::iter::once(screen.children(jump))
-        .chain(state(app, ui))
+        .chain(state(app, ui, at, t))
         .collect()
 }
 
 /// Why nothing happens in the terminal, if nothing does.
-fn state(app: &App, ui: &Ui) -> Option<El> {
-    let t = app.terminal()?;
+fn state(app: &App, ui: &Ui, at: &SessionRef, t: &Terminal) -> Option<El> {
     if let Some(trouble) = &t.trouble {
-        return Some(terminal_note(ui, trouble, Some(start(ui))));
+        return Some(terminal_note(ui, trouble, Some(start(ui, at))));
     }
     if !t.running {
-        return Some(terminal_note(ui, "Claude isn't running", Some(start(ui))));
+        return Some(terminal_note(
+            ui,
+            "Claude isn't running",
+            Some(start(ui, at)),
+        ));
     }
     // Without a word of its own size, claude isn't asked to draw again.
     let waiting = !app.can_write() && !t.any_output;
@@ -61,11 +68,12 @@ fn state(app: &App, ui: &Ui) -> Option<El> {
     })
 }
 
-fn start(ui: &Ui) -> El {
+fn start(ui: &Ui, at: &SessionRef) -> El {
+    let at = at.clone();
     button(ui, "Start", true)
         .key("start-terminal")
-        .on_press(|a: &mut App, tx: &mut Tx| {
-            a.start_terminal();
-            tx.focus(TERMINAL, false);
+        .on_press(move |a: &mut App, tx: &mut Tx| {
+            a.start_terminal(&at);
+            a.focus_main(tx);
         })
 }

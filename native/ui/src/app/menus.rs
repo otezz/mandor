@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::mcp::Servers;
 use super::settings::{Confirm, GroupEdit};
 use super::terminals::TERMINAL;
-use super::{App, COMPOSER, Msg, Shown};
+use super::{App, COMPOSER, Msg, Shown, pane_key};
 use crate::api::Api;
 use crate::sessions::{Group, Place, Section, Session, SessionRef, find};
 use crate::start::Folder;
@@ -162,7 +162,7 @@ impl App {
             ("terminal", TERMINAL)
         };
         if self.current.as_ref() == Some(at) {
-            tx.focus_when_shown(field, false);
+            tx.focus_when_shown_in(pane_key(at), field, false);
         }
         let args = json!({ "id": at.id, "kind": kind });
         self.act_simply(&at.place, "session_restart", args);
@@ -304,8 +304,12 @@ impl App {
         else {
             return;
         };
+        self.split.retain(|p| *p != at);
         if self.current.as_ref() == Some(&at) {
-            self.leave(at.place.clone());
+            match self.split.is_empty() {
+                true => self.leave(at.place.clone()),
+                false => self.settle_split(),
+            }
         }
         let worktree = worktree.filter(|w| remove && !w.dirty);
         self.act(&at.place.clone(), move |api, place| {

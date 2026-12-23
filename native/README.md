@@ -67,7 +67,8 @@ Then what the web interface has besides:
       control, mute, never auto-suspend, YOLO mode, switch view, suspend, close
 - [x] Group menu: new, rename, delete, folder it collects, new session here
 - [x] Drag to reorder sessions and groups, and between groups
-- [ ] Split view and tiled groups
+- [x] Split view (up to four sessions, from the session menu) and tiled groups; what was side by
+      side and still runs is so again the next time
 - [x] Find in a conversation (Ctrl+F), also in what is folded away
 - [x] Message box: images and files (paste, drop, pick, copy to another machine), slash command
       suggestions, prompt suggestion, send now and withdraw for queued messages
@@ -80,11 +81,12 @@ Then what the web interface has besides:
 - [x] Settings: general, appearance (theme, custom themes), sessions, notifications, groups,
       profiles, claude executable. Machines, remote access and launch at login stay in Mandor's
       own window: they hold tokens, or belong to the computer Mandor runs on
-- [ ] Take over a terminal's size
+- [x] Take over a terminal's size ("Fit to this window" in the session menu)
 - [x] Zoom and the other keyboard shortcuts: Ctrl (Cmd on the Mac) with `+`, `-`, `0`, `,` for
       settings, `F` to find, `N` for a new session, `B` for the sidebar; F2 renames; Tab and the
       arrows reach every control
-- [ ] Tray, launch at login, single instance
+- [ ] Tray, launch at login, single instance: these belong to the program that runs the sessions,
+      so they wait for the decision whether this window moves into it
 
 The terminal view is a rarely used fallback, so it stays as it is and only gets fixes: no find,
 copy on select or font choice of its own. What still sends people to it belongs in the chat view.

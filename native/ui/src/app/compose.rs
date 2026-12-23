@@ -4,8 +4,6 @@ use std::path::PathBuf;
 
 use rune::{ClipboardContent, Tx};
 
-use super::chats::COMPOSER;
-use super::terminals::TERMINAL;
 use super::{App, Msg};
 use crate::chat::info::{Command, slash_word};
 use crate::conversation::Attachment;
@@ -142,13 +140,13 @@ impl App {
     }
 
     pub fn drop_files(&mut self, paths: &[PathBuf], tx: &mut Tx) {
-        self.dropping = false;
+        self.dropping = None;
         if self.terminal().is_some() {
             self.files_in_terminal(paths);
-            return tx.focus(TERMINAL, false);
+            return self.focus_main(tx);
         }
         self.add_files(paths);
-        tx.focus(COMPOSER, false);
+        self.focus_main(tx);
     }
 
     pub fn pick_files(&mut self, tx: &mut Tx) {
@@ -159,7 +157,7 @@ impl App {
         tx.open_files(options, |a: &mut App, picked, tx| match picked {
             Ok(Some(paths)) => {
                 a.add_files(&paths);
-                tx.focus(COMPOSER, false);
+                a.focus_main(tx);
             }
             Ok(None) => {}
             Err(e) => log::warn!("{e}"),

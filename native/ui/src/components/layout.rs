@@ -112,6 +112,57 @@ pub fn main_panel(ui: &Ui, beside_sidebar: bool) -> El {
         .clip_rounded(radius::CARD)
 }
 
+/// All of the panel, for a session that has it to itself.
+pub fn whole_panel() -> El {
+    col().w_full().grow(1.0).min_h(0.0)
+}
+
+/// Several `pane`s in place of the main panel: two side by side, more in two lines.
+pub fn split_panel(ui: &Ui, beside_sidebar: bool, panes: Vec<El>) -> El {
+    let columns = if panes.len() > 2 { 2 } else { panes.len() };
+    let line = || {
+        row()
+            .w_full()
+            .grow(1.0)
+            .flex_basis(0.0)
+            .min_h(0.0)
+            .gap(space::S2)
+    };
+    let mut lines = vec![line()];
+    for (i, pane) in panes.into_iter().enumerate() {
+        if i > 0 && i % columns == 0 {
+            lines.push(line());
+        }
+        let last = lines.pop().unwrap_or_else(line);
+        lines.push(last.child(pane));
+    }
+    let left = if beside_sidebar { 0.0 } else { space::S2 };
+    col()
+        .key("main")
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .mb(space::S2)
+        .mr(space::S2)
+        .ml(left)
+        .gap(ui.pick(space::S2, space::S1))
+        .children(lines)
+}
+
+/// One of the sessions side by side; `focused` when it has the keyboard.
+pub fn pane(ui: &Ui, focused: bool) -> El {
+    let edge = if focused { ui.c.quiet } else { ui.c.line };
+    col()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .h_full()
+        .fill(ui.c.surface)
+        .radius(radius::CARD)
+        .border(1.0, edge)
+        .clip_rounded(radius::CARD)
+}
+
 /// The strip along the top of the main panel.
 pub fn header_bar(ui: &Ui) -> El {
     row()

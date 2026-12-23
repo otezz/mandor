@@ -197,13 +197,24 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let body = [
         controls,
         headers,
-        main_panel(ui, true)
-            .child(header_bar(ui).child(title(ui, "lumen", "Session title")))
-            .child(note(
-                ui,
-                "What should Claude work on?",
-                "It starts in ~/code/lumen",
-            )),
+        main_panel(ui, true).child(
+            whole_panel()
+                .child(header_bar(ui).child(title(ui, "lumen", "Session title")))
+                .child(note(
+                    ui,
+                    "What should Claude work on?",
+                    "It starts in ~/code/lumen",
+                )),
+        ),
+        split_panel(
+            ui,
+            true,
+            vec![
+                pane(ui, true).child(header_bar(ui).child(title(ui, "", "Has the keyboard"))),
+                pane(ui, false).child(resting_field(ui, "Message Claude", "")),
+                pane(ui, false).child(resting_field(ui, "", "Half a message")),
+            ],
+        ),
     ];
     screen(ui).child(panes(body).padding(space::S5).gap(space::S6))
 }
@@ -389,7 +400,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
             "Message box",
             dock(ui)
                 .child(
-                    message_box(ui, false, false)
+                    message_box(ui, "box", false, false)
                         .child(attachment_row([
                             taken,
                             file_chip(ui, "/tmp/notes.txt", remove_button(ui, "Remove file")),
@@ -401,7 +412,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
         ))
         .child(one(
             "Asking",
-            message_box(ui, false, true)
+            message_box(ui, "box-asking", false, true)
                 .child(ask)
                 .child(divider(ui))
                 .child(foot(true, true)),
@@ -419,7 +430,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 suggestion(ui, "compact", "", "Shorten the conversation", false),
             ];
             let anchor = row().key("gallery-box").child(link_button(ui, "/re"));
-            stack([anchor.pt(80.0)]).child(suggestion_list(ui, "gallery-box", items))
+            stack([anchor.pt(80.0)]).child(suggestion_list(ui, "gallery-box", "gallery", items))
         }))
         .child(part(
             ui,
@@ -491,7 +502,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
             };
             col().h(160.0).child(transcript(
                 ui,
-                "gallery-transcript",
+                "gallery-transcript".into(),
                 9,
                 |_: &mut App, _| {},
                 |_: &App, i| i.to_string().into(),

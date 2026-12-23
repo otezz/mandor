@@ -26,16 +26,17 @@ pub use composer::{
     above_box, ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row, box_foot,
     button, choice, choice_list, divider, dock, drop_note, file_chip, jump_button, link_button,
     menu, menu_at, menu_danger, menu_divider, menu_item, menu_part, message_box, message_field,
-    path_line, picker, picker_row, picker_with, remove_button, send_button, spacer, suggestion,
-    suggestion_list,
+    path_line, picker, picker_row, picker_with, remove_button, resting_field, send_button, spacer,
+    suggestion, suggestion_list,
 };
 pub use dialog::{
     asking_dialog, check_row, dialog, dialog_list, dialog_text, folder_row, text_field,
 };
 pub use field::{field_end, find_bar, search_field};
 pub use layout::{
-    floating, footer_bar, header_bar, keyboard, listing, main_panel, nav_list, note, panes,
-    row_list, screen, sidebar_panel, start_page, tab_bar, title, title_bar, toast,
+    floating, footer_bar, header_bar, keyboard, listing, main_panel, nav_list, note, pane, panes,
+    row_list, screen, sidebar_panel, split_panel, start_page, tab_bar, title, title_bar, toast,
+    whole_panel,
 };
 pub use row::{
     earlier_row, empty_line, group_header, label_header, landing_mark, place_header, session_row,

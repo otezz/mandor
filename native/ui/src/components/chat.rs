@@ -22,7 +22,7 @@ const MOST_LINES: usize = 400;
 /// The conversation: rows made as they come into view, kept at the bottom while new ones come.
 pub fn transcript<S: 'static>(
     ui: &Ui,
-    key: &'static str,
+    key: String,
     rows: usize,
     seen: impl Fn(&mut S, usize) + 'static,
     row_key: impl for<'a> Fn(&'a S, usize) -> Cow<'a, str> + 'static,

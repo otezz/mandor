@@ -32,6 +32,8 @@ pub struct Terminal {
     pub telling: bool,
     /// Tell the size once more, so that the program draws everything again.
     pub redraw: bool,
+    /// Ask for this size over that of other windows, once.
+    pub claim: bool,
     pub trouble: Option<String>,
     /// What the input method is composing.
     pub composing: String,
@@ -53,6 +55,7 @@ impl Terminal {
             running: true,
             telling: false,
             redraw: true,
+            claim: false,
             trouble: None,
             composing: String::new(),
             any_output: false,

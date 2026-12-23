@@ -2,25 +2,37 @@
 
 use rune::{El, Key, KeyEvent, Tx};
 
-use crate::app::{App, COMPOSER, Menu, TRANSCRIPT};
+use crate::app::{App, COMPOSER, Menu, pane_key, transcript_key};
 use crate::chat::tools::Detail;
 use crate::chat::{Ask, AskKind, Question};
 use crate::components::icons::{CLIP, PICTURE};
 use crate::components::*;
-use crate::conversation::{Conversation, Reply};
+use crate::conversation::{Conversation, Draft, Reply};
+use crate::sessions::SessionRef;
 use crate::style::Ui;
 
-pub fn view(app: &App, ui: &Ui) -> El {
-    let Some(c) = app.conversation() else {
+fn box_key(at: &SessionRef) -> String {
+    format!("box-{}", at.id)
+}
+
+/// Without the keyboard it looks the same, but only what claude asks can be used at once:
+/// a press on the rest first makes the session the `current` one.
+pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
+    let Some(c) = app.conversation_of(at) else {
         return dock(ui);
     };
     let ask = c.model.asks.first();
-    let draft = &app.chats.draft;
-    let mut inside = message_box(ui, draft.text.focused, ask.is_some());
+    let nothing_written = Draft::default();
+    let draft = match current {
+        true => &app.chats.draft,
+        false => app.chats.draft_of(at).unwrap_or(&nothing_written),
+    };
+    let focused = current && draft.text.focused;
+    let mut inside = message_box(ui, box_key(at), focused, ask.is_some());
     if let Some(ask) = ask {
         inside = inside.child(asked(ui, c, ask)).child(divider(ui));
     }
-    inside = inside.children(attached(app, ui));
+    inside = inside.children(attached(ui, draft));
     let hint = match ask.map(|a| &a.kind) {
         Some(AskKind::Questions(_)) => "Or write your own answer",
         Some(_) => "Or tell Claude what to do instead",
@@ -28,26 +40,31 @@ pub fn view(app: &App, ui: &Ui) -> El {
         None if !c.model.suggestion.is_empty() => &c.model.suggestion,
         None => "Message Claude",
     };
-    let field = message_field(
-        ui,
-        COMPOSER,
-        hint,
-        &draft.text,
-        App::draft_text,
-        App::send,
-        key,
-        App::paste,
-    );
-    let inside = inside.child(field).child(foot(app, ui, c));
+    let field = match current {
+        true => message_field(
+            ui,
+            COMPOSER,
+            hint,
+            &draft.text,
+            App::draft_text,
+            App::send,
+            key,
+            App::paste,
+        ),
+        false => resting_field(ui, hint, &draft.text.text),
+    };
+    let foot = foot(app, ui, c, draft, current);
+    let inside = inside.child(field).child(foot);
     let mut dock = dock(ui).child(inside);
     if !c.at_bottom {
+        let transcript = transcript_key(at);
         let jump = jump_button(ui)
             .key("jump")
-            .on_press(|_: &mut App, tx: &mut Tx| tx.scroll_to_bottom(TRANSCRIPT));
+            .on_press(move |_: &mut App, tx: &mut Tx| tx.scroll_to_bottom(&*transcript));
         dock = dock.child(above_box(ui, jump));
     }
     if !ui.narrow {
-        dock = dock.child(path_line(ui, &app.place_path(), &app.place_name()));
+        dock = dock.child(path_line(ui, &app.place_path(at), &app.place_name(at)));
     }
     dock
 }
@@ -83,14 +100,18 @@ fn key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-fn foot(app: &App, ui: &Ui, c: &Conversation) -> El {
+fn foot(app: &App, ui: &Ui, c: &Conversation, draft: &Draft, current: bool) -> El {
     let info = &c.model.info;
     let mut foot = box_foot(ui);
     if c.running {
         let pick = |menu: Menu, what: &str, value: &str| {
-            picker(ui, what, value, app.menu == Some(menu))
-                .key(menu.key())
-                .on_press(move |a: &mut App| a.menu = Some(menu))
+            let shown = picker(ui, what, value, current && app.menu == Some(menu));
+            match current {
+                true => shown
+                    .key(menu.key())
+                    .on_press(move |a: &mut App| a.menu = Some(menu)),
+                false => shown,
+            }
         };
         foot = foot.child(pick(Menu::Mode, "Permissions", info.mode_label()));
         let model = info.model_label();
@@ -102,7 +123,7 @@ fn foot(app: &App, ui: &Ui, c: &Conversation) -> El {
             foot = foot.child(pick(Menu::Effort, "Effort", &effort));
         }
     }
-    let empty = app.chats.draft.is_empty();
+    let empty = draft.is_empty();
     let stop = c.model.busy && empty;
     let send = send_button(ui, stop, stop || !empty).key("send");
     let send = match (stop, empty) {
@@ -117,20 +138,18 @@ fn foot(app: &App, ui: &Ui, c: &Conversation) -> El {
 }
 
 /// The pictures and files that go along.
-pub fn attached(app: &App, ui: &Ui) -> Option<El> {
-    let draft = &app.chats.draft;
-    let pictures = app.chats.draft_images();
+pub fn attached(ui: &Ui, draft: &Draft) -> Option<El> {
     let files = draft.files.iter().enumerate().map(|(i, path)| {
         let remove = remove_button(ui, "Remove file")
             .key(format!("remove-file-{i}"))
             .on_press(move |a: &mut App| a.remove_file(i));
         file_chip(ui, path, remove)
     });
-    let pictures = pictures.iter().enumerate().map(|(i, image)| {
+    let pictures = draft.images.iter().enumerate().map(|(i, picture)| {
         let remove = remove_button(ui, "Remove picture")
             .key(format!("remove-{i}"))
             .on_press(move |a: &mut App| a.detach(i));
-        let pixels = image.as_ref().map(rune::Image::pixels);
+        let pixels = picture.image.as_ref().map(rune::Image::pixels);
         attachment(ui, thumbnail(ui, pixels, &PICTURE), remove)
     });
     let any = !draft.images.is_empty() || !draft.files.is_empty();
@@ -217,6 +236,7 @@ fn question_actions(ui: &Ui, q: &Question, skip: El) -> El {
 /// Commands for what is typed, over the conversation.
 pub fn suggestions(app: &App, ui: &Ui) -> Option<El> {
     let (found, chosen) = app.suggestions()?;
+    let at = app.current.as_ref()?;
     let items = found.iter().enumerate().map(|(i, c)| {
         suggestion(ui, &c.name, &c.hint, &c.description, i == chosen)
             .key(format!("command-{}", c.name))
@@ -224,7 +244,7 @@ pub fn suggestions(app: &App, ui: &Ui) -> Option<El> {
                 a.take_command(Some(i));
             })
     });
-    Some(suggestion_list(ui, "box", items))
+    Some(suggestion_list(ui, &box_key(at), &pane_key(at), items))
 }
 
 /// The menu a picker opened, over everything else.

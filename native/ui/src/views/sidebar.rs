@@ -110,7 +110,7 @@ fn item(app: &App, ui: &Ui, item: &Item) -> El {
                         tx.instant();
                         a.open(at.clone());
                         if !narrow {
-                            tx.focus_when_shown(a.main_field(), false);
+                            a.focus_main(tx);
                         }
                     });
             let target = Target::Session(s.at.clone());

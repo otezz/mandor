@@ -1,59 +1,132 @@
-use rune::El;
+//! The main panel: a session, several side by side, or the page a new one starts from.
 
-use crate::app::{App, From, Shown, Target};
-use crate::components::icons::{BACK, MORE};
-use crate::components::{drop_note, header_bar, icon_button, main_panel, tile, title};
-use crate::sessions::{SessionRef, find, tile_for};
+use rune::{El, PointerButton, PointerEvent, Tx};
+
+use crate::app::{App, From, Shown, Target, pane_key};
+use crate::components::icons::{BACK, CLOSE, MORE};
+use crate::components::{
+    drop_note, header_bar, icon_button, main_panel, pane, split_panel, tile, title, whole_panel,
+};
+use crate::sessions::{Section, Session, SessionRef, find, tile_for};
 use crate::style::Ui;
 use crate::views::{chat, start, terminal};
 
-/// Opens the menu of the session on screen.
+/// Opens the menu of the current session.
 const MENU: &str = "session-menu";
 
 pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
-    let mut head = header_bar(ui);
-    if ui.narrow {
-        head = head.child(
-            icon_button(ui, &BACK, "Back to sessions")
-                .key("back")
-                .on_press(|a: &mut App| a.shown = Shown::List),
-        );
+    let panes = app.panes();
+    if panes.len() > 1 && !ui.narrow {
+        let one = |at| beside_others(app, ui, at);
+        return split_panel(ui, beside_sidebar, panes.iter().map(one).collect());
     }
-    let open = app.current.as_ref().and_then(|at| find(&app.sections, at));
-    let body = match open {
-        Some((section, s)) => {
-            let group = section.list.group_of(s).map_or("", |g| &g.name);
-            head = head
-                .child(tile(ui, tile_for(s, &section.list)))
-                .child(title(ui, group, s.title()));
-            let in_terminal = s.kind == "terminal";
-            let at = SessionRef {
-                place: section.place.clone(),
-                id: s.id.clone(),
-            };
-            head = head.children(chat::header(app, ui)).child(
-                icon_button(ui, &MORE, "Session menu")
-                    .key(MENU)
-                    .on_press(move |a: &mut App| {
-                        a.open_context(Target::Session(at.clone()), From::Key(MENU));
-                    }),
-            );
-            match in_terminal {
-                true => terminal::view(app, ui),
-                false => chat::view(app, ui),
-            }
+    let panel = main_panel(ui, beside_sidebar);
+    let current = app.current.as_ref();
+    match current.and_then(|at| Some((at, find(&app.sections, at)?))) {
+        Some((at, (section, s))) => {
+            let head = back(ui, header_bar(ui)).children(names(ui, section, s));
+            let head = head.children(chat::header(app, ui)).child(menu(ui, at));
+            // Its own for each session, so that nothing of one is taken for another's.
+            panel.child(session(app, ui, at, s, true, head, whole_panel()))
         }
         None => {
-            head = head.child(title(ui, "", "New session"));
-            start::view(app, ui)
+            let head = back(ui, header_bar(ui)).child(title(ui, "", "New session"));
+            panel.child(head).children(start::view(app, ui))
         }
+    }
+}
+
+fn back(ui: &Ui, head: El) -> El {
+    let back = ui.narrow.then(|| {
+        icon_button(ui, &BACK, "Back to sessions")
+            .key("back")
+            .on_press(|a: &mut App| a.shown = Shown::List)
+    });
+    head.children(back)
+}
+
+fn names(ui: &Ui, section: &Section, s: &Session) -> [El; 2] {
+    let group = section.list.group_of(s).map_or("", |g| &g.name);
+    [
+        tile(ui, tile_for(s, &section.list)),
+        title(ui, group, s.title()),
+    ]
+}
+
+fn menu(ui: &Ui, at: &SessionRef) -> El {
+    let at = at.clone();
+    icon_button(ui, &MORE, "Session menu")
+        .key(MENU)
+        .on_press(move |a: &mut App| {
+            a.open_context(Target::Session(at.clone()), From::Key(MENU));
+        })
+}
+
+/// A session that shares the panel with others.
+fn beside_others(app: &App, ui: &Ui, at: &SessionRef) -> El {
+    let current = app.current.as_ref() == Some(at);
+    let frame = pane(ui, current);
+    let Some((section, s)) = find(&app.sections, at) else {
+        return frame.key(pane_key(at));
     };
-    let panel = main_panel(ui, beside_sidebar).child(head).children(body);
-    if open.is_some() && app.conversation().is_none() && app.terminal().is_none() {
+    let gone = at.clone();
+    let remove = icon_button(ui, &CLOSE, "Remove from split view")
+        .key("remove-pane")
+        .on_press(move |a: &mut App, tx: &mut Tx| a.remove_pane(&gone, tx));
+    let head = header_bar(ui)
+        .children(names(ui, section, s))
+        .children(chat::header(app, ui).filter(|_| current))
+        .children(current.then(|| menu(ui, at)))
+        .child(remove);
+    let (pressed, reached) = (at.clone(), at.clone());
+    session(app, ui, at, s, current, head, frame)
+        // Before the press does what it does, as that is done to the current session.
+        .on_any_press(
+            move |a: &mut App, _: PointerButton, p: PointerEvent, tx: &mut Tx| {
+                let inside = p.x >= 0.0 && p.y >= 0.0 && p.x <= p.w && p.y <= p.h;
+                if inside && a.nothing_over() && a.focus_pane(&pressed) {
+                    a.focus_main(tx);
+                }
+            },
+        )
+        .on_focus_within_change(move |a: &mut App, within, _: &mut Tx| {
+            if within {
+                a.focus_pane(&reached);
+            }
+        })
+}
+
+fn session(
+    app: &App,
+    ui: &Ui,
+    at: &SessionRef,
+    s: &Session,
+    current: bool,
+    head: El,
+    frame: El,
+) -> El {
+    let body = match s.kind == "terminal" {
+        true => terminal::view(app, ui, at, current),
+        false => chat::view(app, ui, at, current),
+    };
+    let panel = frame.key(pane_key(at)).child(head).children(body);
+    if app.conversation_of(at).is_none() && app.terminal_of(at).is_none() {
         return panel;
     }
+    let (onto, over) = (at.clone(), at.clone());
     panel
-        .on_drop_files(App::drop_files)
-        .on_drop_hover(|a: &mut App, over, _| a.dropping = over)
-        .children(app.dropping.then(|| drop_note(ui)))
+        .on_drop_files(
+            move |a: &mut App, paths: &[std::path::PathBuf], tx: &mut Tx| {
+                a.focus_pane(&onto);
+                a.drop_files(paths, tx);
+            },
+        )
+        .on_drop_hover(move |a: &mut App, held, _| {
+            if held {
+                a.dropping = Some(over.clone());
+            } else if a.dropping.as_ref() == Some(&over) {
+                a.dropping = None;
+            }
+        })
+        .children((app.dropping.as_ref() == Some(at)).then(|| drop_note(ui)))
 }

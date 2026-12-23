@@ -9,7 +9,7 @@ use rune::edit::TextEdit;
 use serde_json::{Value, json};
 
 use super::compose::Suggest;
-use super::{App, Link, Msg};
+use super::{App, Link, Msg, transcript_key};
 use crate::api::Api;
 use crate::chat::{AskKind, ChatModel, Signal};
 use crate::conversation::{
@@ -19,7 +19,6 @@ use crate::sessions::{SessionRef, find};
 
 /// Conversations kept up to date, so going back to one shows it at once.
 const KEPT: usize = 6;
-pub const TRANSCRIPT: &str = "transcript";
 pub const COMPOSER: &str = "composer";
 
 /// The part of the interface that shows chat sessions.
@@ -27,7 +26,7 @@ pub const COMPOSER: &str = "composer";
 pub struct Chats {
     pub(super) open: HashMap<SessionRef, Conversation>,
     /// The kept sessions, the one last looked at first.
-    recent: Vec<SessionRef>,
+    pub(super) recent: Vec<SessionRef>,
     pub draft: Draft,
     pub(super) drafts: HashMap<SessionRef, Draft>,
     /// What was written for a session that isn't started.
@@ -44,9 +43,14 @@ pub struct Chats {
 }
 
 impl Chats {
-    /// The pictures in the box, once decoded.
-    pub fn draft_images(&self) -> Vec<Option<rune::Image>> {
-        self.draft.images.iter().map(|i| i.image.clone()).collect()
+    pub(super) fn looked_at(&mut self, at: &SessionRef) {
+        self.recent.retain(|r| r != at);
+        self.recent.insert(0, at.clone());
+    }
+
+    /// What is written for a session that is on screen without being the current one.
+    pub fn draft_of(&self, at: &SessionRef) -> Option<&Draft> {
+        self.drafts.get(at)
     }
 }
 
@@ -168,11 +172,19 @@ impl Link {
 
 impl App {
     pub fn conversation(&self) -> Option<&Conversation> {
-        self.chats.open.get(self.current.as_ref()?)
+        self.conversation_of(self.current.as_ref()?)
     }
 
     pub fn conversation_mut(&mut self) -> Option<&mut Conversation> {
         self.chats.open.get_mut(self.current.as_ref()?)
+    }
+
+    pub fn conversation_of(&self, at: &SessionRef) -> Option<&Conversation> {
+        self.chats.open.get(at)
+    }
+
+    pub fn conversation_of_mut(&mut self, at: &SessionRef) -> Option<&mut Conversation> {
+        self.chats.open.get_mut(at)
     }
 
     pub fn draft_text(&mut self) -> &mut TextEdit {
@@ -208,19 +220,23 @@ impl App {
     }
 
     pub(super) fn show_session(&mut self) {
-        let Some(at) = self.current.clone() else {
-            return;
-        };
-        let Some((terminal, live)) =
-            find(&self.sections, &at).map(|(_, s)| (s.kind == "terminal", s.live))
-        else {
-            return;
-        };
         if self.link.api.is_none() {
             return;
         }
-        self.chats.recent.retain(|r| *r != at);
-        self.chats.recent.insert(0, at.clone());
+        // The current one last, as it was looked at last.
+        let mut panes = self.panes().to_vec();
+        panes.sort_by_key(|at| self.current.as_ref() == Some(at));
+        let known = |at: &SessionRef| {
+            let (_, s) = find(&self.sections, at)?;
+            Some((at.clone(), s.kind == "terminal", s.live))
+        };
+        let panes: Vec<_> = panes.iter().filter_map(known).collect();
+        if panes.is_empty() {
+            return;
+        }
+        for (at, ..) in &panes {
+            self.chats.looked_at(at);
+        }
         for old in self
             .chats
             .recent
@@ -229,14 +245,16 @@ impl App {
             self.chats.open.remove(&old);
             self.terminals.open.remove(&old);
         }
-        if terminal {
-            self.chats.open.remove(&at);
-            self.show_terminal(&at, live);
-        } else {
-            self.terminals.open.remove(&at);
-            let conversation = self.chats.open.entry(at).or_default();
-            if matches!(conversation.load, Load::Failed(_)) {
-                conversation.reload();
+        for (at, terminal, live) in panes {
+            if terminal {
+                self.chats.open.remove(&at);
+                self.show_terminal(&at, live);
+            } else {
+                self.terminals.open.remove(&at);
+                let conversation = self.chats.open.entry(at).or_default();
+                if matches!(conversation.load, Load::Failed(_)) {
+                    conversation.reload();
+                }
             }
         }
         self.show_streams();
@@ -260,9 +278,9 @@ impl App {
 
     /// The socket is new: nothing was sent since the last one closed.
     pub(super) fn reconnect_chats(&mut self) {
-        let current = self.current.clone();
-        self.chats.recent.retain(|at| current.as_ref() == Some(at));
-        self.chats.open.retain(|at, _| current.as_ref() == Some(at));
+        let panes = self.panes().to_vec();
+        self.chats.recent.retain(|at| panes.contains(at));
+        self.chats.open.retain(|at, _| panes.contains(at));
         for c in self.chats.open.values_mut() {
             c.reload();
         }
@@ -292,10 +310,6 @@ impl App {
     fn refs(&self, machine: Option<&str>, id: &str) -> Option<SessionRef> {
         let is = |at: &&SessionRef| at.id == id && at.place.machine.as_deref() == machine;
         self.chats.open.keys().find(is).cloned()
-    }
-
-    fn on_screen(&self, at: &SessionRef) -> bool {
-        self.current.as_ref() == Some(at)
     }
 
     pub(super) fn chat_events(&mut self, machine: Option<&str>, p: &Value) -> bool {
@@ -393,6 +407,7 @@ impl App {
     pub(super) fn chat_msg(&mut self, at: SessionRef, msg: ChatMsg) -> bool {
         let now = self.now_ms();
         let on_screen = self.on_screen(&at);
+        let current = self.current.as_ref() == Some(&at);
         let Some(c) = self.chats.open.get_mut(&at) else {
             if let ChatMsg::NotSent(draft, _) = msg {
                 self.chats.drafts.insert(at, draft);
@@ -431,7 +446,7 @@ impl App {
             ChatMsg::NotSent(draft, why) => {
                 c.model.now_ms = now;
                 c.model.say(&why, true);
-                if on_screen && self.chats.draft.is_empty() {
+                if current && self.chats.draft.is_empty() {
                     self.put_draft(draft);
                 } else {
                     self.chats.drafts.insert(at, draft);
@@ -473,29 +488,28 @@ impl App {
         }
     }
 
-    pub fn set_at_bottom(&mut self, at_bottom: bool) {
-        if let Some(c) = self.conversation_mut() {
+    pub fn set_at_bottom(&mut self, at: &SessionRef, at_bottom: bool) {
+        if let Some(c) = self.conversation_of_mut(at) {
             c.at_bottom = at_bottom;
         }
     }
 
     /// Fetches the picture a tool call returned.
     pub fn want_result(&mut self, tool_use: &str) {
-        self.want_image(tool_use, json!({ "toolUseId": tool_use }));
+        if let Some(at) = self.current.clone() {
+            self.want_image(&at, tool_use, json!({ "toolUseId": tool_use }));
+        }
     }
 
     /// Fetches a picture the transcript holds, once, to be known as `key`.
-    pub(super) fn want_image(&mut self, key: &str, which: Value) {
-        let Some(at) = self.current.clone() else {
-            return;
-        };
-        let Some(c) = self.chats.open.get_mut(&at) else {
+    pub(super) fn want_image(&mut self, at: &SessionRef, key: &str, which: Value) {
+        let Some(c) = self.chats.open.get_mut(at) else {
             return;
         };
         if !c.wanted.insert(key.to_owned()) {
             return;
         }
-        let key = key.to_owned();
+        let (at, key) = (at.clone(), key.to_owned());
         self.link.work(move |link, api| {
             let mut args = with_profile(&at, which);
             args["id"] = json!(at.id);
@@ -548,7 +562,7 @@ impl App {
                 .insert(i.thumb.clone(), i.data.clone());
         }
         self.chats.recalled = 0;
-        tx.scroll_to_bottom(TRANSCRIPT);
+        tx.scroll_to_bottom(transcript_key(&at));
         let command = text.strip_prefix('!').map(|c| c.trim().to_owned());
         self.link.work(move |link, api| {
             let machine = at.place.machine.as_ref();
@@ -758,9 +772,9 @@ impl App {
         true
     }
 
-    /// The folder the open session works in, and its branch.
-    pub fn place_path(&self) -> String {
-        let Some((at, c)) = self.current.as_ref().zip(self.conversation()) else {
+    /// The folder a session works in, and its branch.
+    pub fn place_path(&self, at: &SessionRef) -> String {
+        let Some(c) = self.conversation_of(at) else {
             return String::new();
         };
         let saved = || find(&self.sections, at).map_or("", |(_, s)| s.cwd.as_str());
@@ -775,12 +789,9 @@ impl App {
         }
     }
 
-    /// The computer and profile the open session is on.
-    pub fn place_name(&self) -> String {
-        let section = self
-            .current
-            .as_ref()
-            .and_then(|at| find(&self.sections, at));
+    /// The computer and profile a session is on.
+    pub fn place_name(&self, at: &SessionRef) -> String {
+        let section = find(&self.sections, at);
         let heading = section.and_then(|(section, _)| section.heading.as_ref());
         heading.map_or_else(|| "This computer".into(), |h| h.name.clone())
     }

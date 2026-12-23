@@ -34,11 +34,13 @@ impl App {
 
     /// Fetches the pictures that new replies show from the session's computer.
     pub(super) fn fetch_shown(&mut self) {
-        let Some(c) = self.conversation_mut() else {
-            return;
-        };
-        for path in c.new_pictures() {
-            self.want_image(&path, json!({ "path": path }));
+        for at in self.panes().to_vec() {
+            let Some(c) = self.conversation_of_mut(&at) else {
+                continue;
+            };
+            for path in c.new_pictures() {
+                self.want_image(&at, &path, json!({ "path": path }));
+            }
         }
     }
 }

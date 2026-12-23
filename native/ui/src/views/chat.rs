@@ -15,7 +15,7 @@ use find::Marks;
 
 use rune::El;
 
-use crate::app::{App, Menu, TRANSCRIPT};
+use crate::app::{App, Menu, transcript_key};
 use crate::chat::Kind;
 use crate::components::icons::COPY;
 use crate::components::{
@@ -23,11 +23,14 @@ use crate::components::{
     usage,
 };
 use crate::conversation::{Conversation, Load};
+use crate::sessions::SessionRef;
 use crate::style::Ui;
 
-pub fn view(app: &App, ui: &Ui) -> Vec<El> {
-    let bar = app.find.as_ref().map(|f| find::bar(ui, f));
-    let rest = [body(app, ui), composer::view(app, ui)];
+/// `current` when the session has the keyboard.
+pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> Vec<El> {
+    let find = app.find.as_ref().filter(|_| current);
+    let bar = find.map(|f| find::bar(ui, f));
+    let rest = [body(app, ui, at), composer::view(app, ui, at, current)];
     bar.into_iter().chain(rest).collect()
 }
 
@@ -63,8 +66,8 @@ pub fn viewer(app: &App, ui: &Ui) -> Option<El> {
     ))
 }
 
-fn body(app: &App, ui: &Ui) -> El {
-    let Some(c) = app.conversation() else {
+fn body(app: &App, ui: &Ui, at: &SessionRef) -> El {
+    let Some(c) = app.conversation_of(at) else {
         return note(ui, "", "");
     };
     let empty = c.model.entries.is_empty() && c.model.queued.is_empty() && !c.model.busy;
@@ -77,19 +80,26 @@ fn body(app: &App, ui: &Ui) -> El {
     // Entries, then what claude is doing, then what waits for it.
     let rows = c.model.entries.len() + 1 + c.model.queued.len();
     let ui = *ui;
-    let seen = |a: &mut App, first| {
-        if let Some(c) = a.conversation_mut() {
+    let own = || at.clone();
+    let (seen_at, key_at, row_at, end_at) = (own(), own(), own(), own());
+    let seen = move |a: &mut App, first| {
+        if let Some(c) = a.conversation_of_mut(&seen_at) {
             c.first_row = first;
         }
     };
-    transcript(&ui, TRANSCRIPT, rows, seen, row_key, move |app: &App, i| {
-        row(app, &ui, i)
-    })
-    .on_at_bottom(|a: &mut App, at_bottom| a.set_at_bottom(at_bottom))
+    let key = for_rows(move |app, i| row_key(app, &key_at, i));
+    let build = move |app: &App, i| row(app, &ui, &row_at, i);
+    transcript(&ui, transcript_key(at), rows, seen, key, build)
+        .on_at_bottom(move |a: &mut App, at_bottom| a.set_at_bottom(&end_at, at_bottom))
 }
 
-fn row_key(app: &App, i: usize) -> Cow<'_, str> {
-    let Some(c) = app.conversation() else {
+/// Has the closure take a key from any `App` it is given.
+fn for_rows<F: for<'a> Fn(&'a App, usize) -> Cow<'a, str>>(key: F) -> F {
+    key
+}
+
+fn row_key<'a>(app: &'a App, at: &SessionRef, i: usize) -> Cow<'a, str> {
+    let Some(c) = app.conversation_of(at) else {
         return "".into();
     };
     let entries = &c.model.entries;
@@ -100,15 +110,15 @@ fn row_key(app: &App, i: usize) -> Cow<'_, str> {
     }
 }
 
-fn row(app: &App, ui: &Ui, i: usize) -> El {
-    let Some(c) = app.conversation() else {
+fn row(app: &App, ui: &Ui, at: &SessionRef, i: usize) -> El {
+    let Some(c) = app.conversation_of(at) else {
         return nothing();
     };
     let entries = &c.model.entries;
     match i.checked_sub(entries.len()) {
         None => {
             let e = &entries[i];
-            entry::view(app, ui, c, e, &Marks::of(app, e.id))
+            entry::view(app, ui, c, e, &Marks::of(app, at, e.id))
         }
         Some(0) => now(ui, c),
         Some(n) => match c.model.queued.get(n - 1) {

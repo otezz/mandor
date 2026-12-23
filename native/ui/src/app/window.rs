@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{App, Msg, Target};
-use crate::sessions::{Filter, Place};
+use crate::sessions::{Filter, Place, SessionRef};
 
 const ZOOMS: [f32; 11] = [0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5];
 
@@ -18,6 +18,7 @@ pub struct Look {
     pub zoom: f32,
     pub sidebar_open: bool,
     pub filter: Filter,
+    pub split: Vec<SessionRef>,
 }
 
 impl Default for Look {
@@ -26,6 +27,7 @@ impl Default for Look {
             zoom: 1.0,
             sidebar_open: true,
             filter: Filter::All,
+            split: Vec::new(),
         }
     }
 }
@@ -45,6 +47,10 @@ impl App {
             zoom: self.zoom,
             sidebar_open: self.sidebar_open,
             filter: self.filter,
+            split: match self.split_before.is_empty() {
+                true => self.split.clone(),
+                false => self.split_before.clone(),
+            },
         }
     }
 
@@ -57,6 +63,7 @@ impl App {
         self.zoom = kept.zoom.clamp(ZOOMS[0], ZOOMS[ZOOMS.len() - 1]);
         self.sidebar_open = kept.sidebar_open;
         self.filter = kept.filter;
+        self.split_before = kept.split;
         self.kept = Some((file, self.look()));
     }
 
@@ -136,7 +143,7 @@ impl App {
         self.settings.is_none() && self.terminal().is_some()
     }
 
-    fn nothing_over(&self) -> bool {
+    pub fn nothing_over(&self) -> bool {
         self.dialog.is_none()
             && self.menu.is_none()
             && self.context.is_none()
@@ -166,6 +173,7 @@ mod tests {
         app.zoom = 1.25;
         app.sidebar_open = false;
         app.filter = Filter::Recent;
+        app.split = vec![crate::demo::here("stream"), crate::demo::here("titles")];
         app.keep_look();
         let mut next = App::new(None);
         next.remember_in(file.clone());

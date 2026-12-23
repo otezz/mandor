@@ -67,8 +67,8 @@ fn message(app: &App, ui: &Ui) -> El {
         |_, _, _| false,
         App::paste,
     );
-    let inside = message_box(ui, draft.text.focused, false)
-        .children(chat::attached(app, ui))
+    let inside = message_box(ui, "box", draft.text.focused, false)
+        .children(chat::attached(ui, draft))
         .child(field)
         .children(foot(app, ui));
     dock(ui).child(inside)

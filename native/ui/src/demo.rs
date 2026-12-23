@@ -198,6 +198,26 @@ pub fn long(times: usize) -> App {
     app
 }
 
+/// Sessions side by side: `n` of a conversation, a question, a terminal and one at work.
+pub fn split(n: usize) -> App {
+    let mut app = terminal();
+    let sessions = &mut app.sections[0].list.sessions;
+    let mut like = |id: &str, of: &str| {
+        let mut s = sessions.iter().find(|s| s.id == of).unwrap().clone();
+        (s.id, s.name, s.kind) = (id.into(), "Watch the proxy".into(), "terminal".into());
+        sessions.push(s);
+    };
+    like("proxy", "stream");
+    let t = app.terminals.take(&here("stream")).unwrap();
+    app.put_terminal(here("proxy"), t);
+    let own = app.sections[0].list.sessions.iter_mut();
+    own.filter(|s| s.id == "stream")
+        .for_each(|s| s.kind = "chat".into());
+    app.split = ["stream", "titles", "proxy", "config"].map(here)[..n].to_vec();
+    app.open(here("stream"));
+    app
+}
+
 /// A session in the terminal view, with a screen like claude's.
 pub fn terminal() -> App {
     let mut app = app();

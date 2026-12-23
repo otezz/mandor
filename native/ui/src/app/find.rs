@@ -3,7 +3,7 @@
 use rune::Tx;
 use rune::edit::TextEdit;
 
-use super::{App, TRANSCRIPT};
+use super::{App, transcript_key};
 use crate::components::FOUND;
 use crate::find::Find;
 use crate::views;
@@ -21,7 +21,7 @@ impl App {
 
     pub fn close_find(&mut self, tx: &mut Tx) {
         self.find = None;
-        tx.focus_when_shown(self.main_field(), false);
+        self.focus_main(tx);
     }
 
     pub fn find_text(&mut self) -> &mut TextEdit {
@@ -83,6 +83,8 @@ impl App {
             }
         }
         let row = format!("entry-{}", hit.entry);
-        tx.scroll_center_highlight_unless_visible_in(TRANSCRIPT, row, FOUND);
+        if let Some(at) = &self.current {
+            tx.scroll_center_highlight_unless_visible_in(transcript_key(at), row, FOUND);
+        }
     }
 }

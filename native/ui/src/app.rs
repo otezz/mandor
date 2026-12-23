@@ -8,6 +8,7 @@ mod find;
 mod mcp;
 mod menus;
 mod settings;
+mod split;
 mod start;
 mod terminals;
 mod viewer;
@@ -39,7 +40,7 @@ use crate::theme::{DEFAULT_THEME, Theme, builtin};
 
 pub use approvals::Approval;
 pub use arrange::Dragged;
-pub use chats::{COMPOSER, Menu, TRANSCRIPT, short_path};
+pub use chats::{COMPOSER, Menu, short_path};
 use chats::{ChatMsg, Chats};
 use compose::Added;
 pub use find::FIND;
@@ -47,6 +48,7 @@ pub use mcp::{Act, Servers};
 pub use menus::{Context, Dialog, From, NAME, Target, Worktree};
 use settings::SettingsMsg;
 pub use settings::{Confirm, GroupEdit};
+pub use split::{pane_key, transcript_key};
 use start::StartMsg;
 pub use terminals::TERMINAL;
 use terminals::{TerminalMsg, Terminals};
@@ -170,6 +172,10 @@ pub struct App {
     pub filter: Filter,
     pub query: TextEdit,
     pub current: Option<SessionRef>,
+    /// The sessions side by side, the current one among them; empty when there is only that.
+    pub split: Vec<SessionRef>,
+    /// Those of the last time, until the sessions are known.
+    split_before: Vec<SessionRef>,
     pub sidebar_open: bool,
     pub shown: Shown,
     pub chats: Chats,
@@ -196,8 +202,8 @@ pub struct App {
     kept: Option<(PathBuf, Look)>,
     /// Where what is dragged would land.
     pub landing: Option<(Target, Edge)>,
-    /// Files are held over the conversation.
-    pub dropping: bool,
+    /// Files are held over this session.
+    pub dropping: Option<SessionRef>,
     /// Decodes pictures off the window's thread.
     pub pictures: Option<Rc<ImageCache>>,
     /// The other computers set up on this one.
@@ -238,6 +244,8 @@ impl App {
             filter: Filter::All,
             query: TextEdit::new(""),
             current: None,
+            split: Vec::new(),
+            split_before: Vec::new(),
             sidebar_open: true,
             shown: Shown::List,
             chats: Chats::default(),
@@ -256,7 +264,7 @@ impl App {
             zoom: 1.0,
             kept: None,
             landing: None,
-            dropping: false,
+            dropping: None,
             pictures: None,
             machines: Vec::new(),
             trouble: None,
@@ -365,6 +373,10 @@ impl App {
                         if machine.is_none() {
                             self.trouble = None;
                         }
+                        if machine.is_none() {
+                            self.restore_split();
+                        }
+                        self.settle_split();
                         self.keep_view();
                         self.see_current();
                     }
@@ -598,24 +610,35 @@ impl App {
         if self.settings.is_some() {
             self.close_settings();
         }
+        if !self.split.contains(&at) {
+            self.split.clear();
+        }
+        self.make_current(at);
+        self.show_session();
+    }
+
+    fn make_current(&mut self, at: SessionRef) {
         self.find = None;
         self.viewing = None;
+        self.chats.looked_at(&at);
         let from = self.current.replace(at);
         self.swap_draft(from);
         self.shown = Shown::Session;
-        self.show_session();
         self.see_current();
         self.report_viewing();
     }
 
-    /// Follows a session that is shown the other way now.
+    /// Follows sessions that are shown the other way now.
     fn keep_view(&mut self) {
-        let shown_as = match (self.terminal(), self.conversation()) {
-            (Some(_), _) => TERMINAL,
-            (_, Some(_)) => COMPOSER,
-            _ => return,
+        let other = |at: &SessionRef| {
+            let shown_as = match (self.terminal_of(at), self.conversation_of(at)) {
+                (Some(_), _) => TERMINAL,
+                (_, Some(_)) => COMPOSER,
+                _ => return false,
+            };
+            self.field_of(at) != shown_as
         };
-        if self.main_field() != shown_as {
+        if self.panes().iter().any(other) {
             self.show_session();
         }
     }
@@ -632,11 +655,11 @@ impl App {
         }
     }
 
-    /// Keeps the session on screen from being suspended for idling.
+    /// Keeps the sessions on screen from being suspended for idling.
     fn report_viewing(&self) {
         let Some(api) = &self.link.api else { return };
         let here = self
-            .current
+            .panes()
             .iter()
             .filter(|at| at.place == Place::default());
         let ids: Vec<&str> = here.map(|at| at.id.as_str()).collect();

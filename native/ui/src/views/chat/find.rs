@@ -10,6 +10,7 @@ use crate::app::{App, FIND};
 use crate::components::{Seek, find_bar, mark_found, nothing};
 use crate::conversation::Conversation;
 use crate::find::{Find, Folds, Hit, Sieve};
+use crate::sessions::SessionRef;
 use crate::style::Ui;
 
 /// Goes along while an entry is put together.
@@ -23,8 +24,9 @@ pub struct Marks<'a> {
 }
 
 impl<'a> Marks<'a> {
-    pub fn of(app: &'a App, entry: u64) -> Self {
-        let Some(find) = &app.find else {
+    pub fn of(app: &'a App, at: &SessionRef, entry: u64) -> Self {
+        let find = app.find.as_ref();
+        let Some(find) = find.filter(|_| app.current.as_ref() == Some(at)) else {
             return Self::default();
         };
         Self {
