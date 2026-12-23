@@ -31,7 +31,7 @@ pub use composer::{
 };
 pub use dialog::{
     asking_dialog, check_row, dialog, dialog_form, dialog_list, dialog_text, field_pair,
-    folder_row, prefixed_field, select_field, short_list, text_field,
+    folder_row, prefixed_field, secret_field, select_field, short_list, text_field,
 };
 pub use field::{field_end, find_bar, search_field};
 pub use layout::{

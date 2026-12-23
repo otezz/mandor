@@ -1,5 +1,7 @@
 //! Mandor's settings as its store keeps them, and what the settings page is editing.
 
+use std::collections::HashMap;
+
 use rune::edit::TextEdit;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -66,16 +68,18 @@ pub enum Section {
     Notifications,
     Groups,
     Profiles,
+    Machines,
     About,
 }
 
-pub const SECTIONS: [(Section, &str); 7] = [
+pub const SECTIONS: [(Section, &str); 8] = [
     (Section::General, "General"),
     (Section::Appearance, "Appearance"),
     (Section::Sessions, "Sessions"),
     (Section::Notifications, "Notifications"),
     (Section::Groups, "Groups"),
     (Section::Profiles, "Profiles"),
+    (Section::Machines, "Machines"),
     (Section::About, "About"),
 ];
 
@@ -88,6 +92,9 @@ pub enum Line {
     ThemeName,
     ThemeText,
     ProfileName,
+    MachineName,
+    MachineUrl,
+    MachineToken,
 }
 
 /// The settings page while it is open.
@@ -101,6 +108,15 @@ pub struct Page {
     pub theme_text: TextEdit,
     pub profile_name: TextEdit,
     pub copy_login: bool,
+    pub machine_name: TextEdit,
+    pub machine_url: TextEdit,
+    pub machine_token: TextEdit,
+    /// The machine being changed, when it isn't a new one.
+    pub machine: Option<String>,
+    /// It is being reached before it is saved.
+    pub saving: bool,
+    /// What checking a machine found, by its id.
+    pub checked: HashMap<String, String>,
     pub adding: bool,
     pub trouble: String,
     pub editors: Vec<Program>,
@@ -129,6 +145,9 @@ impl Page {
             Line::ThemeName => &mut self.theme_name,
             Line::ThemeText => &mut self.theme_text,
             Line::ProfileName => &mut self.profile_name,
+            Line::MachineName => &mut self.machine_name,
+            Line::MachineUrl => &mut self.machine_url,
+            Line::MachineToken => &mut self.machine_token,
         }
     }
 
@@ -136,8 +155,17 @@ impl Page {
     pub fn stop_adding(&mut self) {
         self.adding = false;
         self.copy_login = false;
+        self.saving = false;
+        self.machine = None;
         self.trouble.clear();
-        for line in [Line::ThemeName, Line::ThemeText, Line::ProfileName] {
+        for line in [
+            Line::ThemeName,
+            Line::ThemeText,
+            Line::ProfileName,
+            Line::MachineName,
+            Line::MachineUrl,
+            Line::MachineToken,
+        ] {
             *self.line(line) = TextEdit::new("");
         }
     }

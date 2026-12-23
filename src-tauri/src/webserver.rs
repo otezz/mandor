@@ -526,6 +526,19 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             crate::session_tools::peer_call(app, &args, opt_str(&args, "profileId")).await
         }
         "machines_list" => to_value(crate::machines::machines_list()),
+        "machine_save" => to_value(
+            crate::machines::machine_save_from_client(
+                app.clone(),
+                serde_json::from_value(args.get("machine").cloned().unwrap_or(Value::Null))
+                    .map_err(|_| "invalid machine: it needs a name and a url")?,
+            )
+            .await?,
+        ),
+        "machine_delete" => {
+            crate::machines::machine_delete(app.clone(), req_str(&args, "id")?)?;
+            Ok(Value::Null)
+        }
+        "machine_check" => crate::machines::machine_check(req_str(&args, "id")?).await,
         "machine_invoke" => {
             let command = req_str(&args, "command")?;
             // One hop: a machine's own machines are its business, and two that
@@ -934,7 +947,7 @@ async fn ws_handler(State(app): State<AppHandle>, uri: Uri, ws: WebSocketUpgrade
     ws.on_upgrade(move |socket| bridge(socket, app, client_id, streams))
 }
 
-const BRIDGED_EVENTS: [&str; 9] = [
+const BRIDGED_EVENTS: [&str; 10] = [
     "session-started",
     "session-status",
     "pty-output",
@@ -944,6 +957,7 @@ const BRIDGED_EVENTS: [&str; 9] = [
     "chat-exit",
     "approval-request",
     "approval-closed",
+    "machines-changed",
 ];
 
 /// How far behind a client may fall before it is dropped. It reconnects and

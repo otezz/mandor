@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::menus::Dialog;
 use super::{App, Msg, Shown};
-use crate::sessions::Place;
+use crate::sessions::{Machine, Place};
 use crate::settings::{Line, Page, Prefs, Profile, Program, Section, parse_palette};
 use crate::start::Folder;
 use crate::theme::DEFAULT_THEME;
@@ -21,12 +21,15 @@ pub enum SettingsMsg {
     /// What was being added is there now.
     Added,
     Folder(Folder),
+    /// What checking the machine with this id found.
+    Checked(String, String),
 }
 
 /// What is asked before it is done.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Confirm {
     DeleteProfile(Profile),
+    RemoveMachine(Machine),
     Restart,
     Quit,
 }
@@ -108,7 +111,11 @@ impl App {
             }
             SettingsMsg::Profiles(profiles) => page.profiles = profiles,
             SettingsMsg::About { version, host } => (page.version, page.host) = (version, host),
-            SettingsMsg::Failed(why) => page.trouble = why,
+            SettingsMsg::Failed(why) => {
+                page.trouble = why;
+                page.saving = false;
+            }
+            SettingsMsg::Checked(id, found) => drop(page.checked.insert(id, found)),
             SettingsMsg::Added => page.stop_adding(),
             SettingsMsg::Folder(_) => {}
         }
@@ -279,6 +286,63 @@ impl App {
         });
     }
 
+    /// Opens the form for a new machine, or to change `m`.
+    pub fn edit_machine(&mut self, m: Option<&Machine>) {
+        let Some(page) = &mut self.settings else {
+            return;
+        };
+        page.stop_adding();
+        page.adding = true;
+        if let Some(m) = m {
+            page.machine = Some(m.id.clone());
+            page.machine_name = TextEdit::new(&m.name);
+            page.machine_url = TextEdit::new(&m.url);
+        }
+    }
+
+    pub fn save_machine(&mut self) {
+        let Some(page) = &mut self.settings else {
+            return;
+        };
+        let said = |line: &TextEdit| line.text.trim().to_owned();
+        let (name, url) = (said(&page.machine_name), said(&page.machine_url));
+        let token = Some(said(&page.machine_token)).filter(|t| !t.is_empty());
+        if page.saving {
+            return;
+        }
+        if name.is_empty() || url.is_empty() {
+            page.trouble = "It needs a name and an address.".into();
+            return;
+        }
+        page.trouble.clear();
+        let machine = json!({ "id": page.machine, "name": name, "url": url, "token": token });
+        page.saving = self.link.can_write();
+        self.act(&Place::default(), move |api, _| {
+            let saved = api.invoke("machine_save", json!({ "machine": machine }));
+            Ok(Some(Msg::Settings(match saved {
+                Ok(_) => SettingsMsg::Added,
+                Err(e) => SettingsMsg::Failed(format!("{e:#}")),
+            })))
+        });
+    }
+
+    pub fn check_machine(&mut self, id: &str) {
+        let id = id.to_owned();
+        if let Some(page) = &mut self.settings {
+            page.checked.insert(id.clone(), "Checking".into());
+        }
+        self.act(&Place::default(), move |api, _| {
+            let found = match api.invoke("machine_check", json!({ "id": id })) {
+                Ok(info) => {
+                    let word = |key: &str| info[key].as_str().unwrap_or("").to_owned();
+                    format!("Works: {} with Mandor {}", word("host"), word("version"))
+                }
+                Err(e) => format!("{e:#}"),
+            };
+            Ok(Some(Msg::Settings(SettingsMsg::Checked(id, found))))
+        });
+    }
+
     /// Reads the profiles again, here and in the sidebar.
     pub(super) fn reload_profiles(&mut self) {
         self.load(None);
@@ -293,6 +357,9 @@ impl App {
         };
         match what {
             Confirm::DeleteProfile(p) => self.delete_profile(p.id),
+            Confirm::RemoveMachine(m) => {
+                self.act_simply(&Place::default(), "machine_delete", json!({ "id": m.id }));
+            }
             Confirm::Restart => self.act_simply(&Place::default(), "restart_app", json!({})),
             Confirm::Quit => self.act_simply(&Place::default(), "quit_app", json!({})),
         }

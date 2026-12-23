@@ -6781,6 +6781,11 @@ if (!IS_REMOTE && !POPOUT && PROFILE_ID === null) {
     storage: localStorage,
   });
   listen("machine-link", ({ payload }) => machineSections.onLink(payload));
+  listen("machines-changed", async () => {
+    await loadMachines();
+    machineSections.setMachines(machines);
+    if (!settingsModal.hidden) renderSettingsMachines();
+  });
   listen("machine-event", ({ payload }) => {
     machineSections.onEvent(payload);
     onRemoteEvent(payload);

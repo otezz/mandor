@@ -161,6 +161,20 @@ pub fn text_field<S: 'static>(
     prefixed_field(ui, key, name, "", hint, value, field, submit)
 }
 
+/// A `text_field` for a password or a token: what is written shows as dots.
+pub fn secret_field<S: 'static>(
+    ui: &Ui,
+    key: &'static str,
+    name: &str,
+    hint: &str,
+    value: &TextEdit,
+    field: fn(&mut S) -> &mut TextEdit,
+    submit: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let input = line_input(ui, key, name, hint, value, field, submit).secure();
+    named(ui, key, name, field_box(ui, edge(ui, value)).child(input))
+}
+
 /// A `text_field` with words before what is written that stay there.
 #[allow(clippy::too_many_arguments)]
 pub fn prefixed_field<S: 'static>(
@@ -173,12 +187,33 @@ pub fn prefixed_field<S: 'static>(
     field: fn(&mut S) -> &mut TextEdit,
     submit: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let edge = if value.focused {
+    let input = line_input(ui, key, name, hint, value, field, submit);
+    let prefix = (!prefix.is_empty()).then(|| {
+        let words = text(prefix).font(ui.body()).color(ui.c.quiet);
+        words.key("prefix").max_w(160.0).truncate()
+    });
+    let around = field_box(ui, edge(ui, value)).children(prefix).child(input);
+    named(ui, key, name, around)
+}
+
+fn edge(ui: &Ui, value: &TextEdit) -> rune::Color {
+    if value.focused {
         ui.c.text.alpha(0.3)
     } else {
         ui.c.line
-    };
-    let input = text_input(value, ui.body())
+    }
+}
+
+fn line_input<S: 'static>(
+    ui: &Ui,
+    key: &'static str,
+    name: &str,
+    hint: &str,
+    value: &TextEdit,
+    field: fn(&mut S) -> &mut TextEdit,
+    submit: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    text_input(value, ui.body())
         .key(key)
         .single_line()
         .grow(1.0)
@@ -188,13 +223,7 @@ pub fn prefixed_field<S: 'static>(
         .label(name)
         .select_all_on_focus(true)
         .on_edit(field)
-        .on_submit(submit);
-    let prefix = (!prefix.is_empty()).then(|| {
-        let words = text(prefix).font(ui.body()).color(ui.c.quiet);
-        words.key("prefix").max_w(160.0).truncate()
-    });
-    let around = field_box(ui, edge).children(prefix).child(input);
-    named(ui, key, name, around)
+        .on_submit(submit)
 }
 
 fn field_box(ui: &Ui, edge: rune::Color) -> El {

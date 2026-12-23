@@ -75,6 +75,14 @@ const SCENES: &[Scene] = &[
         replace(a, demo::settings(Section::Appearance));
         a.menu = Some(Menu::Theme);
     }),
+    ("settings-machines", |a| {
+        replace(a, demo::settings(Section::Machines));
+    }),
+    ("settings-machine", |a| {
+        replace(a, demo::settings(Section::Machines));
+        let first = a.machines.as_ref().and_then(|m| m.first().cloned());
+        a.edit_machine(first.as_ref());
+    }),
     ("settings-groups", |a| {
         replace(a, demo::settings(Section::Groups));
     }),

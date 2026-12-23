@@ -40,6 +40,7 @@ pub fn view(app: &App, ui: &Ui, page: &Page, beside_sidebar: bool) -> El {
         Section::Notifications => notifications(app, ui),
         Section::Groups => groups(app, ui),
         Section::Profiles => profiles(ui, page),
+        Section::Machines => machines(app, ui, page),
         Section::About => about(app, ui, page),
     };
     main_panel(ui, beside_sidebar)
@@ -253,7 +254,7 @@ fn adding(
 fn sessions(app: &App, ui: &Ui) -> Vec<El> {
     let folder = app.prefs.string("defaultCwd").to_owned();
     let shown = match folder.as_str() {
-        "" => "None: new sessions start where the last one did.".into(),
+        "" => "None: you choose one for each session.".into(),
         folder => short_path(folder),
     };
     let from = Some(folder.clone()).filter(|f| !f.is_empty());
@@ -438,6 +439,96 @@ fn profiles(ui: &Ui, page: &Page) -> Vec<El> {
     rows
 }
 
+fn machines(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
+    let about = "Other computers running Mandor with remote access on. Their sessions show in the \
+                 sidebar, and sessions here can work with sessions there.";
+    let Some(all) = &app.machines else {
+        let old = "The Mandor that is running is too old for this. Update it first.";
+        return vec![setting_row(ui, "Machines", old, nothing())];
+    };
+    let add = act(ui, "add-machine", "Add", |a| a.edit_machine(None));
+    let mut rows = vec![setting_row(ui, "Machines", about, add)];
+    if page.adding {
+        rows.push(machine_form(ui, page));
+    }
+    for m in all {
+        let (edited, removed, id) = (m.clone(), m.clone(), m.id.clone());
+        let buttons = [
+            act(ui, &format!("check-machine-{id}"), "Check", move |a| {
+                a.check_machine(&id);
+            }),
+            act(ui, &format!("edit-machine-{}", m.id), "Edit", move |a| {
+                a.edit_machine(Some(&edited));
+            }),
+            act(
+                ui,
+                &format!("remove-machine-{}", m.id),
+                "Remove",
+                move |a| {
+                    let what = Confirm::RemoveMachine(removed.clone());
+                    a.dialog = Some(Dialog::Confirm(what));
+                },
+            ),
+        ];
+        let about = page.checked.get(&m.id).unwrap_or(&m.url);
+        rows.push(setting_row(ui, &m.name, about, picker_row(ui, buttons)));
+    }
+    let own = format!(
+        "This one calls itself {}. Give it that name on the others, so their sessions can answer.",
+        page.host
+    );
+    rows.push(setting_row(ui, "This computer", &own, nothing()));
+    rows
+}
+
+fn machine_form(ui: &Ui, page: &Page) -> El {
+    let save = |a: &mut App, _: &mut Tx| a.save_machine();
+    let token = if page.machine.is_some() {
+        "Leave empty to keep the saved one"
+    } else {
+        "From Remote access in its settings"
+    };
+    let fields = [
+        text_field(
+            ui,
+            "machine-name",
+            "Name",
+            "Studio",
+            &page.machine_name,
+            |a: &mut App| a.settings_line(Line::MachineName),
+            save,
+        ),
+        text_field(
+            ui,
+            "machine-url",
+            "Address",
+            "https://studio.your-tailnet.ts.net",
+            &page.machine_url,
+            |a: &mut App| a.settings_line(Line::MachineUrl),
+            save,
+        ),
+        secret_field(
+            ui,
+            "machine-token",
+            "Access token",
+            token,
+            &page.machine_token,
+            |a: &mut App| a.settings_line(Line::MachineToken),
+            save,
+        ),
+        dialog_text(
+            ui,
+            "Use an address only you can reach. The token gives full control of that computer.",
+        ),
+    ];
+    let label = match (page.saving, page.machine.is_some()) {
+        (true, _) => "Checking",
+        (_, true) => "Save",
+        (_, false) => "Add machine",
+    };
+    adding(ui, page, fields, label, App::save_machine)
+}
+
 fn about(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
     let ask = |key: &str, label: &str, what: Confirm| {
         act(ui, key, label, move |a| {
@@ -465,8 +556,8 @@ fn about(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
         ),
         setting_row(
             ui,
-            "Remote access and machines",
-            "Set these up in Mandor's own window: they hold access tokens, so they can't be changed from outside.",
+            "Remote access",
+            "Set it up in Mandor's own window: this window comes in through it.",
             nothing(),
         ),
     ]
@@ -596,6 +687,11 @@ pub fn confirm_dialog(app: &App, ui: &Ui, what: &Confirm) -> El {
             format!("Delete {}?", p.name),
             "Its login, settings and conversations are deleted for good.".into(),
             "Delete",
+        ),
+        Confirm::RemoveMachine(m) => (
+            format!("Remove {}?", m.name),
+            "Its sessions go from the sidebar. They keep running there.".into(),
+            "Remove",
         ),
         Confirm::Restart => (
             "Restart Mandor?".into(),

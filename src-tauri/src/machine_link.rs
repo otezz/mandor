@@ -121,6 +121,15 @@ impl Links {
         self.sync(app);
     }
 
+    /// Connects to `id` anew, if someone watches it: its address or token changed.
+    pub fn renew(&self, app: &AppHandle, id: &str) {
+        if let Some(link) = self.links.lock().unwrap().remove(id) {
+            link.task.abort();
+        }
+        self.audience.lock().unwrap().states.remove(id);
+        self.sync(app);
+    }
+
     fn window(&self, change: impl FnOnce(&mut Viewer)) {
         change(
             self.audience

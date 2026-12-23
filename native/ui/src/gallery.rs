@@ -605,6 +605,15 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
                     )
                 }),
             ),
+            secret_field(
+                ui,
+                "gallery-secret",
+                "Access token",
+                "From its settings",
+                &app.start.query,
+                App::start_query,
+                |_: &mut App, _| {},
+            ),
             prefixed_field(
                 ui,
                 "gallery-prefixed",

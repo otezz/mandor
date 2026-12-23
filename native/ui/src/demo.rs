@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use crate::app::{App, Approval, Dialog, Shown, Worktree};
 use crate::chat::ChatModel;
 use crate::conversation::{Conversation, Location};
-use crate::sessions::{Group, Heading, Place, Section, Session, SessionList, SessionRef};
+use crate::sessions::{Group, Heading, Machine, Place, Section, Session, SessionList, SessionRef};
 use crate::settings::{self, Profile, Program};
 use crate::start::{Earlier, Folder};
 use crate::terminal::Terminal;
@@ -526,6 +526,23 @@ pub fn settings(section: settings::Section) -> App {
     }];
     page.version = "0.11.0".into();
     page.host = "desk".into();
+    page.checked = [(
+        "studio".into(),
+        "Works: studio-mac with Mandor 0.11.0".into(),
+    )]
+    .into();
+    app.machines = Some(vec![
+        Machine {
+            id: "studio".into(),
+            name: "Studio Mac".into(),
+            url: "https://studio.example.ts.net".into(),
+        },
+        Machine {
+            id: "attic".into(),
+            name: "Attic".into(),
+            url: "http://attic:7420".into(),
+        },
+    ]);
     app
 }
 

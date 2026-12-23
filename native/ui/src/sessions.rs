@@ -172,6 +172,7 @@ pub struct Heading {
 pub struct Machine {
     pub id: String,
     pub name: String,
+    pub url: String,
 }
 
 /// Keeps one section or more per machine, in the machines' order, after this computer's.
@@ -870,6 +871,7 @@ mod tests {
         let machine = |id: &str, name: &str| Machine {
             id: id.into(),
             name: name.into(),
+            ..Machine::default()
         };
         let work = |ids| (Some("w".to_owned()), "Work".to_owned(), list(ids));
         let default = |ids| (None, String::new(), list(ids));

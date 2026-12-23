@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 // A forwarded tool call: resuming a session there waits up to 15 s for it to load.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -354,7 +354,13 @@ fn update_host(id: &str, host: &str) {
     }
 }
 
-// --- commands (desktop window only; webserver.rs doesn't expose them) ---
+/// Tells every window and client, and connects anew with what was changed.
+fn changed(app: &AppHandle, id: &str) {
+    app.state::<crate::machine_link::Links>().renew(app, id);
+    let _ = app.emit("machines-changed", json!({}));
+}
+
+// --- commands ---
 
 #[tauri::command]
 pub fn machines_list() -> Vec<MachineView> {
@@ -363,18 +369,44 @@ pub fn machines_list() -> Vec<MachineView> {
 
 /// Saves a machine only once it answers with this address and token.
 #[tauri::command]
-pub async fn machine_save(machine: MachineInput) -> Result<MachineView, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+pub async fn machine_save(app: AppHandle, machine: MachineInput) -> Result<MachineView, String> {
+    let saved = tauri::async_runtime::spawn_blocking(move || {
         let mut machines = load();
         let m = checked_input(&mut machines, machine, |m| {
             let info = call(m, "app_info", &json!({}), CHECK_TIMEOUT)?;
             Ok(info["host"].as_str().map(str::to_string))
         })?;
         save(&machines)?;
-        Ok(MachineView::from(&m))
+        Ok::<_, String>(MachineView::from(&m))
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    changed(&app, &saved.id);
+    Ok(saved)
+}
+
+/// `machine_save` for a client of the remote API. A saved token only goes to
+/// the address it was given for, so a client that never had it can't learn it
+/// by pointing the machine at itself.
+pub async fn machine_save_from_client(
+    app: AppHandle,
+    machine: MachineInput,
+) -> Result<MachineView, String> {
+    needs_token(&load(), &machine)?;
+    machine_save(app, machine).await
+}
+
+fn needs_token(machines: &[Machine], input: &MachineInput) -> Result<(), String> {
+    let saved = machines
+        .iter()
+        .find(|m| Some(&m.id) == input.id.as_ref() && !m.token.is_empty());
+    let Some(saved) = saved else { return Ok(()) };
+    let (url, url_token) = normalize_url(&input.url)?;
+    let given = input.token.as_ref().is_some_and(|t| !t.trim().is_empty());
+    if url == saved.url || given || url_token.is_some() {
+        return Ok(());
+    }
+    Err("a new address needs the access token again".into())
 }
 
 /// `apply_input`, kept only when `check` reaches the result; records the
@@ -405,6 +437,7 @@ pub fn machine_delete(app: AppHandle, id: String) -> Result<(), String> {
     if let Some(w) = app.get_webview_window(&window_label(&id)) {
         let _ = w.close();
     }
+    changed(&app, &id);
     Ok(())
 }
 
@@ -553,6 +586,20 @@ mod tests {
         assert_eq!(ms[0].host.as_deref(), Some("office-pc"));
         apply_input(&mut ms, input(Some(&id), "pc", "http://pc2:7420", None)).unwrap();
         assert_eq!(ms[0].host, None);
+    }
+
+    #[test]
+    fn a_client_cant_send_a_saved_token_to_another_address() {
+        let mut ms = Vec::new();
+        let new = input(None, "M2", "http://m2:7420", Some("t1"));
+        assert!(needs_token(&ms, &new).is_ok());
+        let id = apply_input(&mut ms, new).unwrap().id;
+        let edit = |url, token| needs_token(&ms, &input(Some(&id), "Studio", url, token));
+        assert!(edit("http://m2:7420/", None).is_ok());
+        assert!(edit("http://other:7420", None).is_err());
+        assert!(edit("https://m2:7420", Some(" ")).is_err());
+        assert!(edit("http://other:7420", Some("t2")).is_ok());
+        assert!(edit("http://other:7420/?token=t2", None).is_ok());
     }
 
     #[test]

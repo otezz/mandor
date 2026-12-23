@@ -207,8 +207,8 @@ pub struct App {
     pub dropping: Option<SessionRef>,
     /// Decodes pictures off the window's thread.
     pub pictures: Option<Rc<ImageCache>>,
-    /// The other computers set up on this one.
-    machines: Vec<String>,
+    /// The other computers set up on this one; `None` when this Mandor can't tell.
+    pub machines: Option<Vec<Machine>>,
     /// Why the list can't be read, instead of the usual footer.
     pub trouble: Option<String>,
     collapsed: HashSet<String>,
@@ -269,7 +269,7 @@ impl App {
             landing: None,
             dropping: None,
             pictures: None,
-            machines: Vec::new(),
+            machines: None,
             trouble: None,
             collapsed: HashSet::new(),
             themes: builtin(),
@@ -471,6 +471,10 @@ impl App {
             }
             "approval-request" if machine.is_none() => self.add_approvals(&json!([p])),
             "approval-closed" if machine.is_none() => self.drop_approval(p["id"].as_u64()),
+            "machines-changed" if machine.is_none() => {
+                self.load_machines();
+                false
+            }
             "machine-link" => self.set_link(p),
             "machine-event" if machine.is_none() => {
                 let (Some(from), Some(event)) = (p["machine"].as_str(), p["event"].as_str()) else {
@@ -485,9 +489,14 @@ impl App {
     fn set_machines(&mut self, list: Value) -> bool {
         let machines: Vec<Machine> = serde_json::from_value(list).unwrap_or_default();
         set_machines(&mut self.sections, &machines);
-        self.machines = machines.into_iter().map(|m| m.id).collect();
+        self.machines = Some(machines);
         self.show_streams();
         true
+    }
+
+    fn machine_ids(&self) -> Vec<String> {
+        let all = self.machines.iter().flatten();
+        all.map(|m| m.id.clone()).collect()
     }
 
     fn set_link(&mut self, p: &Value) -> bool {
@@ -667,12 +676,12 @@ impl App {
             let panes = self.panes().iter().filter(there);
             panes.map(|at| at.id.as_str()).collect()
         };
-        for m in &self.machines {
+        for m in self.machine_ids() {
             // A report is forgotten after a while, so none is needed on leaving.
-            let ids = shown_on(Some(m));
+            let ids = shown_on(Some(&m));
             if !ids.is_empty() {
                 let args = json!({ "clientId": api.client_id(), "ids": ids });
-                self.link.change_on(Some(m.clone()), "set_viewing", args);
+                self.link.change_on(Some(m), "set_viewing", args);
             }
         }
         let ids = shown_on(None);

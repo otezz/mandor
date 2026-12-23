@@ -137,3 +137,34 @@ fn every_section_fits_a_small_window() {
         assert!(rt.find("close-settings").is_some(), "{label}");
     }
 }
+
+#[test]
+fn a_machine_is_added_and_changed_in_the_same_form() {
+    let mut rt = at(Section::Machines);
+    click(&mut rt, "add-machine");
+    click(&mut rt, "add-it");
+    assert!(!rt.state.settings.as_ref().unwrap().trouble.is_empty());
+    write(&mut rt, "machine-token", "secret");
+    click(&mut rt, "edit-machine-attic");
+    let page = rt.state.settings.as_ref().unwrap();
+    assert_eq!(page.machine.as_deref(), Some("attic"));
+    assert_eq!(page.machine_url.text, "http://attic:7420");
+    assert_eq!(
+        page.machine_token.text, "",
+        "what was typed for another is gone"
+    );
+    assert!(page.trouble.is_empty());
+    click(&mut rt, "cancel-adding");
+    assert!(rt.find("machine-name").is_none());
+    click(&mut rt, "remove-machine-attic");
+    let dialog = &rt.state.dialog;
+    assert!(matches!(dialog, Some(Dialog::Confirm(Confirm::RemoveMachine(m))) if m.id == "attic"));
+}
+
+#[test]
+fn an_older_mandor_has_no_machines_to_set_up() {
+    let mut app = demo::settings(Section::Machines);
+    app.machines = None;
+    let rt = window(app, (1240.0, 900.0));
+    assert!(rt.find("add-machine").is_none());
+}

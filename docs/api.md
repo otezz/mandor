@@ -191,6 +191,9 @@ Another Mandor reaches this one through this API with this machine's token (set 
 A client of this Mandor can show those machines' sessions too, without knowing their addresses or tokens:
 
 - `machines_list`: `[{ id, name, url, host, hasToken }]`, the machines set up here.
+- `machine_save { machine: { id?, name, url, token? } }`: adds a machine, or changes the one with `id`, and returns it as in `machines_list`. It is saved only if it answers at `url` with `token`. Leave `token` out to keep the saved one; a new address needs it again. Never print the token: it gives full control of that machine.
+- `machine_delete { id }`.
+- `machine_check { id }`: `{ host, version }` if it can be reached, else an error that says why.
 - `machine_invoke { machine, command, args? }`: runs `command` of this API on machine `machine` (its `id`) and returns its result, or its error. Commands starting with `machine` are refused: a call goes one machine far.
 - `machine_resize { machine, id, cols, rows, claim? }`: `resize_pty` for a terminal session on machine `machine`, after `claim_control` when `claim` is true. Use it rather than `machine_invoke` with a `clientId` of your own: the size then goes when the connection to that machine does.
 
@@ -205,6 +208,7 @@ Each message replaces the last, and ends with the socket. Mandor answers with `{
 | Event | Payload | Meaning |
 | --- | --- | --- |
 | `machine-link` | `{ machine, connected, error }` | The machine came within reach or went out of it. Sent at once if already known. `error` says why, for a person. On `connected`, reload its `session_list`. |
+| `machines-changed` | `{}` | A machine was added, changed or removed: read `machines_list` again. Sent to every client. |
 | `machine-event` | `{ machine, event, payload }` | One of that machine's events (see Events). `chat-event` and `pty-output` only for the sessions in `show`. |
 
 ## Running without a window

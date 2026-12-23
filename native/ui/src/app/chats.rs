@@ -267,7 +267,7 @@ impl App {
         let away = away
             .iter()
             .filter_map(|at| Some((at.place.machine.as_deref()?, at.id.as_str())));
-        api.watch_machines(&self.machines, away);
+        api.watch_machines(&self.machine_ids(), away);
     }
 
     /// The socket is new: nothing was sent since the last one closed.
