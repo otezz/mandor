@@ -13,7 +13,7 @@ use std::borrow::Cow;
 
 use find::Marks;
 
-use rune::El;
+use rune::{El, Tx};
 
 use crate::app::{App, Menu, transcript_key};
 use crate::chat::Kind;
@@ -82,7 +82,15 @@ fn body(app: &App, ui: &Ui, at: &SessionRef) -> El {
     match &c.load {
         Load::Failed(why) => return note(ui, "This conversation can't be read", why),
         Load::Asked | Load::Reading if empty => return note(ui, "", "Opening"),
-        Load::Ready if empty => return note(ui, "Nothing here yet", "Say what Claude should do."),
+        Load::Ready if empty => {
+            let at = at.clone();
+            return note(ui, "Nothing here yet", "Say what Claude should do.").on_background_press(
+                move |a: &mut App, tx: &mut Tx| {
+                    a.focus_pane(&at);
+                    a.focus_main(tx);
+                },
+            );
+        }
         _ => {}
     }
     // Entries, then what claude is doing, then what waits for it.
@@ -98,6 +106,7 @@ fn body(app: &App, ui: &Ui, at: &SessionRef) -> El {
     let key = for_rows(move |app, i| row_key(app, &key_at, i));
     let build = move |app: &App, i| row(app, &ui, &row_at, i);
     transcript(&ui, transcript_key(at), rows, seen, key, build)
+        .on_selection_change(App::selection_changed)
         .on_at_bottom(move |a: &mut App, at_bottom| a.set_at_bottom(&end_at, at_bottom))
 }
 

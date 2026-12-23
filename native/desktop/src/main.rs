@@ -6,11 +6,14 @@
 use std::path::PathBuf;
 
 use mandor_ui::api::{Api, access};
-use mandor_ui::app::{App, From, Menu, Target};
+use mandor_ui::app::{App, Frame, From, Menu, Target};
 use mandor_ui::find::Find;
 use mandor_ui::settings::Section;
 use mandor_ui::{demo, gallery, style, views};
 use rune::{AppSpec, Cx, El, Titlebar};
+
+/// What the window remembers, in the folder of its own.
+const LOOK: &str = "window.json";
 
 type Scene = (&'static str, fn(&mut App));
 
@@ -171,7 +174,7 @@ fn load() -> App {
         }
     };
     if let Some(folder) = own_folder() {
-        app.remember_in(folder.join("window.json"));
+        app.remember_in(folder.join(LOOK));
     }
     app.fixed_theme = std::env::var("MANDOR_THEME").ok();
     app
@@ -179,7 +182,7 @@ fn load() -> App {
 
 fn main() {
     env_logger::init();
-    rune::App::new(AppSpec::<App> {
+    let window = rune::App::new(AppSpec::<App> {
         min_size: Some((360.0, 420.0)),
         scenes: SCENES,
         families: (style::SANS, style::MONO),
@@ -193,6 +196,13 @@ fn main() {
     .on_focus(App::focus_changed)
     .on_key_capture(App::shortcut)
     .on_popup_menu(App::open_text_menu)
-    .app_id("com.otezz.mandor-native")
+    .on_placement(App::placed)
+    .on_close(App::closing)
+    .app_id("com.otezz.mandor-native");
+    let kept = own_folder().and_then(|folder| Frame::kept_in(&folder.join(LOOK)));
+    match kept {
+        Some(place) => window.window_placement(place),
+        None => window,
+    }
     .run();
 }

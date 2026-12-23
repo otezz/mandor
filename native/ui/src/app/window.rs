@@ -1,14 +1,15 @@
 //! The window itself: its focus, its size of things, its shortcuts, and what it remembers.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use rune::{Key, KeyEvent, Tx};
+use rune::{Key, KeyEvent, SelectionChange, Tx, WindowPlacement};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{App, Msg, Target};
-use crate::sessions::{Filter, Place, SessionRef};
+use crate::sessions::{Filter, Place, SessionRef, find};
 
 const ZOOMS: [f32; 11] = [0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5];
 
@@ -23,6 +24,47 @@ pub struct Look {
     pub current: Option<SessionRef>,
     /// The groups and places folded in this window only.
     pub collapsed: HashSet<String>,
+    pub copy_on_select: bool,
+    pub frame: Option<Frame>,
+}
+
+/// The window's size and place, in pixels of the screen, `scale` of them to a point.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Frame {
+    pub position: (i32, i32),
+    pub size: (u32, u32),
+    pub scale: f64,
+    pub maximized: bool,
+    pub full_screen: bool,
+}
+
+impl Frame {
+    /// The one kept in `file`.
+    pub fn kept_in(file: &Path) -> Option<WindowPlacement> {
+        let look: Look = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+        let f = look.frame.filter(|f| f.size.0 > 0 && f.size.1 > 0)?;
+        Some(WindowPlacement {
+            position: f.position,
+            content_size: f.size,
+            scale: f.scale,
+            maximized: f.maximized,
+            full_screen: f.full_screen,
+            ..WindowPlacement::default()
+        })
+    }
+
+    /// Filling the screen it keeps the size and place it returns to.
+    fn after(self, before: Option<Self>) -> Self {
+        match before {
+            Some(before) if self.maximized || self.full_screen => Self {
+                maximized: self.maximized,
+                full_screen: self.full_screen,
+                ..before
+            },
+            _ => self,
+        }
+    }
 }
 
 impl Default for Look {
@@ -34,6 +76,8 @@ impl Default for Look {
             split: Vec::new(),
             current: None,
             collapsed: HashSet::new(),
+            copy_on_select: false,
+            frame: None,
         }
     }
 }
@@ -59,6 +103,14 @@ impl App {
             },
             current: self.current_before.clone().or(self.current.clone()),
             collapsed: self.collapsed.clone(),
+            copy_on_select: self.copy_on_select,
+            frame: match (self.frame, self.drawn.get()) {
+                (Some(frame), _) => Some(frame),
+                (None, Some(drawn)) => {
+                    Some(drawn.after(self.kept.as_ref().and_then(|(_, look)| look.frame)))
+                }
+                (None, None) => self.kept.as_ref().and_then(|(_, look)| look.frame),
+            },
         }
     }
 
@@ -74,7 +126,70 @@ impl App {
         self.split_before = kept.split;
         self.current_before = kept.current;
         self.collapsed = kept.collapsed;
-        self.kept = Some((file, self.look()));
+        self.copy_on_select = kept.copy_on_select;
+        let frame = kept.frame;
+        self.kept = Some((
+            file,
+            Look {
+                frame,
+                ..self.look()
+            },
+        ));
+    }
+
+    /// The window was moved or changed its size.
+    pub fn placed(&mut self, now: WindowPlacement, tx: &mut Tx) -> bool {
+        if !now.minimized {
+            let frame = Frame {
+                position: now.position,
+                size: now.content_size,
+                scale: now.scale,
+                maximized: now.maximized,
+                full_screen: now.full_screen,
+            };
+            let kept = self.kept.as_ref().and_then(|(_, look)| look.frame);
+            self.frame = Some(frame.after(self.frame.or(kept)));
+            tx.wake_after(Duration::from_secs(1));
+        }
+        false
+    }
+
+    /// Wayland says nothing about a window's place, but its size shows when it is drawn.
+    pub fn saw_window(&self, (w, h): (f32, f32), maximized: bool) {
+        self.drawn.set(Some(Frame {
+            size: (w.round() as u32, h.round() as u32),
+            scale: 1.0,
+            maximized,
+            ..Frame::default()
+        }));
+    }
+
+    /// The window goes away.
+    pub fn closing(&mut self, _: &mut Tx) {
+        self.keep_look();
+    }
+
+    /// Has the system name the window after its session.
+    pub(super) fn name_window(&mut self, tx: &mut Tx) {
+        let session = self.current.as_ref().filter(|_| !self.on_page());
+        let session = session.and_then(|at| find(&self.sections, at));
+        let title = session.map_or("Mandor".into(), |(_, s)| format!("{} - Mandor", s.title()));
+        if title != self.title {
+            tx.set_title(title.as_str());
+            self.title = title;
+        }
+    }
+
+    /// Copies what was selected in a conversation, if that is wanted.
+    pub fn selection_changed(&mut self, change: &SelectionChange, tx: &mut Tx) {
+        tx.live_only();
+        if !self.copy_on_select || change.dragging() {
+            return;
+        }
+        let words = change.selection().map_or("", |s| s.text.as_str());
+        if !words.is_empty() {
+            tx.copy(words);
+        }
     }
 
     pub(super) fn keep_look(&mut self) {
@@ -183,6 +298,27 @@ mod tests {
     }
 
     #[test]
+    fn a_window_filling_the_screen_keeps_the_size_it_returns_to() {
+        let normal = Frame {
+            position: (40, 30),
+            size: (900, 700),
+            scale: 2.0,
+            ..Frame::default()
+        };
+        let full = Frame {
+            size: (3840, 2160),
+            scale: 2.0,
+            maximized: true,
+            ..Frame::default()
+        };
+        let kept = full.after(Some(normal));
+        assert_eq!((kept.size, kept.position), (normal.size, normal.position));
+        assert!(kept.maximized);
+        assert!(!normal.after(Some(kept)).maximized);
+        assert_eq!(full.after(None), full);
+    }
+
+    #[test]
     fn the_look_is_there_the_next_time() {
         let file =
             std::env::temp_dir().join(format!("mandor-look-{}/look.json", std::process::id()));
@@ -194,7 +330,11 @@ mod tests {
         app.split = vec![crate::demo::here("stream"), crate::demo::here("titles")];
         app.current = Some(crate::demo::here("titles"));
         app.toggle_place("studio/");
+        app.copy_on_select = true;
+        app.saw_window((900.0, 700.0), false);
         app.keep_look();
+        let frame = Frame::kept_in(&file).unwrap();
+        assert_eq!((frame.content_size, frame.maximized), ((900, 700), false));
         let mut next = App::new(None);
         next.remember_in(file.clone());
         assert_eq!(next.look(), app.look());

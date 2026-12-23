@@ -291,7 +291,14 @@ pub fn terminal(app: &App, cx: &mut Cx<App>) -> El {
         .child(part(
             ui,
             "A passing word",
-            col().h(60.0).child(toast(ui, "Copied 24 characters")),
+            col()
+                .h(60.0)
+                .child(toast(ui, "Copied 24 characters", false)),
+        ))
+        .child(part(
+            ui,
+            "When something went wrong",
+            col().h(60.0).child(toast(ui, "The folder is gone", true)),
         ));
     let screens = col()
         .gap(space::S5)
@@ -407,6 +414,13 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
             event_line(ui, "Conversation compacted", false),
         ))
         .child(one("Trouble", event_line(ui, "Error: no network", true)))
+        .child(one(
+            "Event to follow",
+            event_with(
+                event_line(ui, "Remote control on: https://claude.ai/code", false),
+                link_button(ui, "Open"),
+            ),
+        ))
         .child(one("Picture", {
             let checks = [255, 90, 90, 255, 90, 160, 255, 255].repeat(2);
             picture(&rune::Pixels::from_rgba(2, 2, checks)).h(48.0)
@@ -481,7 +495,14 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                         .child(field("Message Claude"))
                         .child(foot(false, true)),
                 )
-                .child(path_line(ui, "~/code/lumen on main", "This computer")),
+                .child(path_line(
+                    path_text(ui, "~/code/lumen on main"),
+                    [
+                        line_fact(ui, "Week 91%, resets Dec 26, 09:00", true),
+                        line_fact(ui, "MCP 3/3", false),
+                        line_fact(ui, "This computer", false),
+                    ],
+                )),
         ))
         .child(one(
             "Asking",

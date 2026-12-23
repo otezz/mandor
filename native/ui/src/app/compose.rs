@@ -6,7 +6,7 @@ use rune::{ClipboardContent, Tx};
 
 use super::{App, Msg};
 use crate::chat::info::{Command, slash_word};
-use crate::conversation::Attachment;
+use crate::conversation::{Attachment, Conversation};
 use crate::pictures::{is_picture, prepare};
 use crate::sessions::SessionRef;
 
@@ -115,7 +115,12 @@ impl App {
         match key {
             "x" if !cuts => self.chats.chord = Some(clock),
             "s" if begun.is_some_and(|at| clock - at < CHORD) => {
-                self.send_now(None);
+                let waits = |c: &Conversation| !c.model.queued.is_empty();
+                if self.conversation().is_some_and(waits) {
+                    self.send_now(None);
+                } else {
+                    self.say("Nothing is waiting to be sent".into());
+                }
                 return true;
             }
             _ => {}

@@ -170,7 +170,7 @@ impl App {
         if let Some(url) = self.to_open.take()
             && tx.open_url(&url).is_err()
         {
-            self.say("The page can't be opened".into());
+            self.say_trouble("The page can't be opened".into());
         }
     }
 }

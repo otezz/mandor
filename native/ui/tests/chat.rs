@@ -85,7 +85,7 @@ fn code_is_copied_with_its_button() {
     click(&mut rt, "copy-code");
     let copied = board.text().expect("something was copied");
     assert!(copied.starts_with("const QUIET_MS"), "{copied:?}");
-    assert_eq!(rt.state.said(), Some("Copied"));
+    assert_eq!(rt.state.said().unwrap().words, "Copied");
 }
 
 #[test]
@@ -225,4 +225,33 @@ fn the_box_keeps_the_keyboard() {
     rt.frame(0.02);
     press(&mut rt, Key::Text("b".into()));
     assert_eq!(typed(&rt), "b");
+}
+
+#[test]
+fn what_runs_out_is_under_the_box() {
+    let mut rt = window(demo::servers());
+    click(&mut rt, "limit-0");
+    assert!(rt.state.menu == Some(Menu::Usage));
+    press(&mut rt, Key::Escape);
+    click(&mut rt, "servers");
+    assert!(rt.find("search-servers").is_some());
+}
+
+#[test]
+fn the_folder_is_copied_whole() {
+    let mut rt = window(demo::app());
+    let folder = rt.state.folder_of(&demo::here("stream")).to_owned();
+    assert!(folder.starts_with('/'), "{folder}");
+    click(&mut rt, "copy-folder");
+    assert_eq!(rt.state.said().unwrap().words, "Copied");
+}
+
+#[test]
+fn a_press_on_an_empty_conversation_goes_to_the_box() {
+    let mut app = demo::app();
+    app.conversation_mut().unwrap().model.entries.clear();
+    let mut rt = window(app);
+    click(&mut rt, "note");
+    press(&mut rt, Key::Text("hi".into()));
+    assert_eq!(typed(&rt), "hi");
 }

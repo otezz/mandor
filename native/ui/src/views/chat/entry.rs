@@ -170,7 +170,17 @@ fn kind(
             let pairs = pairs.iter().map(|(q, a)| (q.as_str(), a.as_str()));
             m.on(ui, answers_card(ui, pairs), "answers", &[])
         }
-        Kind::Note { text, error } => m.on(ui, event_line(ui, text, *error), "note", &[]),
+        Kind::Note { text, error } => {
+            let line = m.on(ui, event_line(ui, text, *error), "note", &[]);
+            let Some(url) = text::web_address(text) else {
+                return line;
+            };
+            let url = url.to_owned();
+            let open = link_button(ui, "Open")
+                .key("open-link")
+                .on_press(move |a: &mut App, tx: &mut Tx| a.open_url(&url, tx));
+            event_with(line, open)
+        }
     }
 }
 

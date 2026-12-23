@@ -626,6 +626,16 @@ pub fn event_line(ui: &Ui, words: &str, error: bool) -> El {
         .selectable(true)
 }
 
+/// An `event_line` with something to press at its end.
+pub fn event_with(line: El, action: El) -> El {
+    col()
+        .w_full()
+        .items_start()
+        .gap(space::S1)
+        .child(line)
+        .child(action)
+}
+
 /// Parts of one entry, one under the other.
 pub fn stack(parts: impl IntoIterator<Item = El>) -> El {
     col().w_full().children(parts)

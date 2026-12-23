@@ -13,9 +13,10 @@ pub(crate) use chat::hits;
 use rune::{Cx, El, Tx};
 
 use crate::app::{App, Confirm, Dialog, Menu, Shown};
-use crate::components::icons::{PANEL, PEN};
+use crate::components::icons::{CLOSE, PANEL, PEN};
 use crate::components::{
-    attention_bell, banner, icon_button, keyboard, link_button, panes, screen, title_bar, toast,
+    attention_bell, banner, icon_button, keyboard, link_button, mini_button, panes, screen,
+    title_bar, toast,
 };
 use crate::sessions::{Place, attention, needs_you};
 use crate::style::Ui;
@@ -24,6 +25,7 @@ use crate::style::Ui;
 const LOST: &str = "Can't reach Mandor. What you see may be out of date; trying again.";
 
 pub fn root(app: &App, cx: &mut Cx<App>) -> El {
+    app.saw_window(cx.window_size(), cx.is_maximized());
     cx.zoom(app.zoom);
     let ui = app.ui(cx.window_size().0);
     keyboard(&ui, cx);
@@ -51,7 +53,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         .children(start::folders(app, &ui))
         .children(start::open_menu(app, &ui))
         .children(menus::text_menu(app, &ui))
-        .children(app.said().map(|words| toast(&ui, words)))
+        .children(app.said().map(|said| toast(&ui, &said.words, said.error)))
 }
 
 /// What stays in reach whether or not the sidebar is there.
@@ -76,12 +78,17 @@ fn window_buttons(app: &App, ui: &Ui) -> Vec<El> {
         .on_press(|a: &mut App, tx: &mut Tx| {
             a.new_session(Place::default(), None, tx);
         });
-    let update = app.update.then(|| {
+    let update = (app.update && !app.update_later).then(|| {
         link_button(ui, "Restart to update")
             .key("update")
             .on_press(|a: &mut App| a.dialog = Some(Dialog::Confirm(Confirm::Restart)))
     });
-    [Some(toggle), (!open).then_some(new), bell, update]
+    let later = update.is_some().then(|| {
+        mini_button(ui, &CLOSE, "Not now")
+            .key("update-later")
+            .on_press(|a: &mut App| a.update_later = true)
+    });
+    [Some(toggle), (!open).then_some(new), bell, update, later]
         .into_iter()
         .flatten()
         .collect()

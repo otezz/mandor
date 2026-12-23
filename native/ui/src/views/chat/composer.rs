@@ -10,6 +10,7 @@ use crate::components::*;
 use crate::conversation::{Conversation, Draft, Reply};
 use crate::sessions::SessionRef;
 use crate::style::Ui;
+use crate::views::chat::servers::{limit_facts, servers_fact};
 
 fn box_key(at: &SessionRef) -> String {
     format!("box-{}", at.id)
@@ -75,9 +76,39 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
         dock = dock.child(above_box(ui, jump));
     }
     if !ui.narrow {
-        dock = dock.child(path_line(ui, &app.place_path(at), &app.place_name(at)));
+        dock = dock.child(under_box(app, ui, c, at, current));
     }
     dock
+}
+
+/// Where the session works, and what is good to know before it runs out or fails.
+fn under_box(app: &App, ui: &Ui, c: &Conversation, at: &SessionRef, current: bool) -> El {
+    let folder = app.folder_of(at).to_owned();
+    let path = path_text(ui, &app.place_path(at))
+        .key("copy-folder")
+        .label("Copy the folder's path")
+        .on_press(move |a: &mut App, tx: &mut Tx| a.copy(&folder, tx));
+    let opens = |fact: El, key: &str, open: fn(&mut App)| match current {
+        true => fact.role("button").key(key.to_owned()).on_press(open),
+        false => fact,
+    };
+    let brief = app.panes().len() > 1;
+    let limits = limit_facts(&c.model.info, app.now_ms(), brief).into_iter();
+    let limits = limits.enumerate().map(|(i, (words, near))| {
+        let fact = line_fact(ui, &words, near);
+        opens(fact, &format!("limit-{i}"), App::open_usage)
+    });
+    let servers = servers_fact(&c.model.info).map(|(words, failed)| {
+        let fact = line_fact(ui, &words, failed);
+        let help = if failed {
+            "A server failed"
+        } else {
+            "MCP servers"
+        };
+        opens(fact.help(help), "servers", App::open_servers)
+    });
+    let place = line_fact(ui, &app.place_name(at), false);
+    path_line(path, limits.chain(servers).chain([place]))
 }
 
 /// Keys the box handles before the text does.

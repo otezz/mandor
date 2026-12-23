@@ -14,6 +14,7 @@ mod terminals;
 mod viewer;
 mod window;
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -53,12 +54,22 @@ use start::StartMsg;
 pub use start::{EARLIER, START_NAME};
 pub use terminals::TERMINAL;
 use terminals::{TerminalMsg, Terminals};
+pub use window::Frame;
 use window::Look;
 
 /// Ages are in minutes.
 const AGE_TICK: Duration = Duration::from_secs(60);
-/// How long a passing word stays, in seconds.
+/// How long a passing word stays, in seconds, and one about something that went wrong.
 const SAID: f64 = 4.0;
+const SAID_ERROR: f64 = 9.0;
+
+/// A passing word for the user.
+pub struct Said {
+    pub words: String,
+    pub error: bool,
+    /// When it goes; `None` until the next poll.
+    until: Option<f64>,
+}
 
 const UNREACHABLE: &str = "Can't reach Mandor";
 
@@ -80,6 +91,8 @@ pub enum Msg {
     Terminal(SessionRef, TerminalMsg),
     /// A passing word for the user.
     Say(String),
+    /// What the user asked for went wrong.
+    Trouble(String),
     /// To close a session, once it is known whether it has a worktree.
     AskClose(SessionRef, Option<Worktree>),
     /// A folder looked into, for a group to collect sessions from.
@@ -232,8 +245,15 @@ pub struct App {
     loading: HashMap<Option<String>, bool>,
     next_tick: f64,
     next_second: f64,
-    /// The passing word, and when it goes; `None` until the next poll.
-    said: Option<(String, Option<f64>)>,
+    said: Option<Said>,
+    /// What is selected in a conversation is copied at once.
+    pub copy_on_select: bool,
+    /// The user has put the update off.
+    pub update_later: bool,
+    frame: Option<Frame>,
+    /// The window as last drawn, for where the system doesn't tell its place.
+    drawn: Cell<Option<Frame>>,
+    title: String,
     /// For the clipboard, at the next poll.
     to_copy: Option<String>,
     /// The session on screen takes the keyboard at the next poll.
@@ -292,6 +312,11 @@ impl App {
             next_tick: 0.0,
             next_second: 0.0,
             said: None,
+            copy_on_select: false,
+            update_later: false,
+            frame: None,
+            drawn: Cell::new(None),
+            title: String::new(),
             to_copy: None,
             focus_soon: false,
             to_open: None,
@@ -322,6 +347,7 @@ impl App {
             if clock >= self.next_tick {
                 self.next_tick = clock + AGE_TICK.as_secs_f64();
                 self.report_viewing();
+                self.look_for_update();
                 changed = true;
             }
             tx.wake_after(Duration::from_secs_f64(self.next_tick - clock));
@@ -331,6 +357,7 @@ impl App {
             self.fetch_shown();
         }
         self.keep_look();
+        self.name_window(tx);
         self.open_pages(tx);
         if let Some(left) = self.watch_login(clock) {
             tx.wake_after(Duration::from_secs_f64(left));
@@ -342,8 +369,9 @@ impl App {
         if std::mem::take(&mut self.focus_soon) {
             self.focus_main(tx);
         }
-        if let Some((_, until)) = &mut self.said {
-            let left = *until.get_or_insert(clock + SAID) - clock;
+        if let Some(said) = &mut self.said {
+            let stays = if said.error { SAID_ERROR } else { SAID };
+            let left = *said.until.get_or_insert(clock + stays) - clock;
             if left > 0.0 {
                 tx.wake_after(Duration::from_secs_f64(left));
             } else {
@@ -375,11 +403,22 @@ impl App {
 
     /// Shows a passing word.
     fn say(&mut self, words: String) {
-        self.said = Some((words, None));
+        self.said = Some(Said {
+            words,
+            error: false,
+            until: None,
+        });
     }
 
-    pub fn said(&self) -> Option<&str> {
-        self.said.as_ref().map(|(words, _)| words.as_str())
+    fn say_trouble(&mut self, words: String) {
+        self.say(words);
+        if let Some(said) = &mut self.said {
+            said.error = true;
+        }
+    }
+
+    pub fn said(&self) -> Option<&Said> {
+        self.said.as_ref()
     }
 
     pub fn can_write(&self) -> bool {
@@ -431,6 +470,10 @@ impl App {
             Msg::Terminal(at, msg) => self.terminal_msg(&at, msg),
             Msg::Say(words) => {
                 self.say(words);
+                true
+            }
+            Msg::Trouble(words) => {
+                self.say_trouble(words);
                 true
             }
             Msg::AskClose(at, worktree) => self.answer_close(at, worktree),

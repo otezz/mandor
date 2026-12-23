@@ -125,7 +125,7 @@ impl App {
     /// Changes a setting here at once, and for every client.
     pub fn set_pref(&mut self, key: &str, value: Value) {
         if !self.can_write() && self.link.api.is_some() {
-            self.say("This window only looks, it changes nothing".into());
+            self.say_trouble("This window only looks, it changes nothing".into());
             return;
         }
         self.prefs.set(key, value.clone());

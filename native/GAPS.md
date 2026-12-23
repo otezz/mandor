@@ -28,10 +28,10 @@ misses it.
       own window, so nothing rings when Mandor runs without one. The settings
       also lack choosing a sound file, going back to the default and trying it
       out (`settings.rs`). Rune has an audio crate; not tried yet.
-- [ ] **5. MCP servers always visible.** Web: "connected/total" in the footer,
+- [x] **5. MCP servers always visible.** Web: "connected/total" in the footer,
       coloured when one failed. Native: only in the usage menu or `/mcp`, so a
       failed server goes unnoticed.
-- [ ] **6. The 5-hour and weekly limits always visible,** with the time they
+- [x] **6. The 5-hour and weekly limits always visible,** with the time they
       reset. Native: behind a press on the usage ring.
 
 ### Getting to a session
@@ -83,9 +83,9 @@ misses it.
 
 ## B. Smaller
 
-- [ ] **25. Press the folder line to copy the path**
+- [x] **25. Press the folder line to copy the path**
       (`components/composer.rs`, `path_line`).
-- [ ] **26. Copy on select** in the chat (a setting).
+- [x] **26. Copy on select** in the chat (a setting).
 - [ ] **27. Editor and terminal as one-press buttons** in the title bar, with a
       choice of program and its icon. Native: menu items.
 - [ ] **28. New session page:** remove a recent folder (needs an API command),
@@ -98,20 +98,20 @@ misses it.
 - [ ] **31. Clear a group's folder.** Native can only change it. The group list
       in Settings also lacks the folder and Delete.
 - [ ] **32. Profiles:** rename one, and open a new one after adding it.
-- [ ] **33. "Restart to update"** can be dismissed, and is checked every minute.
+- [x] **33. "Restart to update"** can be dismissed, and is checked every minute.
       Native checks only on focus and on connecting.
 - [ ] **34. Incognito session's menu:** rename, editor, terminal, remote
       control, restart, YOLO, mute, move to group, copy id.
-- [ ] **35. Small signs in the chat:** "Remote control on" as a link, a
+- [x] **35. Small signs in the chat:** "Remote control on" as a link, a
       "Nothing waiting to send" note, a press on empty space puts the cursor in
       the message box, errors in their own colour and shown longer.
 - [x] **36. Dropping a session on a folded group** opens that group.
 
 ## C. Belongs to the window or the program
 
-- [ ] **37. Window title names the session.** Native always says "Mandor". Rune
+- [x] **37. Window title names the session.** Native always says "Mandor". Rune
       has `Tx::set_title`.
-- [ ] **38. Remember the window's size and place.** Nothing found in our code or
+- [x] **38. Remember the window's size and place.** Nothing found in our code or
       in Rune; check by hand first.
 - [ ] **39. Tray icon, closing to the tray, one window at a time, launch at
       login.** Rune has a single-instance module and can keep running without a

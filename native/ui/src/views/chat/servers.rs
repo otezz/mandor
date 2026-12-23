@@ -9,6 +9,10 @@ use crate::chat::mcp::{CONNECTORS, by_status, summary};
 use crate::components::*;
 use crate::conversation::Conversation;
 use crate::style::Ui;
+use crate::when::clock_text;
+
+/// From here on, a limit stands out.
+const NEARLY: f64 = 90.0;
 
 pub fn usage_menu(app: &App, ui: &Ui) -> Option<El> {
     let info = &app.conversation()?.model.info;
@@ -85,6 +89,32 @@ fn limit_words(w: &Window, now_ms: u64) -> String {
         (d, h) => format!("{d}d {h}h"),
     };
     format!("{:.0}%, starts again in {left}", w.used)
+}
+
+/// The limits in a few words each, and whether little is left. Without when they start again
+/// if `brief`.
+pub fn limit_facts(info: &Info, now_ms: u64, brief: bool) -> Vec<(String, bool)> {
+    let fact = |name: &str, window: Option<Window>| {
+        let w = window?;
+        let again = w.resets_at.map(|at| at * 1000);
+        let again = again.filter(|at| !brief && *at > now_ms);
+        let again = again.map_or(String::new(), |at| {
+            format!(", resets {}", clock_text(at, now_ms))
+        });
+        Some((format!("{name} {:.0}%{again}", w.used), w.used >= NEARLY))
+    };
+    let all = [fact("5h", info.five_hour), fact("Week", info.seven_day)];
+    all.into_iter().flatten().collect()
+}
+
+/// How many of the MCP servers work, and whether one failed.
+pub fn servers_fact(info: &Info) -> Option<(String, bool)> {
+    let all = info.servers.len();
+    let with = |status| info.servers.iter().filter(|s| s.status == status).count();
+    (all > 0).then(|| {
+        let words = format!("MCP {}/{all}", with("connected"));
+        (words, with("failed") > 0)
+    })
 }
 
 pub fn servers_dialog(app: &App, ui: &Ui, s: &Servers) -> El {
@@ -203,6 +233,31 @@ fn server(ui: &Ui, c: &Conversation, s: &Servers, x: &Server) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_always_shown_is_short() {
+        let mut info = Info::default();
+        assert!(limit_facts(&info, 0, false).is_empty() && servers_fact(&info).is_none());
+        info.five_hour = Some(Window {
+            used: 42.4,
+            resets_at: Some(3600),
+        });
+        info.seven_day = Some(Window {
+            used: 93.0,
+            resets_at: None,
+        });
+        let brief = limit_facts(&info, 0, true);
+        assert_eq!(brief, [("5h 42%".into(), false), ("Week 93%".into(), true)]);
+        assert!(
+            limit_facts(&info, 0, false)[0]
+                .0
+                .starts_with("5h 42%, resets ")
+        );
+        info.set_servers(&serde_json::json!([
+            { "name": "a", "status": "connected" }, { "name": "b", "status": "failed" },
+        ]));
+        assert_eq!(servers_fact(&info), Some(("MCP 1/2".into(), true)));
+    }
 
     #[test]
     fn a_limit_says_when_it_starts_again() {

@@ -21,6 +21,12 @@ fn tag<'a>(t: &'a str, name: &str) -> Option<&'a str> {
     Some(&t[start..end])
 }
 
+/// The first web address in `t`.
+pub fn web_address(t: &str) -> Option<&str> {
+    let start = t.find("https://").or_else(|| t.find("http://"))?;
+    t[start..].split_whitespace().next()
+}
+
 /// Without blank lines around it; leading spaces of the first line often mean something.
 pub fn trim_blank_lines(s: &str) -> &str {
     let s = s.trim_end();

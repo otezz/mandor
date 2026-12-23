@@ -382,6 +382,9 @@ impl App {
         if c.model.info.effort.is_empty() {
             self.control(at, json!({ "subtype": "get_settings" }));
         }
+        if !c.model.info.servers_known {
+            self.control(at, json!({ "subtype": "mcp_status" }));
+        }
         self.locate(at);
     }
 
@@ -797,20 +800,20 @@ impl App {
         true
     }
 
-    /// The folder a session works in, and its branch.
-    pub fn place_path(&self, at: &SessionRef) -> String {
-        let Some(c) = self.conversation_of(at) else {
-            return String::new();
-        };
+    /// The folder a session works in.
+    pub fn folder_of(&self, at: &SessionRef) -> &str {
+        let now = self.conversation_of(at).map(|c| c.location.cwd.as_str());
         let saved = || find(&self.sections, at).map_or("", |(_, s)| s.cwd.as_str());
-        let cwd = match c.location.cwd.as_str() {
-            "" => saved(),
-            cwd => cwd,
-        };
-        let cwd = short_path(cwd);
-        match c.location.branch.as_str() {
-            "" => cwd,
-            branch => format!("{cwd} on {branch}"),
+        now.filter(|cwd| !cwd.is_empty()).unwrap_or_else(saved)
+    }
+
+    /// The folder a session works in, short, and its branch.
+    pub fn place_path(&self, at: &SessionRef) -> String {
+        let cwd = short_path(self.folder_of(at));
+        let branch = self.conversation_of(at).map(|c| c.location.branch.as_str());
+        match branch.filter(|b| !b.is_empty()) {
+            None => cwd,
+            Some(branch) => format!("{cwd} on {branch}"),
         }
     }
 

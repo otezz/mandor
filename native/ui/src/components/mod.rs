@@ -18,17 +18,17 @@ mod status;
 pub use button::{icon_button, mini_button, nav_button, tab};
 pub use chat::{
     CodeActions, FOUND, Seek, ToolLine, answers_card, bubble, bubble_foot, code_block, diff_block,
-    disclosure, event_line, live_line, mark_found, nest, nothing, peer_card, peer_head, picture,
-    picture_viewer, prose, small_prose, stack, thought, thought_step, thumbnail, todo_list,
-    tool_row, transcript, transcript_row, under_bubble, under_reply,
+    disclosure, event_line, event_with, live_line, mark_found, nest, nothing, peer_card, peer_head,
+    picture, picture_viewer, prose, small_prose, stack, thought, thought_step, thumbnail,
+    todo_list, tool_row, transcript, transcript_row, under_bubble, under_reply,
 };
 pub use composer::{
     BoxFor, above_box, ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row,
     box_foot, button, choice, choice_list, divider, dock, drop_note, file_chip, jump_button,
-    link_button, menu, menu_at, menu_danger, menu_divider, menu_item, menu_off, menu_part,
-    message_box, message_field, path_line, picker, picker_row, picker_with, question_list,
-    question_part, remove_button, resting_field, send_button, shell_mark, spacer, suggestion,
-    suggestion_list, wide_menu,
+    line_fact, link_button, menu, menu_at, menu_danger, menu_divider, menu_item, menu_off,
+    menu_part, message_box, message_field, path_line, path_text, picker, picker_row, picker_with,
+    question_list, question_part, remove_button, resting_field, send_button, shell_mark, spacer,
+    suggestion, suggestion_list, wide_menu,
 };
 pub use dialog::{
     asking_dialog, check_row, dialog, dialog_list, dialog_text, end_buttons, field_pair,

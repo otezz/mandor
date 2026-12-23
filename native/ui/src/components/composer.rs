@@ -552,19 +552,35 @@ pub fn attachment_row(items: impl IntoIterator<Item = El>) -> El {
         .children(items)
 }
 
-/// Under the box: where the session works, and on which computer.
-pub fn path_line(ui: &Ui, path: &str, place: &str) -> El {
-    let word = |words: &str| text(words).font(ui.small()).color(ui.c.faint);
+/// Under the box: where the session works, and `line_fact`s about it.
+pub fn path_line(path: El, facts: impl IntoIterator<Item = El>) -> El {
     row()
         .key("path")
         .w_full()
         .max_w(COLUMN_W)
         .pt(space::S2)
+        .gap(space::S4)
+        .center_y()
+        .child(path)
+        .children(facts)
+}
+
+/// The folder in a `path_line`.
+pub fn path_text(ui: &Ui, path: &str) -> El {
+    let words = text(path).font(ui.small()).color(ui.c.faint);
+    row()
+        .grow(1.0)
+        .min_w(0.0)
         .gap(space::S2)
         .center_y()
         .child(small_icon(&FOLDER, ui.c.faint))
-        .child(word(path).grow(1.0).min_w(0.0).truncate_fade())
-        .child(word(place))
+        .child(words.grow(1.0).min_w(0.0).truncate_fade())
+}
+
+/// A few quiet words at the end of a `path_line`, unless something is `wrong`.
+pub fn line_fact(ui: &Ui, words: &str, wrong: bool) -> El {
+    let color = if wrong { ui.c.needs } else { ui.c.faint };
+    text(words).font(ui.small()).color(color)
 }
 
 /// A list of choices floating over the rest, beside what is keyed `anchor`.

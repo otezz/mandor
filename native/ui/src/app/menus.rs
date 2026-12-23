@@ -141,14 +141,14 @@ impl App {
         work: impl FnOnce(&Api, &Place) -> anyhow::Result<Option<Msg>> + Send + 'static,
     ) {
         if !self.link.can_write() {
-            self.say("This window only looks, it changes nothing".into());
+            self.say_trouble("This window only looks, it changes nothing".into());
             return;
         }
         let place = place.clone();
         self.link.work(move |link, api| match work(api, &place) {
             Ok(Some(msg)) => link.post(msg),
             Ok(None) => {}
-            Err(e) => link.post(Msg::Say(format!("{e:#}"))),
+            Err(e) => link.post(Msg::Trouble(format!("{e:#}"))),
         });
     }
 
@@ -400,7 +400,7 @@ impl App {
 
     pub fn open_url(&mut self, url: &str, tx: &mut Tx) {
         if let Err(e) = tx.open_url(url) {
-            self.say(format!("The link can't be opened: {e}"));
+            self.say_trouble(format!("The link can't be opened: {e}"));
         }
     }
 

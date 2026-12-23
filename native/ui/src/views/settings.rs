@@ -149,6 +149,14 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
         ),
         setting_row(
             ui,
+            "Copy on select",
+            "What you select in a conversation is copied at once. For this window only.",
+            switch(ui, "Copy on select", app.copy_on_select)
+                .key("set-copy-on-select")
+                .on_press(|a: &mut App| a.copy_on_select = !a.copy_on_select),
+        ),
+        setting_row(
+            ui,
             "Editor",
             "For \u{201c}Open in editor\u{201d}.",
             pick(app, ui, Menu::Editor, "Editor", &editor_name),

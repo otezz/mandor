@@ -97,3 +97,21 @@ fn the_message_box_can_be_pasted_into() {
     click(&mut rt, "text-paste");
     assert_eq!(rt.state.chats.draft.text.text, "from elsewhere");
 }
+
+#[test]
+fn a_selection_is_copied_at_once_when_wanted() {
+    for wanted in [false, true] {
+        let mut rt = window();
+        rt.state.copy_on_select = wanted;
+        let board = clipboard::memory();
+        rt.use_clipboard(&board);
+        let (x, y) = message(&rt);
+        rt.pointer_down(x - 60.0, y);
+        rt.pointer_move(x + 20.0, y);
+        settle(&mut rt);
+        assert_eq!(board.text(), None, "not while it is being made");
+        rt.pointer_up(x + 20.0, y);
+        settle(&mut rt);
+        assert_eq!(board.text().is_some(), wanted);
+    }
+}

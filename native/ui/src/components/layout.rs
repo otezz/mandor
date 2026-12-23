@@ -270,8 +270,12 @@ pub fn floating(what: El) -> El {
         .child(what)
 }
 
-/// A passing word at the bottom of the window.
-pub fn toast(ui: &Ui, words: &str) -> El {
+/// A passing word at the bottom of the window; `error` when something went wrong.
+pub fn toast(ui: &Ui, words: &str, error: bool) -> El {
+    let (edge, ink) = match error {
+        true => (ui.c.del, ui.c.del),
+        false => (ui.c.line, ui.c.text),
+    };
     let card = text(words)
         .role("status")
         .px(space::S4)
@@ -279,9 +283,10 @@ pub fn toast(ui: &Ui, words: &str) -> El {
         .max_w(COLUMN_W)
         .radius(radius::CARD)
         .fill(ui.c.raised)
-        .border(1.0, ui.c.line)
+        .border(1.0, edge)
         .shadow(2.0, 8.0, ui.c.shadow)
         .font(ui.body())
-        .color(ui.c.text);
+        .wrap()
+        .color(ink);
     floating(card).key("toast").inert()
 }
