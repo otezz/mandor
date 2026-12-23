@@ -120,6 +120,10 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 
 Each change reaches every client through `store-update` and the exit or start events.
 
+### `open_session_folder`
+
+`{ profileId?, id, with }`: opens the folder the session works in on the computer Mandor runs on, `with` its `"editor"` or `"terminal"` from Settings.
+
 ### `set_viewing`
 
 `{ clientId, ids }`: the sessions this client shows now (replaces its last report; `[]` clears it). Mandor's idle auto-suspend (Settings) never suspends a session a client shows. Send it whenever what you show changes, and again at least once a minute while it stays: a report older than 3 minutes stops counting, so a phone that sleeps doesn't keep sessions alive forever.

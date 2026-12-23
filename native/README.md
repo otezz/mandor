@@ -63,23 +63,27 @@ First version:
 
 Then what the web interface has besides:
 
-- [ ] Session menu: rename, move to group, open in editor or terminal, copy id, remote
+- [x] Session menu: rename, move to group, open in editor or terminal, copy id, remote
       control, mute, never auto-suspend, YOLO mode, switch view, suspend, close
-- [ ] Group menu: new, rename, delete, tile, new or resumed session here
+- [x] Group menu: new, rename, delete, folder it collects, new session here
 - [ ] Drag to reorder sessions and groups, and between groups
 - [ ] Split view and tiled groups
-- [ ] Find in a conversation and in a terminal
+- [ ] Find in a conversation
 - [x] Message box: images and files (paste, drop, pick, copy to another machine), slash command
       suggestions, prompt suggestion, send now and withdraw for queued messages
 - [ ] Background tasks, `/mcp`, `/usage`, context and cost, image viewer
 - [ ] Approval requests from sessions
-- [ ] Dialogs: close (with its worktree), resume, quit, restart after an update, paste
+- [x] Dialog: close (with its worktree)
+- [ ] Dialogs: quit, restart after an update
 - [ ] Notifications and the bell sound
 - [ ] Settings: general, appearance (theme, fonts, custom themes), sessions, notifications,
       groups, profiles, machines, remote access, claude executable
 - [ ] Take over a terminal's size
 - [ ] Zoom and the other keyboard shortcuts
 - [ ] Tray, launch at login, single instance
+
+The terminal view is a rarely used fallback, so it stays as it is and only gets fixes: no find,
+copy on select or font choice of its own. What still sends people to it belongs in the chat view.
 
 ## Measurements
 
@@ -105,3 +109,7 @@ After the conversation was built (release build, Linux PC, `--scene long`, about
 
 Idle CPU is 0% (no ticks in 15 s) with nothing working, and about 0.5% while a session
 works, for the stepped mark in the sidebar.
+
+With the terminal view built (release build, Linux PC): 105 MB (PSS) with a terminal shown, and
+the same 0.5% while a session works. A typed key is back from the session within one frame
+(16.7 ms), which is as finely as the offscreen loop can tell; the trial above timed a window.

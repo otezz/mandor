@@ -4,7 +4,7 @@
 //! MANDOR_READONLY=1 (never write), MANDOR_THEME (over the saved one).
 
 use mandor_ui::api::{Api, token_from_env};
-use mandor_ui::app::{App, Menu};
+use mandor_ui::app::{App, From, Menu, Target};
 use mandor_ui::{demo, gallery, style, views};
 use rune::{AppSpec, Cx, El, Titlebar};
 
@@ -29,6 +29,15 @@ const SCENES: &[Scene] = &[
     ("folders", |a| {
         replace(a, demo::new_session());
         a.start.folder = Some(demo::folder());
+    }),
+    ("menu", |a| {
+        replace(a, demo::app());
+        let target = Target::Session(demo::here("stream"));
+        a.open_context(target, From::Key("session-menu"));
+    }),
+    ("close", |a| {
+        replace(a, demo::app());
+        a.dialog = Some(demo::close());
     }),
     ("question", |a| replace(a, demo::question())),
     ("plan", |a| replace(a, demo::plan())),

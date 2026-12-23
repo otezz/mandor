@@ -642,15 +642,45 @@ fn reap_in_background(mut child: std::process::Child) {
 /// there. Blank means the first detected terminal.
 #[tauri::command]
 async fn open_in_terminal(path: String, terminal: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || launch_any_terminal(&path, terminal))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn launch_any_terminal(path: &str, terminal: Option<String>) -> Result<(), String> {
+    let terminal = match terminal.filter(|t| !t.trim().is_empty()) {
+        Some(t) => t,
+        None => installed_terminals(&path_dirs())
+            .first()
+            .map(|t| t.command.to_string())
+            .ok_or("no terminal found; set one in Settings")?,
+    };
+    launch_terminal(path, &terminal)
+}
+
+/// Open the folder a session works in, `with` the "editor" or the "terminal"
+/// from the settings: a client names no command of its own to run.
+async fn open_session_folder(
+    app: tauri::AppHandle,
+    profile_id: Option<String>,
+    id: String,
+    with: String,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let terminal = match terminal.filter(|t| !t.trim().is_empty()) {
-            Some(t) => t,
-            None => installed_terminals(&path_dirs())
-                .first()
-                .map(|t| t.command.to_string())
-                .ok_or("no terminal found; set one in Settings")?,
-        };
-        launch_terminal(&path, &terminal)
+        let profile = profile_id.as_deref();
+        let path = sessions::last_session_cwd(&id, profile)
+            .or_else(|| {
+                let (_, entries) = mcp::gather(&app, profile);
+                entries.into_iter().find(|e| e.id == id)?.folder
+            })
+            .ok_or("no such session")?;
+        let store = store::read(&app.state(), profile.unwrap_or(""));
+        let command = |key: &str| store["settings"][key].as_str().map(str::to_string);
+        match with.as_str() {
+            "editor" => launch_editor(&path, command("editorCommand")),
+            "terminal" => launch_any_terminal(&path, command("terminalCommand")),
+            _ => Err("with must be \"editor\" or \"terminal\"".into()),
+        }
     })
     .await
     .map_err(|e| e.to_string())?

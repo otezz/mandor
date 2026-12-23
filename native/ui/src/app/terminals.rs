@@ -400,23 +400,4 @@ impl App {
             _ => super::COMPOSER,
         }
     }
-
-    /// Shows the current session the other way: as a conversation, or claude's own terminal.
-    pub fn switch_view(&mut self, tx: &mut Tx) {
-        let Some(at) = self.current.clone().filter(|_| self.link.can_write()) else {
-            return;
-        };
-        let to_chat = self.main_field() == TERMINAL;
-        let (kind, field) = match to_chat {
-            true => ("chat", super::COMPOSER),
-            false => ("terminal", TERMINAL),
-        };
-        tx.focus_when_shown(field, false);
-        self.link.work(move |link, api| {
-            let args = with_profile(&at, json!({ "id": at.id, "kind": kind }));
-            if let Err(e) = api.invoke_on(at.place.machine.as_ref(), "session_restart", args) {
-                link.post(Msg::Say(format!("Can't switch the view: {e:#}")));
-            }
-        });
-    }
 }

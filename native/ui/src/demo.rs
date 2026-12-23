@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::app::{App, Shown};
+use crate::app::{App, Dialog, Shown, Worktree};
 use crate::chat::ChatModel;
 use crate::conversation::{Conversation, Location};
 use crate::sessions::{Group, Heading, Place, Section, Session, SessionList, SessionRef};
@@ -29,6 +29,7 @@ fn session(id: &str, group: &str, name: &str, state: &str, minutes: u64) -> Sess
         live: state != "asleep",
         waiting: state == "asks",
         last_active_at: Some(NOW - minutes * MINUTE),
+        ..Session::default()
     }
 }
 
@@ -40,6 +41,19 @@ fn groups(names: &[&str]) -> Vec<Group> {
         ..Group::default()
     };
     names.iter().map(group).collect()
+}
+
+/// Closing a session that has a worktree.
+pub fn close() -> Dialog {
+    Dialog::Close {
+        at: here("stream"),
+        worktree: Some(Worktree {
+            path: "/home/me/code/lumen/.claude/worktrees/reconnect".into(),
+            branch: Some("reconnect".into()),
+            dirty: false,
+        }),
+        remove: true,
+    }
 }
 
 pub fn app() -> App {

@@ -1,11 +1,14 @@
 use rune::El;
 
-use crate::app::{App, Shown};
-use crate::components::icons::{BACK, CHAT, TERMINAL};
+use crate::app::{App, From, Shown, Target};
+use crate::components::icons::{BACK, MORE};
 use crate::components::{drop_note, header_bar, icon_button, main_panel, tile, title};
-use crate::sessions::{find, tile_for};
+use crate::sessions::{SessionRef, find, tile_for};
 use crate::style::Ui;
 use crate::views::{chat, start, terminal};
+
+/// Opens the menu of the session on screen.
+const MENU: &str = "session-menu";
 
 pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
     let mut head = header_bar(ui);
@@ -24,14 +27,16 @@ pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
                 .child(tile(ui, tile_for(s, &section.list)))
                 .child(title(ui, group, s.title()));
             let in_terminal = s.kind == "terminal";
-            let (icon, other) = match in_terminal {
-                true => (&CHAT, "Switch to chat view"),
-                false => (&TERMINAL, "Switch to terminal view"),
+            let at = SessionRef {
+                place: section.place.clone(),
+                id: s.id.clone(),
             };
             head = head.children(chat::header(app, ui)).child(
-                icon_button(ui, icon, other)
-                    .key("switch-view")
-                    .on_press(App::switch_view),
+                icon_button(ui, &MORE, "Session menu")
+                    .key(MENU)
+                    .on_press(move |a: &mut App| {
+                        a.open_context(Target::Session(at.clone()), From::Key(MENU));
+                    }),
             );
             match in_terminal {
                 true => terminal::view(app, ui),

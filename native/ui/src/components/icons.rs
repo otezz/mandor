@@ -32,6 +32,7 @@ icons! {
     GEAR = r#"<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>"#;
     UP = r#"<path d="M12 19V5M6 11l6-6 6 6"/>"#;
     STOP = r#"<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/>"#;
+    MORE = r#"<path stroke-width="2.75" d="M5.5 12h.01M12 12h.01M18.5 12h.01"/>"#;
     CHECK = r#"<path d="m5 12 5 5 9-10"/>"#;
     BRAIN = r#"<path d="M12 5a3 3 0 0 0-6 .5A3.5 3.5 0 0 0 4 12a3.5 3.5 0 0 0 3 5.5A3 3 0 0 0 12 19zM12 5a3 3 0 0 1 6 .5A3.5 3.5 0 0 1 20 12a3.5 3.5 0 0 1-3 5.5A3 3 0 0 1 12 19z"/>"#;
     EYE = r#"<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>"#;

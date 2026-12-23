@@ -512,9 +512,18 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         |_: &mut App| {},
     );
     let beside = col().w(520.0).h(560.0).child(open);
-    screen(ui).child(
-        panes([parts, column().child(page), beside])
-            .padding(space::S5)
-            .gap(space::S6),
-    )
+    let items = [
+        menu_item(ui, "Move to group", "lumen", false),
+        menu_item(ui, "Mute notifications", "", true),
+        menu_divider(ui),
+        menu_danger(ui, "Close session"),
+    ];
+    let under = menu_at(ui, (480.0, 360.0), "", items, |_: &mut App| {});
+    screen(ui)
+        .child(
+            panes([parts, column().child(page), beside])
+                .padding(space::S5)
+                .gap(space::S6),
+        )
+        .child(under)
 }

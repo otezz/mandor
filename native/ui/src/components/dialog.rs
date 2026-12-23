@@ -120,6 +120,7 @@ pub fn text_field<S: 'static>(
         .color(ui.c.text)
         .placeholder(hint, ui.c.faint)
         .label(name)
+        .select_all_on_focus(true)
         .on_edit(field)
         .on_submit(submit);
     let around = row()

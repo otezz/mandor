@@ -837,6 +837,16 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             crate::push::push_unsubscribe(req_str(&args, "endpoint")?)?;
             Ok(Value::Null)
         }
+        "open_session_folder" => {
+            super::open_session_folder(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_str(&args, "id")?,
+                req_str(&args, "with")?,
+            )
+            .await?;
+            Ok(Value::Null)
+        }
         "open_url" => {
             super::open_url(req_str(&args, "url")?)?;
             Ok(Value::Null)

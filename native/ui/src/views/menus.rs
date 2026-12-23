@@ -1,0 +1,277 @@
+//! The menus of sessions and groups, and the dialogs they open.
+
+use rune::{El, Tx};
+use serde_json::json;
+
+use crate::app::{App, Context, Dialog, From, NAME, Target, Worktree, short_path};
+use crate::components::*;
+use crate::sessions::{Place, SessionRef};
+use crate::style::Ui;
+use crate::views::start::browser;
+
+pub fn overlays(app: &App, ui: &Ui) -> Option<El> {
+    match &app.dialog {
+        Some(dialog) => Some(open_dialog(app, ui, dialog)),
+        None => open_menu(app, ui, app.context.as_ref()?),
+    }
+}
+
+/// An item that closes the menu, then does something.
+fn item(
+    ui: &Ui,
+    label: &str,
+    about: &str,
+    chosen: bool,
+    run: impl Fn(&mut App, &mut Tx) + 'static,
+) -> El {
+    act(menu_item(ui, label, about, chosen), label, run)
+}
+
+fn act(item: El, label: &str, run: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+    item.key(format!("do-{label}"))
+        .on_press(move |a: &mut App, tx: &mut Tx| {
+            a.context = None;
+            run(a, tx);
+        })
+}
+
+fn open_menu(app: &App, ui: &Ui, open: &Context) -> Option<El> {
+    let (heading, items) = match &open.target {
+        Target::Session(at) if open.moving => ("Move to group", groups(app, ui, at)?),
+        Target::Session(at) => ("", session(app, ui, at)?),
+        Target::Group(place, id) => ("", group(app, ui, place, id.as_deref())?),
+    };
+    let close = |a: &mut App| a.context = None;
+    Some(match open.from {
+        From::Point(x, y) => menu_at(ui, (x, y), heading, items, close),
+        From::Key(key) => menu(ui, key, rune::Side::Bottom, heading, items, close),
+    })
+}
+
+fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
+    let (section, s) = app.session(at)?;
+    let own = |run: fn(&mut App, &SessionRef, &mut Tx)| {
+        let at = at.clone();
+        move |a: &mut App, tx: &mut Tx| run(a, &at, tx)
+    };
+    let plain = |label: &str, run| item(ui, label, "", false, own(run));
+    let toggle = |label: &str, field: &'static str, on: bool| {
+        let at = at.clone();
+        item(ui, label, "", on, move |a, _| {
+            a.update_session(&at, json!({ field: !on }));
+        })
+    };
+    let here = at.place.machine.is_none();
+    let other = match s.kind.as_str() {
+        "terminal" => "Switch to chat view",
+        _ => "Switch to terminal view",
+    };
+    let again = if s.live {
+        "Restart session"
+    } else {
+        "Start session"
+    };
+    let mut items = vec![plain("Rename", |a, at, tx| {
+        a.ask_name(Target::Session(at.clone()), tx);
+    })];
+    let to = at.clone();
+    let group = section.list.group_of(s).map_or("Ungrouped", |g| &g.name);
+    items.push(
+        menu_item(ui, "Move to group", group, false)
+            .key("do-Move to group")
+            .on_press(move |a: &mut App| {
+                if let Some(open) = &mut a.context {
+                    open.target = Target::Session(to.clone());
+                    open.moving = true;
+                }
+            }),
+    );
+    items.push(menu_divider(ui));
+    if here {
+        items.push(plain("Open in editor", |a, at, _| {
+            a.open_folder(at, "editor")
+        }));
+        items.push(plain("Open in terminal", |a, at, _| {
+            a.open_folder(at, "terminal");
+        }));
+    }
+    if let Some(pr) = s.pr.as_ref().filter(|pr| !pr.pr_url.is_empty()) {
+        let url = pr.pr_url.clone();
+        let label = format!("Open PR #{}", pr.pr_number);
+        items.push(item(ui, &label, "", false, move |_, tx| {
+            if let Err(e) = tx.open_url(&url) {
+                log::warn!("{e:?}");
+            }
+        }));
+    }
+    items.push(plain("Copy session ID", |a, at, tx| a.copy_id(at, tx)));
+    items.push(menu_divider(ui));
+    items.push(toggle("Mute notifications", "muted", s.muted));
+    items.push(toggle("Never auto-suspend", "noSuspend", s.no_suspend));
+    items.push(toggle("Skip permission requests", "wantYolo", s.want_yolo));
+    items.push(menu_divider(ui));
+    if s.live {
+        items.push(plain("Enable remote control", |a, at, _| {
+            a.enable_remote(at);
+        }));
+        items.push(plain("Suspend", |a, at, _| {
+            a.on_session(at, "session_suspend");
+        }));
+    }
+    items.push(plain(again, |a, at, _| a.restart_session(at)));
+    items.push(plain(other, |a, at, tx| a.switch_view(at, tx)));
+    items.push(menu_divider(ui));
+    let close = own(|a, at, _| a.ask_close(at));
+    let label = "Close session";
+    items.push(act(menu_danger(ui, label), label, close));
+    Some(items)
+}
+
+fn groups(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
+    let (section, s) = app.session(at)?;
+    let in_group = section.list.group_of(s).map(|g| g.id.as_str());
+    let one = |id: Option<&str>, name: &str| {
+        let (at, id, chosen) = (at.clone(), id.map(str::to_owned), id == in_group);
+        let key = format!("move-{}", id.as_deref().unwrap_or(""));
+        item(ui, name, "", chosen, move |a, _| {
+            a.move_to(&at, id.as_deref());
+        })
+        .key(key)
+    };
+    let (place, id) = (at.place.clone(), at.id.clone());
+    let new = item(ui, "New group", "", false, move |a, tx| {
+        a.ask_new_group(place.clone(), Some(id.clone()), tx);
+    });
+    let named = section
+        .list
+        .groups
+        .iter()
+        .map(|g| one(Some(&g.id), &g.name));
+    let all = [one(None, "Ungrouped")].into_iter().chain(named);
+    Some(all.chain([menu_divider(ui), new]).collect())
+}
+
+fn group(app: &App, ui: &Ui, place: &Place, id: Option<&str>) -> Option<Vec<El>> {
+    let (to, group) = (place.clone(), id.map(str::to_owned));
+    let new = item(ui, "New session here", "", false, move |a, tx| {
+        a.new_session(to.clone(), group.as_deref(), tx);
+    });
+    let to = place.clone();
+    let Some(id) = id else {
+        let new_group = item(ui, "New group", "", false, move |a, tx| {
+            a.ask_new_group(to.clone(), None, tx);
+        });
+        return Some(vec![new, new_group]);
+    };
+    let g = app.group(place, id)?;
+    let target = Target::Group(to.clone(), Some(id.to_owned()));
+    let rename = item(ui, "Rename", "", false, move |a, tx| {
+        a.ask_name(target.clone(), tx);
+    });
+    let (dir, group) = (g.dir.clone(), id.to_owned());
+    let about = dir.as_deref().map_or("None".into(), short_path);
+    let folder = item(ui, "Folder it collects", &about, false, move |a, _| {
+        a.browse_group_folder(&to, &group, dir.as_deref());
+    });
+    let (to, group) = (place.clone(), id.to_owned());
+    let label = "Delete group";
+    let delete = act(menu_danger(ui, label), label, move |a, _| {
+        a.delete_group(&to, &group);
+    });
+    Some(vec![new, rename, folder, menu_divider(ui), delete])
+}
+
+fn cancel(ui: &Ui) -> El {
+    button(ui, "Cancel", false)
+        .key("dialog-cancel")
+        .on_press(|a: &mut App| a.dialog = None)
+}
+
+fn open_dialog(app: &App, ui: &Ui, open: &Dialog) -> El {
+    match open {
+        Dialog::Rename(target, name) => {
+            let heading = match target {
+                Target::Session(_) => "Rename session",
+                Target::Group(..) => "Rename group",
+            };
+            naming(ui, heading, "Rename", name)
+        }
+        Dialog::NewGroup(_, _, name) => naming(ui, "New group", "Create", name),
+        Dialog::Close {
+            at,
+            worktree,
+            remove,
+        } => closing(app, ui, at, worktree.as_ref(), *remove),
+        Dialog::GroupFolder(place, id, folder) => {
+            let (place, id) = (place.clone(), id.clone());
+            browser(
+                ui,
+                folder,
+                move |a, path| a.browse_group_folder(&place, &id, Some(path)),
+                App::take_group_folder,
+                |a| a.dialog = None,
+            )
+        }
+    }
+}
+
+fn naming(ui: &Ui, heading: &str, ok: &str, name: &rune::edit::TextEdit) -> El {
+    let field = text_field(
+        ui,
+        NAME,
+        "Name",
+        "",
+        name,
+        App::dialog_name,
+        |a: &mut App, _: &mut Tx| a.take_name(),
+    );
+    let ok = button(ui, ok, true)
+        .key("dialog-ok")
+        .on_press(App::take_name);
+    let close = |a: &mut App| a.dialog = None;
+    dialog(ui, heading, [field], [cancel(ui), ok], close)
+}
+
+fn closing(app: &App, ui: &Ui, at: &SessionRef, worktree: Option<&Worktree>, remove: bool) -> El {
+    let session = app.session(at);
+    let words = match session {
+        Some((_, s)) if s.live => format!(
+            "\u{201c}{}\u{201d} is running and will be stopped.",
+            s.title()
+        ),
+        Some((_, s)) => format!("\u{201c}{}\u{201d} isn't running.", s.title()),
+        None => "It is closed already.".into(),
+    };
+    let more = " Its conversation stays on disk and can be continued from the new session page.";
+    let mut content = vec![dialog_text(ui, &(words + more))];
+    match worktree {
+        Some(w) if w.dirty => content.push(dialog_text(
+            ui,
+            &format!(
+                "Its worktree {} has uncommitted changes, so it stays.",
+                short_path(&w.path)
+            ),
+        )),
+        Some(w) => {
+            let about = match &w.branch {
+                Some(b) => format!("Keeps the branch {b}. {}", short_path(&w.path)),
+                None => short_path(&w.path),
+            };
+            content.push(
+                check_row(ui, "Remove its worktree too", &about, remove)
+                    .key("close-worktree")
+                    .on_press(|a: &mut App| {
+                        if let Some(Dialog::Close { remove, .. }) = &mut a.dialog {
+                            *remove = !*remove;
+                        }
+                    }),
+            );
+        }
+        None => {}
+    }
+    let ok = button(ui, "Close session", true)
+        .key("dialog-ok")
+        .on_press(App::close_session);
+    let close = |a: &mut App| a.dialog = None;
+    dialog(ui, "Close session?", content, [cancel(ui), ok], close)
+}

@@ -2,6 +2,7 @@
 
 mod chats;
 mod compose;
+mod menus;
 mod start;
 mod terminals;
 
@@ -21,13 +22,14 @@ use crate::sessions::{
     Filter, GroupRow, Item, ListView, Machine, Place, ProfileList, Section, SessionRef, find,
     items, set_lists, set_machines,
 };
-use crate::start::Start;
+use crate::start::{Folder, Start};
 use crate::style::Ui;
 use crate::theme::{DEFAULT_THEME, Theme, builtin};
 
 pub use chats::{COMPOSER, Menu, TRANSCRIPT, short_path};
 use chats::{ChatMsg, Chats};
 use compose::Added;
+pub use menus::{Context, Dialog, From, NAME, Target, Worktree};
 use start::StartMsg;
 pub use terminals::TERMINAL;
 use terminals::{TerminalMsg, Terminals};
@@ -48,6 +50,10 @@ pub enum Msg {
     Terminal(SessionRef, TerminalMsg),
     /// A passing word for the user.
     Say(String),
+    /// To close a session, once it is known whether it has a worktree.
+    AskClose(SessionRef, Option<Worktree>),
+    /// A folder looked into, for a group to collect sessions from.
+    GroupFolder(Place, String, Folder),
     /// Pictures and files for a message.
     Added(Option<SessionRef>, Added),
     /// For the new session page, by its visit.
@@ -147,6 +153,9 @@ pub struct App {
     pub terminals: Terminals,
     pub start: Start,
     pub menu: Option<Menu>,
+    /// The menu of a session or a group.
+    pub context: Option<Context>,
+    pub dialog: Option<Dialog>,
     /// Files are held over the conversation.
     pub dropping: bool,
     /// Decodes pictures off the window's thread.
@@ -193,6 +202,8 @@ impl App {
             terminals: Terminals::default(),
             start: Start::default(),
             menu: None,
+            context: None,
+            dialog: None,
             dropping: false,
             pictures: None,
             machines: Vec::new(),
@@ -305,6 +316,11 @@ impl App {
             Msg::Terminal(at, msg) => self.terminal_msg(&at, msg),
             Msg::Say(words) => {
                 self.say(words);
+                true
+            }
+            Msg::AskClose(at, worktree) => self.answer_close(at, worktree),
+            Msg::GroupFolder(place, id, folder) => {
+                self.dialog = Some(Dialog::GroupFolder(place, id, folder));
                 true
             }
             Msg::Added(at, added) => {

@@ -23,8 +23,9 @@ pub use chat::{
 pub use composer::{
     above_box, ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row, box_foot,
     button, choice, choice_list, divider, dock, drop_note, file_chip, jump_button, link_button,
-    menu, menu_item, menu_part, message_box, message_field, path_line, picker, picker_row,
-    picker_with, remove_button, send_button, spacer, suggestion, suggestion_list,
+    menu, menu_at, menu_danger, menu_divider, menu_item, menu_part, message_box, message_field,
+    path_line, picker, picker_row, picker_with, remove_button, send_button, spacer, suggestion,
+    suggestion_list,
 };
 pub use dialog::{check_row, dialog, dialog_list, dialog_text, folder_row, text_field};
 pub use field::{field_end, search_field};

@@ -6,7 +6,7 @@ use crate::app::{App, COMPOSER, Menu, short_path};
 use crate::components::icons::{CLIP, FOLDER, quiet_icon};
 use crate::components::*;
 use crate::sessions::{Section, age_text, group_tile};
-use crate::start::{MODELS, Start};
+use crate::start::{Folder, MODELS, Start};
 use crate::style::Ui;
 use crate::views::chat;
 
@@ -152,7 +152,14 @@ pub fn overlays(app: &App, ui: &Ui) -> Option<El> {
         return None;
     }
     if let Some(folder) = &app.start.folder {
-        return Some(browser(ui, folder));
+        let here = folder.path.clone();
+        return Some(browser(
+            ui,
+            folder,
+            App::browse,
+            move |a| a.set_start_folder(&here),
+            |a| a.start.folder = None,
+        ));
     }
     let which = app.menu?;
     let s = &app.start;
@@ -262,17 +269,22 @@ fn options(ui: &Ui, s: &Start) -> Vec<El> {
     ]
 }
 
-fn browser(ui: &Ui, folder: &crate::start::Folder) -> El {
+/// Looks through folders to pick one: `go` into another, or `take` this one.
+pub fn browser(
+    ui: &Ui,
+    folder: &Folder,
+    go: impl Fn(&mut App, &str) + Clone + 'static,
+    take: impl Fn(&mut App) + 'static,
+    close: impl Fn(&mut App) + Clone + 'static,
+) -> El {
     let row = |name: &str, path: &str| {
-        let to = path.to_owned();
+        let (to, go) = (path.to_owned(), go.clone());
         folder_row(ui, name)
             .key(format!("folder-{path}"))
-            .on_press(move |a: &mut App| a.browse(&to))
+            .on_press(move |a: &mut App| go(a, &to))
     };
     let up = folder.parent.as_ref().map(|p| row("Up one folder", p));
     let inside = folder.entries.iter().map(|e| row(&e.name, &e.path));
-    let close = |a: &mut App| a.start.folder = None;
-    let here = folder.path.clone();
     dialog(
         ui,
         "Choose a folder",
@@ -283,10 +295,10 @@ fn browser(ui: &Ui, folder: &crate::start::Folder) -> El {
         [
             button(ui, "Cancel", false)
                 .key("dialog-cancel")
-                .on_press(close),
+                .on_press(close.clone()),
             button(ui, "Use this folder", true)
                 .key("dialog-ok")
-                .on_press(move |a: &mut App| a.set_start_folder(&here)),
+                .on_press(take),
         ],
         close,
     )

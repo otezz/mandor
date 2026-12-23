@@ -1,6 +1,7 @@
 //! The screens, put together from `components`.
 
 mod chat;
+mod menus;
 mod panel;
 mod sidebar;
 mod start;
@@ -31,6 +32,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         .children(chat::suggestions(app, &ui))
         .children(chat::open_menu(app, &ui))
         .children(start::overlays(app, &ui))
+        .children(menus::overlays(app, &ui))
         .children(app.said().map(|words| toast(&ui, words)))
 }
 

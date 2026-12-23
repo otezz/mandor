@@ -33,6 +33,19 @@ pub struct Session {
     pub live: bool,
     pub waiting: bool,
     pub last_active_at: Option<u64>,
+    pub muted: bool,
+    pub no_suspend: bool,
+    /// Starts without permission requests.
+    pub want_yolo: bool,
+    pub pr: Option<PullRequest>,
+}
+
+/// The pull request claude opened from a session.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PullRequest {
+    pub pr_number: u64,
+    pub pr_url: String,
 }
 
 impl Session {

@@ -1,5 +1,5 @@
 use rune::edit::TextEdit;
-use rune::{Align, El, Icon, Side, Tx, auto_grow, col, el, row, text, text_input};
+use rune::{Align, Color, El, Icon, Side, Tx, auto_grow, col, el, row, text, text_input};
 
 use super::icons::{CHECK, CHEVRON_DOWN, CLOSE, DOWN, FILE, FOLDER, STOP, UP, icon, small_icon};
 use super::layout::hairline;
@@ -460,11 +460,38 @@ pub fn path_line(ui: &Ui, path: &str, place: &str) -> El {
         .child(word(place))
 }
 
-/// A list of choices floating over the rest, above what is keyed `anchor`.
+/// A list of choices floating over the rest, beside what is keyed `anchor`.
 pub fn menu<S: 'static>(
     ui: &Ui,
     anchor: &str,
     side: Side,
+    heading: &str,
+    items: impl IntoIterator<Item = El>,
+    close: impl Fn(&mut S) + 'static,
+) -> El {
+    menu_list(ui, heading, items, close)
+        .anchored_fit(anchor, side, Align::Start, space::S1)
+        .focus_return(anchor)
+}
+
+/// A `menu` where the pointer is, in window points.
+pub fn menu_at<S: 'static>(
+    ui: &Ui,
+    (x, y): (f32, f32),
+    heading: &str,
+    items: impl IntoIterator<Item = El>,
+    close: impl Fn(&mut S) + 'static,
+) -> El {
+    menu_list(ui, heading, items, close).anchored_rect_fit(
+        [x, y, 0.0, 0.0],
+        Side::Bottom,
+        Align::Start,
+        0.0,
+    )
+}
+
+fn menu_list<S: 'static>(
+    ui: &Ui,
     heading: &str,
     items: impl IntoIterator<Item = El>,
     close: impl Fn(&mut S) + 'static,
@@ -481,8 +508,6 @@ pub fn menu<S: 'static>(
         .role("menu")
         .label(heading)
         .focus_group()
-        .anchored_fit(anchor, side, Align::Start, space::S1)
-        .focus_return(anchor)
         .scroll(rune::ScrollSpec::default())
         .modal(true, close);
     if !heading.is_empty() {
@@ -501,16 +526,35 @@ pub fn menu_part(content: El) -> El {
         .child(content)
 }
 
+/// Sets the items of a `menu` apart.
+pub fn menu_divider(ui: &Ui) -> El {
+    col().w_full().py(space::S1).child(hairline(ui))
+}
+
+/// An item that takes something away.
+pub fn menu_danger(ui: &Ui, label: &str) -> El {
+    menu_line(ui, label, "", ui.c.del)
+}
+
 /// One choice in a `menu`.
 pub fn menu_item(ui: &Ui, label: &str, about: &str, chosen: bool) -> El {
+    let item = menu_line(ui, label, about, ui.c.text);
+    if chosen {
+        item.child(small_icon(&CHECK, ui.c.text))
+    } else {
+        item
+    }
+}
+
+fn menu_line(ui: &Ui, label: &str, about: &str, color: Color) -> El {
     let mut words = col()
         .grow(1.0)
         .min_w(0.0)
-        .child(text(label).font(ui.body()).color(ui.c.text).truncate());
+        .child(text(label).font(ui.body()).color(color).truncate());
     if !about.is_empty() {
         words = words.child(text(about).font(ui.small()).color(ui.c.quiet).truncate());
     }
-    let item = row()
+    row()
         .w_full()
         .min_h(ui.pick(32.0, 44.0))
         .px(space::S2)
@@ -521,10 +565,5 @@ pub fn menu_item(ui: &Ui, label: &str, about: &str, chosen: bool) -> El {
         .hover_fill(ui.c.control)
         .role("menuitem")
         .label(label)
-        .child(words);
-    if chosen {
-        item.child(small_icon(&CHECK, ui.c.text))
-    } else {
-        item
-    }
+        .child(words)
 }

@@ -1,6 +1,6 @@
-use rune::{El, Tx};
+use rune::{El, PointerPress, Tx};
 
-use crate::app::App;
+use crate::app::{App, From, Target};
 use crate::components::icons::{GEAR, LAPTOP, PEN, PERSON};
 use crate::components::{
     empty_line, footer_bar, group_header, icon_button, label_header, nav_button, nav_list,
@@ -14,8 +14,18 @@ pub fn view(app: &App, ui: &Ui) -> El {
     sidebar_panel(ui)
         .child(nav(app, ui))
         .child(filters(app, ui))
-        .child(row_list("sessions", rows.iter().map(|i| item(ui, i))))
+        .child(with_menu(
+            row_list("sessions", rows.iter().map(|i| item(ui, i))),
+            Target::Group(Place::default(), None),
+        ))
         .child(footer(app, ui))
+}
+
+/// A right click opens the menu of `target`.
+fn with_menu(el: El, target: Target) -> El {
+    el.on_secondary_press(move |a: &mut App, at: PointerPress, _: &mut Tx| {
+        a.open_context(target.clone(), From::Point(at.x, at.y));
+    })
 }
 
 fn nav(app: &App, ui: &Ui) -> El {
@@ -62,21 +72,24 @@ fn item(ui: &Ui, item: &Item) -> El {
         Item::Empty(text) => empty_line(ui, text).key("empty"),
         Item::Group(g) => {
             let group = g.clone();
-            group_header(ui, g)
+            let header = group_header(ui, g)
                 .key(format!("group-{}", g.key))
-                .on_press(move |a: &mut App| a.toggle_group(&group))
+                .on_press(move |a: &mut App| a.toggle_group(&group));
+            with_menu(header, Target::Group(g.place.clone(), g.id.clone()))
         }
         Item::Session(s) => {
             let (at, narrow) = (s.at.clone(), ui.narrow);
-            session_row(ui, s)
-                .key(row_key(&s.at))
-                .on_press(move |a: &mut App, tx: &mut Tx| {
-                    tx.instant();
-                    a.open(at.clone());
-                    if !narrow {
-                        tx.focus_when_shown(a.main_field(), false);
-                    }
-                })
+            let row =
+                session_row(ui, s)
+                    .key(row_key(&s.at))
+                    .on_press(move |a: &mut App, tx: &mut Tx| {
+                        tx.instant();
+                        a.open(at.clone());
+                        if !narrow {
+                            tx.focus_when_shown(a.main_field(), false);
+                        }
+                    });
+            with_menu(row, Target::Session(s.at.clone()))
         }
     }
 }
