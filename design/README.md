@@ -65,7 +65,8 @@ Text needs a contrast of at least 4.5 to 1 against what it sits on.
 
 - **Session row:** 28 px (46 px on phones). Title fades. The end slot holds one
   thing: "Needs you" in red words, a blue dot (finished, not seen), the working
-  indicator, or the age when there is no status. Suspended rows are faint.
+  indicator, or the age when there is no status. Suspended rows are
+  faint, with a small moon before the age.
 - **Filters:** All, Active with its count, Recent, as plain words with an
   underline on the selected one. All and Active are grouped. Recent is one flat
   list split into Active and Inactive, each row led by its project tile.

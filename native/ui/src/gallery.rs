@@ -439,7 +439,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 .gap(space::S4)
                 .center_y()
                 .child(usage_ring(ui, 75.0))
-                .child(usage(ui, Some(32.0), "64.6K", "$1.84")),
+                .child(usage(ui, Some(32.0), "64.6K")),
         ))
         .child(one(
             "Menu items",
@@ -591,7 +591,7 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         menu_danger(ui, "Close session"),
     ];
     let facts = stack([
-        fact(ui, "Cost so far", "$1.84"),
+        fact(ui, "Background tasks", "2"),
         meter(ui, "Context", "32%", 32.0),
         meter(ui, "Weekly limit", "94%, starts again in 2d 3h", 94.0),
         server_row(

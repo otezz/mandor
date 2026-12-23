@@ -329,15 +329,15 @@ fn conversation(id: &str, events: &[Value]) -> Conversation {
         "busy": id == "config",
     }));
     model.now_ms = NOW;
-    let (used, tokens, cost) = match id {
-        "stream" => (32.0, 64_600, 1.84),
-        "titles" => (18.0, 36_100, 0.92),
-        _ => (57.0, 114_000, 3.47),
+    let (used, tokens) = match id {
+        "stream" => (32.0, 64_600),
+        "titles" => (18.0, 36_100),
+        _ => (57.0, 114_000),
     };
     let info = &mut model.info;
     info.model = "opus".into();
     info.effort = "high".into();
-    (info.context, info.tokens, info.cost) = (Some(used), Some(tokens), Some(cost));
+    (info.context, info.tokens) = (Some(used), Some(tokens));
     let mut c = Conversation::ready(model);
     let project = if id == "config" { "harbor" } else { "lumen" };
     c.location = Location {

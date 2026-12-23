@@ -29,9 +29,6 @@ pub fn usage_menu(app: &App, ui: &Ui) -> Option<El> {
         Some(meter(ui, name, &limit_words(&w, app.now_ms()), w.used))
     };
     parts.extend(limits.into_iter().filter_map(limit));
-    if let Some(cost) = info.cost {
-        parts.push(fact(ui, "Cost so far", &format!("${cost:.2}")));
-    }
     if parts.is_empty() {
         parts.push(dialog_text(ui, "Known after the first reply."));
     }

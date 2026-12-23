@@ -156,9 +156,8 @@ fn a_turn_that_ends_stops_its_calls() {
         "a",
         json!([tool("1", "Bash", json!({"command": "x"}))]),
     )]);
-    m.apply_events(&[json!({"type": "result", "subtype": "success", "total_cost_usd": 0.5})]);
+    m.apply_events(&[json!({"type": "result", "subtype": "success"})]);
     assert_eq!(outline(&m), ["[Bash:Stopped]"]);
-    assert_eq!(m.info.cost, Some(0.5));
 }
 
 #[test]

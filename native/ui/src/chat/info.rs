@@ -72,7 +72,6 @@ pub struct Info {
     /// Of the context, from 0 to 100.
     pub context: Option<f64>,
     pub tokens: Option<u64>,
-    pub cost: Option<f64>,
     pub five_hour: Option<Window>,
     pub seven_day: Option<Window>,
 }

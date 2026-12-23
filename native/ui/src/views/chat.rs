@@ -38,8 +38,7 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> Vec<El> {
 pub fn header(app: &App, ui: &Ui) -> Option<El> {
     let info = &app.conversation()?.model.info;
     let tokens = info.tokens.map_or(String::new(), short_count);
-    let cost = info.cost.map_or(String::new(), |c| format!("${c:.2}"));
-    let used = usage(ui, info.context, &tokens, &cost)
+    let used = usage(ui, info.context, &tokens)
         .key(Menu::Usage.key())
         .on_press(App::open_usage);
     Some(used)

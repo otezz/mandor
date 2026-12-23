@@ -1,5 +1,6 @@
 use rune::{Cycle, El, col, el, row, text};
 
+use super::icons::{MOON, small_icon};
 use crate::sessions::{RowState, Tile};
 use crate::style::{Ui, radius, space};
 
@@ -60,7 +61,13 @@ pub fn state_mark(ui: &Ui, state: RowState, age: &str) -> El {
         RowState::Asks => text("Needs you").font(ui.small_strong()).color(ui.c.needs),
         RowState::Unseen => unseen_dot(ui),
         RowState::Working => working_mark(ui),
-        RowState::Idle | RowState::Asleep => text(age).font(ui.small()).color(ui.c.faint),
+        RowState::Idle => text(age).font(ui.small()).color(ui.c.faint),
+        RowState::Asleep => row()
+            .gap(space::S1)
+            .center_y()
+            .label("Not running")
+            .child(small_icon(&MOON, ui.c.faint))
+            .child(text(age).font(ui.small()).color(ui.c.faint)),
     }
 }
 
@@ -83,7 +90,7 @@ pub fn usage_ring(ui: &Ui, used: f64) -> El {
 }
 
 /// What a session has used so far, for its header.
-pub fn usage(ui: &Ui, used: Option<f64>, tokens: &str, cost: &str) -> El {
+pub fn usage(ui: &Ui, used: Option<f64>, tokens: &str) -> El {
     let word = |words: &str| text(words).font(ui.small()).color(ui.c.quiet);
     let said = match used {
         Some(used) => format!("{used:.0}% of the context used"),
@@ -102,9 +109,6 @@ pub fn usage(ui: &Ui, used: Option<f64>, tokens: &str, cost: &str) -> El {
         .child(usage_ring(ui, used.unwrap_or(0.0)));
     if !tokens.is_empty() {
         line = line.child(word(tokens));
-    }
-    if !cost.is_empty() && !ui.narrow {
-        line = line.child(word(cost));
     }
     line
 }

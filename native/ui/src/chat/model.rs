@@ -639,9 +639,6 @@ impl ChatModel {
         self.doing = None;
         self.finish_stream();
         self.finish_calls();
-        if let Some(cost) = ev["total_cost_usd"].as_f64() {
-            self.info.cost = Some(cost);
-        }
         if ev["subtype"] == "error_during_execution" {
             self.note(ev, "Interrupted", false);
         } else if ev["is_error"] == true {
