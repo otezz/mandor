@@ -279,7 +279,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
             ],
         ),
     ];
-    screen(ui).child(panes(body).padding(space::S5).gap(space::S6))
+    screen(ui, [0.0; 4]).child(panes(body).padding(space::S5).gap(space::S6))
 }
 
 /// The terminal's components, and what floats over a screen.
@@ -287,7 +287,7 @@ pub fn terminal(app: &App, cx: &mut Cx<App>) -> El {
     let ui = &app.ui(cx.window_size().0);
     keyboard(ui, cx);
     let Some(t) = app.terminal() else {
-        return screen(ui);
+        return screen(ui, [0.0; 4]);
     };
     let colors = app.terminal_colors();
     let shown = |rows: &mut Rows, focused, composing| {
@@ -333,7 +333,7 @@ pub fn terminal(app: &App, cx: &mut Cx<App>) -> El {
             "Without the keyboard",
             shown(&mut rows, false, ""),
         ));
-    screen(ui).child(panes([screens, notes]).padding(space::S5).gap(space::S6))
+    screen(ui, [0.0; 4]).child(panes([screens, notes]).padding(space::S5).gap(space::S6))
 }
 
 /// The conversation's components.
@@ -627,7 +627,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 row,
             ))
         }));
-    screen(ui)
+    screen(ui, [0.0; 4])
         .fill(ui.c.surface)
         .child(panes([talk, boxes]).padding(space::S5).gap(space::S6))
 }
@@ -829,7 +829,7 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
             ),
         ],
     ));
-    screen(ui)
+    screen(ui, [0.0; 4])
         .child(
             panes([
                 parts,
@@ -856,5 +856,5 @@ pub fn viewer(app: &App, cx: &mut Cx<App>) -> El {
     let shade = |i: u32| [(i % 320 * 255 / 320) as u8, (i / 320) as u8, 160, 255];
     let picture = rune::Pixels::new();
     picture.set(320, 200, (0..320 * 200).flat_map(shade).collect::<Vec<_>>());
-    screen(ui).child(picture_viewer(ui, &picture, App::close_picture))
+    screen(ui, [0.0; 4]).child(picture_viewer(ui, &picture, App::close_picture))
 }

@@ -11,9 +11,12 @@ pub fn keyboard<S>(ui: &Ui, cx: &mut Cx<S>) {
     cx.tab_into_view();
 }
 
-/// The window's background, holding everything else.
-pub fn screen(ui: &Ui) -> El {
-    col().w_full().h_full().fill(ui.c.canvas)
+/// The window's background, holding everything else, which stays `clear` of what a phone has
+/// at its edges: from the top clockwise.
+pub fn screen(ui: &Ui, clear: [f32; 4]) -> El {
+    let [top, right, bottom, left] = clear;
+    let screen = col().w_full().h_full().fill(ui.c.canvas);
+    screen.pt(top).pr(right).pb(bottom).pl(left)
 }
 
 /// What is side by side under the title bar.

@@ -129,7 +129,7 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
         can.then(|| plain("Add to split view", |a, at, tx| a.add_pane(at, tx)))
     };
     let own_window = Only::Session(at.clone());
-    let own_window = (!ui.narrow && !app.only_session()).then(|| {
+    let own_window = (!ui.narrow && !app.phone && !app.only_session()).then(|| {
         item(ui, "Open in a new window", "", false, move |a, _| {
             a.pop_out(&own_window);
         })
@@ -150,7 +150,7 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
     let rename = plain("Rename", |a, at, tx| {
         a.ask_name(Target::Session(at.clone()), tx);
     });
-    let folder = here.then(|| {
+    let folder = (here && !app.phone).then(|| {
         [
             plain("Open in editor", |a, at, _| a.open_folder(at, "editor")),
             plain("Open in terminal", |a, at, _| a.open_folder(at, "terminal")),

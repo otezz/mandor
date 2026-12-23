@@ -166,3 +166,20 @@ fn sessions_and_machines_open_in_a_window_of_their_own() {
     ));
     assert!(!offers(Target::Group(place(None), None), "do-own-window"));
 }
+
+#[test]
+fn a_phone_asks_which_mandor_to_talk_to() {
+    let mut app = App::new(None);
+    app.on_phone();
+    app.connecting = Some(Default::default());
+    let mut rt = Runtime::new(app, views::root, (393.0, 852.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.02);
+    assert!(rt.find("sidebar").is_none());
+    rt.click("connect-url");
+    rt.key(Key::Text("http://example.com".into()).into());
+    rt.click("connect");
+    rt.frame(0.02);
+    let page = rt.state.connecting.as_ref().unwrap();
+    assert!(page.trouble.contains("https") && !page.busy);
+}

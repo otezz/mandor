@@ -69,7 +69,9 @@ impl App {
         self.settings = Some(Page::new(&self.prefs));
         self.shown = Shown::Session;
         self.look_for_update();
-        self.at_login(None);
+        if !self.phone {
+            self.at_login(None);
+        }
         self.link.work(|link, api| {
             let post = |msg| link.post(Msg::Settings(msg));
             post(SettingsMsg::Profiles(read(

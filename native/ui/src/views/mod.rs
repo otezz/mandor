@@ -1,6 +1,7 @@
 //! The screens, put together from `components`.
 
 mod chat;
+mod connect;
 mod menus;
 mod panel;
 mod settings;
@@ -30,6 +31,13 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
     let ui = app.ui(cx.window_size().0);
     keyboard(&ui, cx);
     cx.caption_color(ui.c.quiet);
+    let clear = {
+        let [top, right, bottom, left] = cx.safe_area();
+        [top, right, bottom.max(cx.keyboard_inset()), left]
+    };
+    if let Some(page) = &app.connecting {
+        return screen(&ui, clear).child(connect::page(&ui, page));
+    }
     let list = sidebar::sidebar_shown(app, &ui);
     let main = !list || !ui.narrow;
     let any = app.sections.iter().any(|s| !s.list.sessions.is_empty());
@@ -40,7 +48,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         None if app.start.page => start::page(app, &ui, list),
         None => panel::view(app, &ui, list),
     });
-    screen(&ui)
+    screen(&ui, clear)
         .child(title_bar(&ui, cx.chrome_insets(), window_buttons(app, &ui)))
         .children(lost.map(|_| banner(&ui, LOST)))
         .child(panes(sidebar.into_iter().chain(panel)))

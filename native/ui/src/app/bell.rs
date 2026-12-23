@@ -71,7 +71,7 @@ impl App {
     /// `at` just asked for the user. Rings once until it has been seen.
     pub(super) fn ring_for(&mut self, at: SessionRef) {
         // The window that shows them all rings.
-        if self.only.is_some() {
+        if self.only.is_some() || self.phone {
             return;
         }
         let muted = self.session(&at).is_none_or(|(_, s)| s.muted);

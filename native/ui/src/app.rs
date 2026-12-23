@@ -5,6 +5,7 @@ mod arrange;
 mod bell;
 mod chats;
 mod compose;
+mod connect;
 mod find;
 mod folders;
 mod mcp;
@@ -49,6 +50,7 @@ pub use bell::FILE as BELL_FILE;
 pub use chats::{COMPOSER, Menu, short_path};
 use chats::{ChatMsg, Chats};
 use compose::Added;
+pub use connect::Connecting;
 pub use find::FIND;
 pub use folders::{PickFor, Picking};
 pub use mcp::{Act, Servers};
@@ -82,6 +84,9 @@ pub struct Said {
 const UNREACHABLE: &str = "Can't reach Mandor";
 
 pub enum Msg {
+    /// The Mandor to talk to, or `None` to ask for it.
+    Access(Option<(String, String)>),
+    NoAccess(String),
     Connected,
     /// Mandor can't be reached; tried again and again.
     Lost,
@@ -265,6 +270,10 @@ pub struct App {
     said: Option<Said>,
     /// What is selected in a conversation is copied at once.
     pub copy_on_select: bool,
+    /// There is no desktop around the app.
+    pub phone: bool,
+    /// Which Mandor to talk to is being asked.
+    pub connecting: Option<Connecting>,
     /// The window goes to the tray when it is closed.
     pub tray: bool,
     show_tray: Option<Box<dyn Fn(bool)>>,
@@ -346,6 +355,8 @@ impl App {
             next_second: 0.0,
             said: None,
             copy_on_select: false,
+            phone: false,
+            connecting: None,
             tray: false,
             show_tray: None,
             hidden: Cell::new(false),
@@ -365,6 +376,13 @@ impl App {
     pub fn start(&mut self, waker: Waker) {
         self.pictures = Some(Rc::new(ImageCache::new(waker.clone())));
         let _ = self.link.waker.set(waker);
+        if self.phone && self.link.api.is_none() {
+            self.find_access();
+        }
+        self.listen();
+    }
+
+    fn listen(&mut self) {
         let Some(api) = &self.link.api else { return };
         let (events, connects, losses) = (self.link.clone(), self.link.clone(), self.link.clone());
         api.start_events(
@@ -469,6 +487,8 @@ impl App {
 
     fn receive(&mut self, msg: Msg) -> bool {
         match msg {
+            Msg::Access(access) => self.take_access(access),
+            Msg::NoAccess(why) => self.no_access(why),
             Msg::Connected => {
                 self.load(None);
                 self.load_store();

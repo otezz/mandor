@@ -146,6 +146,9 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
             .key("set-tray")
             .on_press(move |a: &mut App| a.keep_in_tray(!tray)),
     )];
+    if app.phone {
+        own.clear();
+    }
     own.extend(page.at_login.map(|on| {
         setting_row(
             ui,

@@ -7,6 +7,8 @@ is the one agreed in `design/README.md` and `design/mockup.html`.
 
 - `ui/` (`mandor-ui`): everything on screen, with no platform code.
 - `desktop/` (`mandor-native`): the window around it.
+- `ios/` (`mandor-ios`): the same on an iPhone, a trial. `ios/simulator.sh` builds and starts it
+  in a simulator. A debug build takes `MANDOR_URL` and `MANDOR_TOKEN` instead of asking.
 
 ## Run
 
