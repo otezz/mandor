@@ -5,15 +5,6 @@
 // its events, and `machine_invoke` runs its commands. Tokens never reach this
 // window. This computer's events come in through onEvent with LOCAL.
 
-import { h, icon } from "./icons.js";
-import {
-  groupHeader,
-  sessionRow,
-  sessionTile,
-  tile,
-  tileColors,
-} from "./rows.js";
-
 const REFRESH_DELAY_MS = 200;
 const COLLAPSED_KEY = "mandor.machineCollapsed";
 // Events after which the session list is read again; status changes are
@@ -164,11 +155,6 @@ export class MachineSections {
     return out;
   }
 
-  // Whether anything is listed besides the window's own sessions.
-  any() {
-    return this.machines.size > 0 || this.local.profiles.length > 0;
-  }
-
   // The row shown in the main area, highlighted; null for none.
   select(machineId, id, profileId = null) {
     this.active =
@@ -202,7 +188,6 @@ export class MachineSections {
         s.status = payload.status;
         if (typeof waiting === "boolean") s.waiting = waiting;
         s.live = true;
-        s.lastActiveAt = Date.now();
         found = true;
       }
       if (found) this.changed();
@@ -333,19 +318,15 @@ export class MachineSections {
     return { el: frag, matches };
   }
 
-  // A group's header under a machine or profile; null is "Ungrouped".
+  // A group's header under a machine or profile, marked up like the
+  // window's own group headers; null is "Ungrouped".
   groupLabel(m, p, group, key, count, collapsed) {
-    const { header } = groupHeader(group?.name ?? "Ungrouped", {
-      lead: group
-        ? tile(group.name, tileColors(p.groups).get(group.id))
-        : icon("folder", "group-icon"),
-      count,
-      collapsed,
-    });
-    header.classList.add("machine-group");
+    const header = document.createElement("div");
+    header.className = "group-header machine-group";
     header.dataset.machine = m.id;
     header.dataset.profile = p.id ?? "";
     header.dataset.group = group?.id ?? "";
+    this.fillHeader(header, group?.name ?? "Ungrouped", count, collapsed);
     header.addEventListener("click", () => this.toggle(key));
     this.onHeaderMenu(
       header,
@@ -368,77 +349,123 @@ export class MachineSections {
   }
 
   header(m, count, collapsed) {
-    const { header } = groupHeader(m.name, {
-      lead: icon("laptop", "group-icon"),
-      count,
-      collapsed,
-      extra: h("span", "machine-state", m.connected ? "Connected" : "Offline"),
-    });
-    header.classList.add("machine-header");
+    const header = document.createElement("div");
+    header.className = "group-header machine-header";
     header.dataset.machine = m.id;
     if (!m.connected) header.classList.add("offline");
+    const state = Object.assign(document.createElement("span"), {
+      className: "machine-state",
+      textContent: m.connected ? "" : "offline",
+    });
     if (m.error) header.title = m.error;
+    this.fillHeader(header, m.name, count, collapsed, state);
     header.addEventListener("click", () => this.toggle(m.id));
     this.onHeaderMenu(header, m, null, null, "machine");
     return header;
   }
 
   profileHeader(key, p, count, collapsed, nested) {
-    const { header } = groupHeader(p.name, {
-      lead: icon("user", "group-icon"),
-      count,
-      collapsed,
-    });
-    header.classList.add("profile-header");
+    const header = document.createElement("div");
+    header.className = "group-header profile-header";
     if (nested) header.classList.add("nested");
     header.dataset.profile = p.id;
+    this.fillHeader(header, p.name, count, collapsed);
     header.addEventListener("click", () => this.toggle(key));
     return header;
   }
 
-  row(m, p, s) {
-    const exited = s.status === "exited";
-    const folder = (s.cwd || "").split("/").filter(Boolean).pop() || s.cwd;
-    const { row, name, suspend, close } = sessionRow(s, {
-      tile: sessionTile(
-        s,
-        p.groups.find((g) => g.id === s.groupId),
-        tileColors(p.groups),
-      ),
-      title: `${s.name}\n${m.local ? p.name : m.name}: ${s.cwd || ""}\nsession: ${s.id}`,
-      sub: [s.waiting ? "Waiting for you" : STATUS_LABEL[s.status], folder]
-        .filter(Boolean)
-        .join(" · "),
-      at: s.lastActiveAt,
-      canSuspend: s.live && !s.incognito,
-      exited,
+  fillHeader(header, name, count, collapsed, extra) {
+    const caret = Object.assign(document.createElement("span"), {
+      className: "group-caret",
+      textContent: collapsed ? "▸" : "▾",
     });
-    row.classList.add("machine-row");
+    const label = Object.assign(document.createElement("span"), {
+      className: "group-name",
+      textContent: name,
+    });
+    const countEl = Object.assign(document.createElement("span"), {
+      className: "group-count",
+      textContent: String(count),
+    });
+    header.append(caret, label, ...(extra ? [extra] : []), countEl);
+  }
+
+  // Marked up like the window's own rows (app.js buildRow): the same marks
+  // and the same suspend and close buttons on hover.
+  row(m, p, s) {
+    const row = document.createElement("div");
+    row.className = "session-row machine-row";
     row.dataset.machine = m.id;
     row.dataset.profile = p.id ?? "";
+    row.dataset.id = s.id;
     const profile = p.id ?? null;
     const a = this.active;
     const active =
       a && a.machine === m.id && a.id === s.id && a.profile === profile;
     if (active) row.classList.add("active");
+    const exited = s.status === "exited";
     if (exited) row.classList.add("exited");
     else if (!s.live) row.classList.add("cold");
     if (s.waiting) row.classList.add("asking");
     else if (!active && s.status === "needs-attention")
       row.classList.add("has-attention");
-    else if (s.status === "working") row.classList.add("working");
+    else if (!active && s.status === "working") row.classList.add("working");
+    const span = (className, textContent, title) =>
+      Object.assign(document.createElement("span"), {
+        className,
+        textContent,
+        title: title ?? "",
+      });
+    row.append(span("s-badge", ""));
+    if (s.incognito)
+      row.append(span("s-incognito", "🕶", "Incognito: nothing saved to disk"));
+    if (s.wantYolo)
+      row.append(span("s-yolo", "⚡", "YOLO mode: runs tools without asking"));
+    if (s.noSuspend)
+      row.append(span("s-pinned", "📌", "Exempt from idle auto-suspend"));
+    if (s.muted) row.append(span("s-pinned", "🔕", "Notifications muted"));
+    if (s.status === "suspended")
+      row.append(
+        span("s-suspended", "💤", "Suspended to free memory: click to resume"),
+      );
+    const where = m.local ? p.name : m.name;
+    const name = span(
+      "s-name",
+      s.name + (exited ? " (exited)" : ""),
+      `${s.name}\n${where}: ${s.cwd || ""}\nsession: ${s.id}`,
+    );
+    const folder = (s.cwd || "").split("/").filter(Boolean).pop() || s.cwd;
+    const sub = span(
+      "s-sub",
+      [s.waiting ? "Waiting for you" : STATUS_LABEL[s.status], folder]
+        .filter(Boolean)
+        .join(" · "),
+    );
+    const text = span("s-text", "");
+    text.append(name, sub);
+    row.append(text);
     name.addEventListener("dblclick", (e) => {
       e.stopPropagation();
       this.act?.("rename", m.id, s.id, profile);
     });
-    for (const [button, action] of [
-      [suspend, "suspend"],
-      [close, "close"],
-    ])
-      button?.addEventListener("click", (e) => {
+    const button = (className, textContent, title, action) => {
+      const b = span(className, textContent, title);
+      b.addEventListener("click", (e) => {
         e.stopPropagation();
         this.act?.(action, m.id, s.id, profile);
       });
+      return b;
+    };
+    if (s.live && !s.incognito)
+      row.append(
+        button(
+          "s-suspend",
+          "💤",
+          "Suspend (free memory): resumable later",
+          "suspend",
+        ),
+      );
+    row.append(button("s-close", "✕", "Close session", "close"));
     row.addEventListener("click", () => {
       if (!name.isContentEditable) this.open(m.id, s.id, profile);
     });
