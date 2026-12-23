@@ -163,13 +163,15 @@ fn a_machine_is_added_and_changed_in_the_same_form() {
 
 #[test]
 fn an_older_mandor_has_no_machines_to_set_up() {
-    let mut app = demo::settings(Section::Machines);
-    app.machines = None;
-    let mut rt = window(app, (1240.0, 900.0));
+    let old = |update| {
+        let mut app = demo::settings(Section::Machines);
+        app.machines = None;
+        app.update = update;
+        window(app, (1240.0, 900.0))
+    };
+    let rt = old(false);
     assert!(rt.find("add-machine").is_none() && rt.find("restart-for-machines").is_none());
-    rt.state.update = true;
-    rt.frame(0.02);
-    rt.frame(0.02);
+    let mut rt = old(true);
     click(&mut rt, "restart-for-machines");
     let dialog = &rt.state.dialog;
     assert!(matches!(dialog, Some(Dialog::Confirm(Confirm::Restart))));
