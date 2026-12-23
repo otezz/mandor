@@ -8,7 +8,7 @@ use rune::{Key, KeyEvent, SelectionChange, Tx, WindowPlacement};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{App, Msg, Target};
+use super::{App, Msg};
 use crate::sessions::{Filter, Place, SessionRef, find};
 
 const ZOOMS: [f32; 11] = [0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5];
@@ -164,6 +164,12 @@ impl App {
         }));
     }
 
+    /// Whether the narrow layout is on screen.
+    pub(super) fn is_narrow(&self) -> bool {
+        let drawn = self.drawn.get();
+        drawn.is_some_and(|d| self.ui(d.size.0 as f32 / self.zoom).narrow)
+    }
+
     /// The window goes away.
     pub fn closing(&mut self, _: &mut Tx) {
         self.keep_look();
@@ -242,10 +248,7 @@ impl App {
             Key::Command('-' | '_') => self.set_zoom(next_zoom(self.zoom, false)),
             Key::Command('0') => self.set_zoom(1.0),
             Key::Function(2) if self.dialog.is_none() => {
-                let Some(at) = self.current.clone() else {
-                    return false;
-                };
-                self.ask_name(Target::Session(at), tx);
+                return self.name_pointed(tx);
             }
             Key::Escape if self.settings.is_some() && self.nothing_over() => {
                 self.close_settings();
@@ -279,7 +282,8 @@ impl App {
             && self.menu.is_none()
             && self.context.is_none()
             && self.viewing.is_none()
-            && self.start.folder.is_none()
+            && self.picking.is_none()
+            && self.renaming.is_none()
             && !self.text_menu.as_ref().is_some_and(|m| m.is_open())
     }
 }

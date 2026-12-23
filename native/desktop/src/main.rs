@@ -37,7 +37,13 @@ const SCENES: &[Scene] = &[
     ("empty", |a| replace(a, demo::nothing_open())),
     ("folders", |a| {
         replace(a, demo::new_session());
-        a.start.folder = Some(demo::folder());
+        a.picking = Some(demo::picking());
+        a.name_new_folder();
+    }),
+    ("naming", |a| {
+        replace(a, demo::app());
+        let name = rune::edit::TextEdit::new("Migrate config loader");
+        a.renaming = Some((Target::Session(demo::here("config")), name));
     }),
     ("menu", |a| {
         replace(a, demo::app());

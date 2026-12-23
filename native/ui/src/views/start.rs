@@ -2,15 +2,18 @@
 
 use rune::{El, Side, Tx};
 
-use crate::app::{App, Dialog, EARLIER, Menu, START_NAME, Shown, short_path};
+use crate::app::{App, Dialog, EARLIER, Joins, Menu, PickFor, START_NAME, Shown, short_path};
 use crate::components::icons::{BACK, CLOSE};
 use crate::components::*;
 use crate::sessions::{Place, Section, age_text};
-use crate::start::{Earlier, Folder, MODELS, Start, folder_name};
+use crate::start::{Earlier, MODELS, Start, folder_name};
 use crate::style::Ui;
 
 /// The most earlier sessions listed; the filter finds the rest.
 const LISTED: usize = 100;
+
+/// The name of a folder to be made.
+const NEW_FOLDER: &str = "new-folder-name";
 
 /// The panel when no session is open.
 pub fn empty(app: &App, ui: &Ui) -> El {
@@ -34,16 +37,78 @@ pub fn empty(app: &App, ui: &Ui) -> El {
     note(ui, heading, "Start a new one, or resume one from before.").child(button_row(buttons))
 }
 
-/// The folders of the computer the new session goes to, over its page.
+/// Picks a folder on the computer it is for: by going through them, or by writing its path.
 pub fn folders(app: &App, ui: &Ui) -> Option<El> {
-    let folder = app.start.folder.as_ref()?;
-    let here = folder.path.clone();
-    Some(browser(
+    let picking = app.picking.as_ref().filter(|_| app.approvals.is_empty())?;
+    let folder = &picking.folder;
+    let row = |name: &str, path: &str| {
+        let to = path.to_owned();
+        folder_row(ui, name)
+            .key(format!("folder-{path}"))
+            .on_press(move |a: &mut App| a.go_to_folder(&to))
+    };
+    let up = folder.parent.as_ref().map(|p| row("Up one folder", p));
+    let inside = folder.entries.iter().map(|e| row(&e.name, &e.path));
+    let path = text_field(
         ui,
-        folder,
-        App::browse,
-        move |a| a.set_start_folder(&here),
-        |a| a.start.folder = None,
+        "folder-path",
+        "Path",
+        "~/code",
+        &folder.typed,
+        App::typed_folder,
+        |a: &mut App, _: &mut Tx| a.go_to_typed(),
+    );
+    let new = folder.new.as_ref().map(|name| {
+        text_field(
+            ui,
+            NEW_FOLDER,
+            "New folder in this one",
+            "Name",
+            name,
+            App::new_folder_name,
+            |a: &mut App, _: &mut Tx| a.make_folder(),
+        )
+    });
+    let trouble =
+        (!folder.trouble.is_empty()).then(|| event_line(ui, &folder.trouble, true).key("trouble"));
+    let content = [
+        path,
+        dialog_list(ui, "folders", up.into_iter().chain(inside)),
+    ];
+    let making = folder.new.is_some();
+    let make = button(
+        ui,
+        if making {
+            "Create folder"
+        } else {
+            "New folder"
+        },
+        false,
+    )
+    .key("new-folder")
+    .on_press(move |a: &mut App, tx: &mut Tx| {
+        if making {
+            return a.make_folder();
+        }
+        a.name_new_folder();
+        tx.focus_when_shown(NEW_FOLDER, false);
+    });
+    let buttons = [
+        make,
+        button(ui, "Cancel", false)
+            .key("dialog-cancel")
+            .on_press(App::close_folder),
+        button(ui, "Use this folder", true)
+            .key("dialog-ok")
+            .on_press(App::take_folder),
+    ];
+    let content = content.into_iter().chain(new).chain(trouble);
+    Some(dialog(
+        ui,
+        "Choose a folder",
+        content,
+        buttons,
+        App::close_folder,
     ))
 }
 
@@ -235,7 +300,10 @@ fn resume_here(app: &App, ui: &Ui) -> El {
 fn earlier(app: &App, ui: &Ui, e: &Earlier, title: &str, place: &str, about: &str) -> El {
     let id = e.id.clone();
     let age = age_text(Some(e.mtime * 1000), app.now_ms());
-    earlier_row(ui, title, place, about, &age)
+    let here = app.start_list().into_iter().flat_map(|l| &l.sessions);
+    let listed = here.into_iter().any(|s| s.id == e.id);
+    let end = if listed { "In the sidebar" } else { &age };
+    earlier_row(ui, title, place, about, end)
         .key(format!("earlier-{}", e.id))
         .on_press(move |a: &mut App| a.continue_session(&id))
 }
@@ -297,104 +365,81 @@ pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
     let pick = |label: &str, about: &str, chosen: bool| {
         menu_item(ui, label, about, chosen).key(format!("item-{label}-{about}"))
     };
-    let items: Vec<El> = match which {
-        Menu::Place => {
-            let one = |section: &Section| {
-                let place = section.place.clone();
-                pick(place_name(Some(section)), "", place == s.place).on_press(
-                    move |a: &mut App, tx: &mut Tx| match new {
-                        true => a.new_session(place.clone(), None, tx),
-                        false => a.resume_session(place.clone(), tx),
-                    },
-                )
-            };
-            app.sections.iter().map(one).collect()
-        }
-        Menu::Folder => {
-            let one = |path: &String| {
-                let to = path.clone();
-                pick(folder_name(path), &short_path(path), *path == s.cwd).on_press(
+    let items: Vec<El> =
+        match which {
+            Menu::Place => {
+                let one = |section: &Section| {
+                    let place = section.place.clone();
+                    pick(place_name(Some(section)), "", place == s.place).on_press(
+                        move |a: &mut App, tx: &mut Tx| match new {
+                            true => a.new_session(place.clone(), None, tx),
+                            false => a.resume_session(place.clone(), tx),
+                        },
+                    )
+                };
+                app.sections.iter().map(one).collect()
+            }
+            Menu::Folder => {
+                let one = |path: &String| {
+                    let (to, gone) = (path.clone(), path.clone());
+                    let choose = pick(folder_name(path), &short_path(path), *path == s.cwd)
+                        .on_press(move |a: &mut App| {
+                            a.menu = None;
+                            a.set_start_folder(&to);
+                        });
+                    let forget = mini_button(ui, &CLOSE, "Take off this list")
+                        .key(format!("forget-{path}"))
+                        .on_press(move |a: &mut App| a.forget_recent(&gone));
+                    row_actions(ui, choose, [forget])
+                };
+                let from = match s.cwd.as_str() {
+                    "" => s.recent.first().cloned().unwrap_or_default(),
+                    cwd => cwd.to_owned(),
+                };
+                let browse = menu_item(ui, "Browse", "", false).key("browse").on_press(
                     move |a: &mut App| {
-                        a.menu = None;
-                        a.set_start_folder(&to);
+                        a.pick_folder(PickFor::Start(a.start.visit), Some(&from));
                     },
-                )
-            };
-            let from = match s.cwd.as_str() {
-                "" => s.recent.first().cloned().unwrap_or_default(),
-                cwd => cwd.to_owned(),
-            };
-            let browse =
-                menu_item(ui, "Browse", "", false)
-                    .key("browse")
-                    .on_press(move |a: &mut App| {
+                );
+                let recent = s.recent.iter().map(one);
+                let apart = (!s.recent.is_empty()).then(|| menu_divider(ui));
+                recent.chain(apart).chain([browse]).collect()
+            }
+            Menu::Group => {
+                let one = |id: &str, name: &str| {
+                    let to = id.to_owned();
+                    let chosen = s.group.as_deref().unwrap_or("") == id;
+                    pick(name, "", chosen).on_press(move |a: &mut App| {
                         a.menu = None;
-                        a.browse(&from);
+                        a.set_start_group(&to);
+                    })
+                };
+                let groups = app.start_list().map_or(&[][..], |l| &l.groups);
+                let named = groups.iter().map(|g| one(&g.id, &g.name));
+                let place = s.place.clone();
+                let new = menu_item(ui, "New group", "", false)
+                    .key("start-new-group")
+                    .on_press(move |a: &mut App, tx: &mut Tx| {
+                        a.ask_new_group(place.clone(), Joins::Start, tx);
                     });
-            let recent = s.recent.iter().map(one);
-            let apart = (!s.recent.is_empty()).then(|| menu_divider(ui));
-            recent.chain(apart).chain([browse]).collect()
-        }
-        Menu::Group => {
-            let one = |id: &str, name: &str| {
-                let to = id.to_owned();
-                let chosen = s.group.as_deref().unwrap_or("") == id;
-                pick(name, "", chosen).on_press(move |a: &mut App| {
-                    a.menu = None;
-                    a.set_start_group(&to);
-                })
-            };
-            let groups = app.start_list().map_or(&[][..], |l| &l.groups);
-            let named = groups.iter().map(|g| one(&g.id, &g.name));
-            [one("", "Ungrouped")].into_iter().chain(named).collect()
-        }
-        Menu::NewModel => {
-            let one = |(value, label): &(&'static str, &'static str)| {
-                let value = *value;
-                pick(label, "", s.model == value).on_press(move |a: &mut App| {
-                    a.menu = None;
-                    value.clone_into(&mut a.start.model);
-                })
-            };
-            MODELS.iter().map(one).collect()
-        }
-        _ => return None,
-    };
+                [one("", "Ungrouped")]
+                    .into_iter()
+                    .chain(named)
+                    .chain([menu_divider(ui), new])
+                    .collect()
+            }
+            Menu::NewModel => {
+                let one = |(value, label): &(&'static str, &'static str)| {
+                    let value = *value;
+                    pick(label, "", s.model == value).on_press(move |a: &mut App| {
+                        a.menu = None;
+                        value.clone_into(&mut a.start.model);
+                    })
+                };
+                MODELS.iter().map(one).collect()
+            }
+            _ => return None,
+        };
     let close = |a: &mut App| a.menu = None;
     Some(menu(ui, which.key(), Side::Bottom, "", items, close))
-}
-
-/// Looks through folders to pick one: `go` into another, or `take` this one.
-pub fn browser(
-    ui: &Ui,
-    folder: &Folder,
-    go: impl Fn(&mut App, &str) + Clone + 'static,
-    take: impl Fn(&mut App) + 'static,
-    close: impl Fn(&mut App) + Clone + 'static,
-) -> El {
-    let row = |name: &str, path: &str| {
-        let (to, go) = (path.to_owned(), go.clone());
-        folder_row(ui, name)
-            .key(format!("folder-{path}"))
-            .on_press(move |a: &mut App| go(a, &to))
-    };
-    let up = folder.parent.as_ref().map(|p| row("Up one folder", p));
-    let inside = folder.entries.iter().map(|e| row(&e.name, &e.path));
-    dialog(
-        ui,
-        "Choose a folder",
-        [
-            dialog_text(ui, &short_path(&folder.path)),
-            dialog_list(ui, "folders", up.into_iter().chain(inside)),
-        ],
-        [
-            button(ui, "Cancel", false)
-                .key("dialog-cancel")
-                .on_press(close.clone()),
-            button(ui, "Use this folder", true)
-                .key("dialog-ok")
-                .on_press(take),
-        ],
-        close,
-    )
 }

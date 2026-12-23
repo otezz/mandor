@@ -5,8 +5,10 @@ mod arrange;
 mod chats;
 mod compose;
 mod find;
+mod folders;
 mod mcp;
 mod menus;
+mod naming;
 mod settings;
 mod split;
 mod start;
@@ -45,8 +47,10 @@ pub use chats::{COMPOSER, Menu, short_path};
 use chats::{ChatMsg, Chats};
 use compose::Added;
 pub use find::FIND;
+pub use folders::{PickFor, Picking};
 pub use mcp::{Act, Servers};
-pub use menus::{Context, Dialog, From, NAME, Target, Worktree};
+pub use menus::{Context, Dialog, From, Target, Worktree};
+pub use naming::{Joins, NAME, NAME_HERE};
 use settings::SettingsMsg;
 pub use settings::{Confirm, GroupEdit};
 pub use split::{pane_key, transcript_key};
@@ -95,8 +99,8 @@ pub enum Msg {
     Trouble(String),
     /// To close a session, once it is known whether it has a worktree.
     AskClose(SessionRef, Option<Worktree>),
-    /// A folder looked into, for a group to collect sessions from.
-    GroupFolder(Place, String, Folder),
+    /// A folder looked into.
+    Folder(PickFor, Result<Folder>),
     /// Pictures and files for a message.
     Added(SessionRef, Added),
     /// For the dialog that starts a session, by its visit.
@@ -205,6 +209,14 @@ pub struct App {
     /// The menu of a session or a group.
     pub context: Option<Context>,
     pub dialog: Option<Dialog>,
+    /// The folder being picked, over all but an approval.
+    pub picking: Option<Picking>,
+    /// What gets another name in the sidebar.
+    pub renaming: Option<(Target, TextEdit)>,
+    /// The row of the sidebar that the pointer is on.
+    pointed: Option<Target>,
+    /// Names of incognito sessions.
+    own_names: HashMap<SessionRef, String>,
     /// The menu of a text or a text field.
     pub text_menu: Option<PopupMenuRequest>,
     pub prefs: Prefs,
@@ -287,6 +299,10 @@ impl App {
             menu: None,
             context: None,
             dialog: None,
+            picking: None,
+            renaming: None,
+            pointed: None,
+            own_names: HashMap::new(),
             text_menu: None,
             prefs: Prefs::default(),
             settings: None,
@@ -447,6 +463,7 @@ impl App {
                 match result {
                     Ok(lists) => {
                         set_lists(&mut self.sections, machine.as_ref(), lists);
+                        self.keep_own_names();
                         if machine.is_none() {
                             self.trouble = None;
                         }
@@ -477,10 +494,7 @@ impl App {
                 true
             }
             Msg::AskClose(at, worktree) => self.answer_close(at, worktree),
-            Msg::GroupFolder(place, id, folder) => {
-                self.dialog = Some(Dialog::GroupFolder(place, id, folder));
-                true
-            }
+            Msg::Folder(what, folder) => self.folder_msg(what, folder),
             Msg::Approvals(list) => self.add_approvals(&list),
             Msg::Update(there) => {
                 let changed = there != self.update;

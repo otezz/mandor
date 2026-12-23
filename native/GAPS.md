@@ -88,19 +88,19 @@ misses it.
 - [x] **26. Copy on select** in the chat (a setting).
 - [ ] **27. Editor and terminal as one-press buttons** in the title bar, with a
       choice of program and its icon. Native: menu items.
-- [ ] **28. New session page:** remove a recent folder (needs an API command),
+- [x] **28. New session page:** remove a recent folder (needs an API command),
       make a new group from the group choice, type or paste a path, create a
       folder. Rune can open the system's folder dialog for this computer.
-- [ ] **29. Resume list shows sessions already in the sidebar** and goes to
+- [x] **29. Resume list shows sessions already in the sidebar** and goes to
       them. Native hides them.
-- [ ] **30. Rename in place:** double press on the name, and F2 on the session
+- [x] **30. Rename in place:** double press on the name, and F2 on the session
       or group under the pointer. Native: a dialog, F2 only for the open one.
-- [ ] **31. Clear a group's folder.** Native can only change it. The group list
+- [x] **31. Clear a group's folder.** Native can only change it. The group list
       in Settings also lacks the folder and Delete.
-- [ ] **32. Profiles:** rename one, and open a new one after adding it.
+- [x] **32. Profiles:** rename one, and open a new one after adding it.
 - [x] **33. "Restart to update"** can be dismissed, and is checked every minute.
       Native checks only on focus and on connecting.
-- [ ] **34. Incognito session's menu:** rename, editor, terminal, remote
+- [x] **34. Incognito session's menu:** rename, editor, terminal, remote
       control, restart, YOLO, mute, move to group, copy id.
 - [x] **35. Small signs in the chat:** "Remote control on" as a link, a
       "Nothing waiting to send" note, a press on empty space puts the cursor in

@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::mcp::Servers;
+use super::naming::Joins;
 use super::settings::{Confirm, GroupEdit};
 use super::terminals::TERMINAL;
 use super::{App, COMPOSER, Msg, Shown, pane_key};
@@ -13,10 +14,6 @@ use crate::api::Api;
 use crate::sessions::{
     Group, Item, Place, RowState, Section, Session, SessionRef, SessionRow, find,
 };
-use crate::start::Folder;
-
-/// The line to write a name in.
-pub const NAME: &str = "rename";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
@@ -61,8 +58,7 @@ pub struct Worktree {
 
 pub enum Dialog {
     Rename(Target, TextEdit),
-    /// A group to be made, for a session to move into if given.
-    NewGroup(Place, Option<String>, TextEdit),
+    NewGroup(Place, Joins, TextEdit),
     Close {
         at: SessionRef,
         worktree: Option<Worktree>,
@@ -75,17 +71,9 @@ pub enum Dialog {
     /// Which earlier session to go on with, from `App::start`.
     Earlier,
     Group(GroupEdit),
-    /// The folder new sessions start in.
-    DefaultFolder(Folder),
-    /// The folder whose sessions join a group.
-    GroupFolder(Place, String, Folder),
 }
 
-fn named(text: &str) -> TextEdit {
-    TextEdit::new(text)
-}
-
-fn profiled(place: &Place, mut args: Value) -> Value {
+pub(super) fn profiled(place: &Place, mut args: Value) -> Value {
     if let Some(profile) = &place.profile {
         args["profileId"] = json!(profile);
     }
@@ -229,72 +217,6 @@ impl App {
         self.act_simply(place, "group_delete", json!({ "id": id }));
     }
 
-    pub fn dialog_name(&mut self) -> &mut TextEdit {
-        match &mut self.dialog {
-            Some(Dialog::Rename(_, name) | Dialog::NewGroup(_, _, name)) => name,
-            _ => &mut self.start.name,
-        }
-    }
-
-    pub fn ask_name(&mut self, target: Target, tx: &mut Tx) {
-        let name = match &target {
-            Target::Session(at) => {
-                let session = self.session(at).filter(|(_, s)| !s.incognito);
-                session.map(|(_, s)| s.title())
-            }
-            Target::Group(place, id) => {
-                let group = id.as_ref().and_then(|id| self.group(place, id));
-                group.map(|g| g.name.as_str())
-            }
-        };
-        let Some(name) = name else { return };
-        let name = named(name);
-        self.dialog = Some(Dialog::Rename(target, name));
-        tx.focus_when_shown(NAME, false);
-    }
-
-    pub fn ask_new_group_plainly(&mut self, place: Place) {
-        self.dialog = Some(Dialog::NewGroup(place, None, named("")));
-    }
-
-    pub fn ask_new_group(&mut self, place: Place, session: Option<String>, tx: &mut Tx) {
-        self.dialog = Some(Dialog::NewGroup(place, session, named("")));
-        tx.focus_when_shown(NAME, false);
-    }
-
-    /// Takes the name that was written.
-    pub fn take_name(&mut self) {
-        match self.dialog.take() {
-            Some(Dialog::Rename(target, name)) => {
-                let name = name.text.trim();
-                if name.is_empty() {
-                    return;
-                }
-                let (command, id) = match &target {
-                    Target::Session(at) => ("session_update", &at.id),
-                    Target::Group(_, Some(id)) => ("group_update", id),
-                    Target::Group(_, None) => return,
-                };
-                let args = json!({ "id": id, "patch": { "name": name } });
-                self.act_simply(target.place(), command, args);
-            }
-            Some(Dialog::NewGroup(place, session, name)) => {
-                let name = Some(name.text.trim().to_owned()).filter(|n| !n.is_empty());
-                self.act(&place, move |api, place| {
-                    let machine = place.machine.as_ref();
-                    let args = profiled(place, json!({ "name": name }));
-                    let group = api.invoke_on(machine, "group_create", args)?;
-                    if let Some(id) = session {
-                        let args = profiled(place, json!({ "id": id, "groupId": group["id"] }));
-                        api.invoke_on(machine, "session_move", args)?;
-                    }
-                    Ok(None)
-                });
-            }
-            other => self.dialog = other,
-        }
-    }
-
     /// Looks for a worktree that could go with it, then asks.
     pub fn ask_close(&mut self, at: &SessionRef) {
         let session = at.clone();
@@ -401,23 +323,6 @@ impl App {
     pub fn open_url(&mut self, url: &str, tx: &mut Tx) {
         if let Err(e) = tx.open_url(url) {
             self.say_trouble(format!("The link can't be opened: {e}"));
-        }
-    }
-
-    pub fn browse_group_folder(&mut self, place: &Place, id: &str, path: Option<&str>) {
-        let (id, path) = (id.to_owned(), path.map(str::to_owned));
-        self.act(place, move |api, place| {
-            let args = json!({ "path": path });
-            let folder = api.invoke_on(place.machine.as_ref(), "browse_dir", args)?;
-            let folder = serde_json::from_value(folder)?;
-            Ok(Some(Msg::GroupFolder(place.clone(), id, folder)))
-        });
-    }
-
-    pub fn take_group_folder(&mut self) {
-        if let Some(Dialog::GroupFolder(place, id, folder)) = self.dialog.take() {
-            let args = json!({ "id": id, "patch": { "dir": folder.path } });
-            self.act_simply(&place, "group_update", args);
         }
     }
 }

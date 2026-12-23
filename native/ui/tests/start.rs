@@ -1,6 +1,6 @@
 //! Drives the page that starts a session and the dialog that resumes one, without a window.
 
-use mandor_ui::app::{App, COMPOSER, Dialog, Menu, START_NAME};
+use mandor_ui::app::{App, COMPOSER, Dialog, Joins, Menu, START_NAME};
 use mandor_ui::{demo, views};
 use rune::{Env, Key, Runtime, WheelEvent};
 
@@ -113,7 +113,7 @@ fn without_a_folder_it_asks_for_one() {
 #[test]
 fn a_folder_is_picked_in_the_browser() {
     let mut app = demo::new_session();
-    app.start.folder = Some(demo::folder());
+    app.picking = Some(demo::picking());
     let mut rt = window(app);
     assert!(rt.find("folder-/home/me/code/quill").is_some());
     click(&mut rt, "dialog-ok");
@@ -165,4 +165,41 @@ fn with_nothing_open_both_ways_are_offered() {
     assert!(rt.find("empty-resume").is_some());
     click(&mut rt, "empty-new");
     assert!(rt.state.start.page);
+}
+
+#[test]
+fn a_path_can_be_written_and_a_folder_made() {
+    let mut app = demo::new_session();
+    app.picking = Some(demo::picking());
+    let mut rt = window(app);
+    click(&mut rt, "folder-path");
+    typed(&mut rt, "/notes");
+    assert_eq!(rt.state.typed_folder().text, "/home/me/code/notes");
+    click(&mut rt, "new-folder");
+    typed(&mut rt, "ideas");
+    assert_eq!(rt.state.new_folder_name().text, "ideas");
+    rt.key(Key::Escape.into());
+    rt.frame(0.02);
+    assert!(rt.state.picking.is_none() && rt.state.start.page);
+}
+
+#[test]
+fn a_group_is_made_from_the_choice() {
+    let mut rt = window(demo::new_session());
+    click(&mut rt, "pick-group");
+    click(&mut rt, "start-new-group");
+    assert!(matches!(
+        rt.state.dialog,
+        Some(Dialog::NewGroup(_, Joins::Start, _))
+    ));
+}
+
+#[test]
+fn an_earlier_session_that_is_listed_is_gone_to() {
+    let mut app = demo::resume();
+    app.start.earlier.as_mut().unwrap()[0].id = "config".into();
+    let mut rt = window(app);
+    click(&mut rt, "earlier-config");
+    assert_eq!(rt.state.current, Some(demo::here("config")));
+    assert!(rt.state.dialog.is_none());
 }

@@ -1,5 +1,6 @@
 //! The settings page: reading what it needs, and saving what is changed at once.
 
+use anyhow::Context as _;
 use rune::edit::TextEdit;
 use serde_json::{Value, json};
 
@@ -7,7 +8,6 @@ use super::menus::Dialog;
 use super::{App, Msg, Shown};
 use crate::sessions::{Machine, Place};
 use crate::settings::{Line, Page, Prefs, Profile, Program, Section, parse_palette};
-use crate::start::Folder;
 use crate::theme::DEFAULT_THEME;
 
 pub enum SettingsMsg {
@@ -20,7 +20,6 @@ pub enum SettingsMsg {
     Failed(String),
     /// What was being added is there now.
     Added,
-    Folder(Folder),
     /// What checking the machine with this id found.
     Checked(String, String),
 }
@@ -98,10 +97,6 @@ impl App {
     }
 
     pub(super) fn settings_msg(&mut self, msg: SettingsMsg) -> bool {
-        if let SettingsMsg::Folder(folder) = msg {
-            self.dialog = Some(Dialog::DefaultFolder(folder));
-            return true;
-        }
         let Some(page) = &mut self.settings else {
             return false;
         };
@@ -117,7 +112,6 @@ impl App {
             }
             SettingsMsg::Checked(id, found) => drop(page.checked.insert(id, found)),
             SettingsMsg::Added => page.stop_adding(),
-            SettingsMsg::Folder(_) => {}
         }
         true
     }
@@ -178,20 +172,6 @@ impl App {
         self.settle_lines();
     }
 
-    pub fn browse_default_folder(&mut self, path: Option<&str>) {
-        let args = json!({ "path": path });
-        self.act(&Place::default(), move |api, _| {
-            let folder = serde_json::from_value(api.invoke("browse_dir", args)?)?;
-            Ok(Some(Msg::Settings(SettingsMsg::Folder(folder))))
-        });
-    }
-
-    pub fn take_default_folder(&mut self) {
-        if let Some(Dialog::DefaultFolder(folder)) = self.dialog.take() {
-            self.set_pref("defaultCwd", json!(folder.path));
-        }
-    }
-
     /// The themes to choose from, by id, the built-in ones first.
     pub fn theme_choices(&self) -> Vec<(String, String)> {
         let own: Vec<String> = self
@@ -247,7 +227,18 @@ impl App {
         self.set_pref("customThemes", json!(themes));
     }
 
-    pub fn add_profile(&mut self) {
+    /// Opens the form for another name for `p`.
+    pub fn edit_profile(&mut self, p: &Profile) {
+        if let Some(page) = &mut self.settings {
+            page.stop_adding();
+            page.adding = true;
+            page.profile = Some(p.id.clone());
+            page.profile_name = TextEdit::new(&p.name);
+        }
+    }
+
+    /// Adds the profile that is described, or gives the one being changed its new name.
+    pub fn save_profile(&mut self) {
         let id = format!("p{:x}", self.now_ms());
         let Some(page) = &mut self.settings else {
             return;
@@ -257,18 +248,26 @@ impl App {
             page.trouble = "Give the profile a name.".into();
             return;
         }
-        let copy = page.copy_login;
+        let (copy, renamed) = (page.copy_login, page.profile.clone());
         self.act(&Place::default(), move |api, _| {
             let post = |msg| Ok(Some(Msg::Settings(msg)));
-            let add = || -> anyhow::Result<Vec<Profile>> {
-                api.invoke("create_profile", json!({ "id": id, "copyLogin": copy }))?;
+            let save = || -> anyhow::Result<Value> {
+                if renamed.is_none() {
+                    api.invoke("create_profile", json!({ "id": id, "copyLogin": copy }))?;
+                }
                 let all = api.invoke("get_profiles", json!({}))?;
                 let mut all: Vec<Value> = serde_json::from_value(all)?;
-                all.push(json!({ "id": id, "name": name }));
-                api.invoke("save_profiles", json!({ "profiles": all }))?;
-                Ok(serde_json::from_value(json!(all))?)
+                match renamed {
+                    Some(id) => {
+                        let mut own = all.iter_mut().filter(|p| p["id"] == id.as_str());
+                        let p = own.next().context("it was deleted")?;
+                        p["name"] = json!(name);
+                    }
+                    None => all.push(json!({ "id": id, "name": name })),
+                }
+                api.invoke("save_profiles", json!({ "profiles": all }))
             };
-            match add() {
+            match save() {
                 Ok(_) => post(SettingsMsg::Added),
                 Err(e) => post(SettingsMsg::Failed(format!("{e:#}"))),
             }

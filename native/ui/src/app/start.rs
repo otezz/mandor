@@ -8,13 +8,14 @@ use serde_json::{Value, json};
 
 use super::chats::Menu;
 use super::{App, Dialog, Msg, Shown};
-use crate::sessions::{Place, Section, Session, SessionList, SessionRef};
-use crate::start::{Earlier, Folder, Start};
+use crate::sessions::{Group, Place, Section, Session, SessionList, SessionRef};
+use crate::start::{Earlier, Start};
 
 pub enum StartMsg {
     Store(Value),
     Earlier(Vec<Earlier>),
-    Folder(Result<Folder>),
+    /// The group just made for it.
+    Group(Group),
     Started(Result<Session>),
 }
 
@@ -123,11 +124,17 @@ impl App {
         match msg {
             StartMsg::Store(store) => start.set_store(&store, &list),
             StartMsg::Earlier(earlier) => {
-                let known = |e: &Earlier| list.sessions.iter().any(|s| s.id == e.id);
-                start.earlier = Some(earlier.into_iter().filter(|e| !known(e)).collect());
+                start.earlier = Some(earlier);
             }
-            StartMsg::Folder(Ok(folder)) => start.folder = Some(folder),
-            StartMsg::Folder(Err(e)) => start.trouble = format!("{e:#}"),
+            StartMsg::Group(group) => {
+                let id = group.id.clone();
+                if let Some(section) = self.section_mut(&self.start.place.clone())
+                    && !section.list.groups.iter().any(|g| g.id == id)
+                {
+                    section.list.groups.push(group);
+                }
+                self.set_start_group(&id);
+            }
             StartMsg::Started(Ok(session)) => self.started(session),
             StartMsg::Started(Err(e)) => {
                 start.starting = false;
@@ -180,7 +187,18 @@ impl App {
         self.create(self.start.options());
     }
 
+    /// Goes on with an earlier session, which may be in the sidebar already.
     pub fn continue_session(&mut self, id: &str) {
+        let at = SessionRef {
+            place: self.start.place.clone(),
+            id: id.to_owned(),
+        };
+        if self.session(&at).is_some() {
+            self.close_start();
+            self.open(at);
+            self.focus_soon = true;
+            return;
+        }
         let mut earlier = self.start.earlier.iter().flatten();
         if let Some(e) = earlier.find(|e| e.id == id) {
             self.create(self.start.resume_options(e));
@@ -190,7 +208,6 @@ impl App {
     pub fn set_start_folder(&mut self, cwd: &str) {
         let list = self.start_list().cloned().unwrap_or_default();
         self.start.set_cwd(cwd.to_owned(), &list);
-        self.start.folder = None;
         self.start.trouble.clear();
     }
 
@@ -198,16 +215,5 @@ impl App {
         let list = self.start_list().cloned().unwrap_or_default();
         let group = list.groups.iter().find(|g| g.id == id);
         self.start.set_group(group);
-    }
-
-    /// Looks into a folder on the computer the session goes to.
-    pub fn browse(&mut self, path: &str) {
-        let path = path.to_owned();
-        self.start.trouble.clear();
-        self.read_start(move |api, place| {
-            let args = json!({ "path": path });
-            let folder = api.invoke_on(place.machine.as_ref(), "browse_dir", args);
-            StartMsg::Folder(folder.and_then(|f| Ok(serde_json::from_value(f)?)))
-        });
     }
 }

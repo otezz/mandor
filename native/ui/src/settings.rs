@@ -108,6 +108,8 @@ pub struct Page {
     pub theme_text: TextEdit,
     pub profile_name: TextEdit,
     pub copy_login: bool,
+    /// The profile being renamed, when it isn't a new one.
+    pub profile: Option<String>,
     pub machine_name: TextEdit,
     pub machine_url: TextEdit,
     pub machine_token: TextEdit,
@@ -157,6 +159,7 @@ impl Page {
         self.copy_login = false;
         self.saving = false;
         self.machine = None;
+        self.profile = None;
         self.trouble.clear();
         for line in [
             Line::ThemeName,

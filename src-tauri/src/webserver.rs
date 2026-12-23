@@ -672,6 +672,14 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             )
             .await?,
         ),
+        "recent_dir_forget" => to_value(
+            crate::client_store::recent_dir_forget(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_str(&args, "path")?,
+            )
+            .await?,
+        ),
         "ack_attention" => {
             crate::runtime::ack_attention(app.clone(), req_str(&args, "id")?);
             Ok(Value::Null)
@@ -823,6 +831,10 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             Ok(Value::Null)
         }
         "browse_dir" => Ok(browse_dir(opt_str(&args, "path"))),
+        "create_dir" => Ok(json!(create_dir(
+            &req_str(&args, "path")?,
+            &req_str(&args, "name")?
+        )?)),
         "get_store" => Ok(store::get_store(store_state, opt_str(&args, "profileId"))),
         "save_store" => store::save_store(
             app.clone(),
@@ -895,16 +907,12 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
 
 #[tauri::command]
 pub fn browse_dir(path: Option<String>) -> Value {
+    let home = || dirs_home().unwrap_or_else(|| PathBuf::from("/"));
     let requested = path
         .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
-        .or_else(dirs_home)
-        .unwrap_or_else(|| PathBuf::from("/"));
-    let dir = if requested.is_dir() {
-        requested
-    } else {
-        dirs_home().unwrap_or_else(|| PathBuf::from("/"))
-    };
+        .map_or_else(home, |p| from_home(&p, home()));
+    let missing = !requested.is_dir();
+    let dir = if missing { home() } else { requested };
     let mut entries = Vec::new();
     if let Ok(read) = std::fs::read_dir(&dir) {
         for entry in read.flatten() {
@@ -927,7 +935,28 @@ pub fn browse_dir(path: Option<String>) -> Value {
         "path": dir.to_string_lossy(),
         "parent": dir.parent().map(|p| p.to_string_lossy().into_owned()),
         "entries": entries,
+        "missing": missing,
     })
+}
+
+/// `~` in front stands for the home folder, as in a shell.
+fn from_home(path: &str, home: PathBuf) -> PathBuf {
+    match path.strip_prefix('~') {
+        Some("") => home,
+        Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(path),
+    }
+}
+
+/// Makes the folder `name` in `path` and returns where it is.
+fn create_dir(path: &str, name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+        return Err(format!("not a name for a folder: {name}"));
+    }
+    let dir = std::path::Path::new(path).join(name);
+    std::fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    Ok(dir.to_string_lossy().into_owned())
 }
 
 fn dirs_home() -> Option<PathBuf> {
@@ -1176,6 +1205,33 @@ mod tests {
             std::env::temp_dir().join(format!("mandor-upload-test-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_folder_is_made_and_looked_into() {
+        let dir = scratch("folders");
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = dir.to_string_lossy().into_owned();
+        let made = create_dir(&at, " notes ").unwrap();
+        assert!(made.ends_with("/notes"));
+        assert!(create_dir(&at, "notes").is_err(), "it is there already");
+        for bad in ["", " ", "..", "a/b"] {
+            assert!(create_dir(&at, bad).is_err(), "{bad:?}");
+        }
+        let seen = browse_dir(Some(at.clone()));
+        assert_eq!(seen["entries"][0]["name"], "notes");
+        assert_eq!(seen["missing"], false);
+        assert_eq!(browse_dir(Some(at + "/zz"))["missing"], true);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_tilde_is_the_home_folder() {
+        let from = |p: &str| from_home(p, PathBuf::from("/h"));
+        assert_eq!(from("~"), PathBuf::from("/h"));
+        assert_eq!(from("~/code"), PathBuf::from("/h/code"));
+        assert_eq!(from("/a/~"), PathBuf::from("/a/~"));
+        assert_eq!(from("~other/x"), PathBuf::from("~other/x"));
     }
 
     #[test]

@@ -1273,7 +1273,8 @@ fn main() {
             client_store::group_update,
             client_store::group_move,
             client_store::group_delete,
-            client_store::settings_update
+            client_store::settings_update,
+            client_store::recent_dir_forget
         ])
         .build(tauri::generate_context!())
         .expect("error while building Mandor")

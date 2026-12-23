@@ -102,6 +102,26 @@ pub async fn settings_update(
     .await
 }
 
+/// Takes a folder off the list of those used before.
+#[tauri::command]
+pub async fn recent_dir_forget(
+    app: AppHandle,
+    profile_id: Option<String>,
+    path: String,
+) -> Result<(), String> {
+    edit(app, profile_id, move |v| {
+        forget_recent_dir(v, &path);
+        Ok(())
+    })
+    .await
+}
+
+fn forget_recent_dir(view: &mut StoreView, path: &str) {
+    if let Some(Value::Array(dirs)) = view.extra.get_mut("recentDirs") {
+        dirs.retain(|d| d.as_str() != Some(path));
+    }
+}
+
 fn checked_dir(dir: &str) -> Result<String, String> {
     if std::path::Path::new(dir).is_dir() {
         Ok(dir.to_string())
@@ -400,6 +420,16 @@ mod tests {
         assert!(move_session(&mut v, "b", None, Some("b")).is_err());
         assert!(move_session(&mut v, "b", None, Some("zz")).is_err());
         assert_eq!(ids(&v).join(","), before);
+    }
+
+    #[test]
+    fn a_recent_folder_is_forgotten() {
+        let mut v = view();
+        forget_recent_dir(&mut v, "/a");
+        v.extra.insert("recentDirs".into(), json!(["/a", "/b"]));
+        forget_recent_dir(&mut v, "/a");
+        forget_recent_dir(&mut v, "/zz");
+        assert_eq!(v.extra["recentDirs"], json!(["/b"]));
     }
 
     #[test]

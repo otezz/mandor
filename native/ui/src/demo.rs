@@ -1,8 +1,9 @@
 //! The mockup's made-up sessions, for tests and for pictures to compare with it.
 
+use rune::edit::TextEdit;
 use serde_json::{Value, json};
 
-use crate::app::{App, Approval, Dialog, Shown, Worktree};
+use crate::app::{App, Approval, Dialog, PickFor, Picking, Shown, Worktree};
 use crate::chat::ChatModel;
 use crate::conversation::{Conversation, Location};
 use crate::sessions::{Group, Heading, Machine, Place, Section, Session, SessionList, SessionRef};
@@ -254,11 +255,16 @@ const SCREEN: &str = "\x1b[38;5;174m \u{2590}\u{259b}\u{2588}\u{2588}\u{2588}\u{
 \u{2502}\x1b[0m > add tests\x1b[7m \x1b[27m\x1b[2m
 \u{2570}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{256f}\x1b[0m";
 
-pub fn folder() -> Folder {
+pub fn picking() -> Picking {
     let entry = |name: &str| json!({ "name": name, "path": format!("/home/me/code/{name}") });
     let entries = ["harbor", "lumen", "quill"].map(entry);
     let folder = json!({ "path": "/home/me/code", "parent": "/home/me", "entries": entries });
-    serde_json::from_value(folder).unwrap()
+    let mut folder: Folder = serde_json::from_value(folder).unwrap();
+    folder.typed = TextEdit::new(&folder.path);
+    Picking {
+        what: PickFor::Start(0),
+        folder,
+    }
 }
 
 /// The page a new session starts from.

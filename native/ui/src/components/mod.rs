@@ -34,7 +34,7 @@ pub use dialog::{
     asking_dialog, check_row, dialog, dialog_list, dialog_text, end_buttons, field_pair,
     folder_row, form_page, framed_list, prefixed_field, secret_field, select_field, text_field,
 };
-pub use field::{field_end, find_bar, search_field};
+pub use field::{field_end, find_bar, name_field, search_field};
 pub use layout::{
     banner, button_row, floating, footer_bar, footer_text, header_bar, keyboard, listing,
     main_panel, nav_list, note, pane, panes, row_list, screen, sidebar_panel, split_panel, tab_bar,
@@ -45,8 +45,8 @@ pub use row::{
     session_row,
 };
 pub use setting::{
-    setting_part, setting_row, settings_page, settings_tabs, step_button, stepper, switch,
-    text_area,
+    setting_buttons, setting_part, setting_row, settings_page, settings_tabs, step_button, stepper,
+    switch, text_area,
 };
 pub use status::{
     attention_bell, attention_line, fact, meter, muted_mark, pin_mark, pr_mark, server_row,

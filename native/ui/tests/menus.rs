@@ -1,6 +1,6 @@
 //! Drives the menus of sessions and groups without a window.
 
-use mandor_ui::app::{App, Dialog, From, NAME, Target, Worktree};
+use mandor_ui::app::{App, Dialog, From, NAME, NAME_HERE, Target, Worktree};
 use mandor_ui::sessions::{Place, PullRequest, SessionRef};
 use mandor_ui::{demo, views};
 use rune::{Env, Key, Runtime};
@@ -91,20 +91,71 @@ fn its_pull_request_is_in_the_menu() {
     assert!(has(&rt, "do-Open PR #12"));
 }
 
+fn naming(rt: &Runtime<App>) -> Option<&str> {
+    let renaming = rt.state.renaming.as_ref();
+    renaming.map(|(_, name)| name.text.as_str())
+}
+
+fn press(rt: &mut Runtime<App>, key: Key) {
+    rt.key(key.into());
+    rt.frame(0.02);
+    rt.frame(0.02);
+}
+
 #[test]
-fn renaming_starts_from_the_old_name() {
+fn renaming_happens_in_the_row() {
     let mut rt = window(demo::app());
     right_click(&mut rt, "session---menu");
     click(&mut rt, "do-Rename");
-    assert!(rt.state.context.is_none());
-    assert_eq!(name(&rt), "Rename the export menu items");
-    rt.key(Key::Text("Short".into()).into());
+    assert!(rt.state.context.is_none() && rt.state.dialog.is_none());
+    assert_eq!(naming(&rt), Some("Rename the export menu items"));
+    assert!(has(&rt, NAME_HERE) && !has(&rt, "session---menu"));
+    press(&mut rt, Key::Text("Short".into()));
+    assert_eq!(naming(&rt), Some("Short"), "all of it was selected");
+    press(&mut rt, Key::Enter);
+    assert_eq!(naming(&rt), None);
+    assert!(has(&rt, "session---menu"));
+}
+
+#[test]
+fn a_double_press_names_and_escape_leaves_it() {
+    let mut rt = window(demo::app());
+    let (x, y) = rt.find("session---menu").unwrap();
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+    }
     rt.frame(0.02);
-    assert_eq!(name(&rt), "Short", "all of it was selected");
-    rt.key(Key::Enter.into());
+    assert_eq!(naming(&rt), Some("Rename the export menu items"));
+    press(&mut rt, Key::Escape);
+    assert_eq!(naming(&rt), None);
+}
+
+#[test]
+fn f2_names_what_the_pointer_is_on() {
+    let mut rt = window(demo::app());
+    rt.hooks.on_key_capture = Some(App::shortcut);
+    press(&mut rt, Key::Function(2));
+    assert_eq!(naming(&rt), Some("Fix flaky reconnect in the event stream"));
+    press(&mut rt, Key::Escape);
+    let (x, y) = rt.find("group-//harbor").unwrap();
+    rt.pointer_move(x, y);
     rt.frame(0.02);
-    assert!(rt.state.dialog.is_none());
-    assert!(!has(&rt, NAME));
+    press(&mut rt, Key::Function(2));
+    assert_eq!(naming(&rt), Some("harbor"));
+}
+
+#[test]
+fn without_the_sidebar_a_dialog_asks_for_the_name() {
+    let mut app = demo::app();
+    app.sidebar_open = false;
+    let mut rt = window(app);
+    rt.hooks.on_key_capture = Some(App::shortcut);
+    press(&mut rt, Key::Function(2));
+    assert_eq!(name(&rt), "Fix flaky reconnect in the event stream");
+    press(&mut rt, Key::Enter);
+    assert!(rt.state.dialog.is_none() && !has(&rt, NAME));
 }
 
 #[test]
@@ -171,7 +222,7 @@ fn a_worktree_with_changes_stays() {
 }
 
 #[test]
-fn an_incognito_session_can_only_be_closed() {
+fn an_incognito_session_has_only_what_needs_nothing_saved() {
     let mut app = demo::app();
     let own = app.sections[0].list.sessions.iter_mut();
     own.filter(|s| s.id == "stream").for_each(|s| {
@@ -183,10 +234,20 @@ fn an_incognito_session_can_only_be_closed() {
         From::Point(20.0, 20.0),
     );
     let mut rt = window(app);
-    assert!(rt.find("do-Close session").is_some());
-    for gone in ["do-Rename", "do-Suspend", "do-Restart session"] {
-        assert!(rt.find(gone).is_none(), "{gone}");
+    for there in [
+        "do-Open in editor",
+        "do-Copy session ID",
+        "do-Enable remote control",
+        "do-Close session",
+    ] {
+        assert!(has(&rt, there), "{there}");
     }
-    rt.click("do-Close session");
-    rt.frame(0.02);
+    for gone in ["do-Suspend", "do-Restart session", "do-Pin session"] {
+        assert!(!has(&rt, gone), "{gone}");
+    }
+    click(&mut rt, "do-Rename");
+    press(&mut rt, Key::Text("Secret".into()));
+    press(&mut rt, Key::Enter);
+    let (_, s) = rt.state.session(&demo::here("stream")).unwrap();
+    assert_eq!(s.name, "Secret", "kept by this window");
 }

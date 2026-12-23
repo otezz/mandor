@@ -45,6 +45,49 @@ pub fn search_field<S: 'static>(
     )
 }
 
+/// Writes another name in the place of a row. `done` with whether to take it.
+pub fn name_field<S: 'static>(
+    ui: &Ui,
+    key: &'static str,
+    value: &TextEdit,
+    field: fn(&mut S) -> &mut TextEdit,
+    done: fn(&mut S, bool, &mut Tx),
+) -> El {
+    let input = text_input(value, ui.body())
+        .key(key)
+        .single_line()
+        .grow(1.0)
+        .min_w(0.0)
+        .color(ui.c.text)
+        .label("Name")
+        .select_all_on_focus(true)
+        .on_edit(field)
+        .on_submit(move |s: &mut S, tx: &mut Tx| done(s, true, tx))
+        .on_focus_change(move |s: &mut S, focused, tx: &mut Tx| {
+            if !focused {
+                done(s, true, tx);
+            }
+        })
+        .on_input_key(move |s: &mut S, ev, tx: &mut Tx| {
+            let leave = ev.key == rune::Key::Escape;
+            if leave {
+                done(s, false, tx);
+            }
+            leave
+        });
+    row()
+        .key("naming")
+        .w_full()
+        .h(ui.pick(28.0, 46.0))
+        .mb(2.0)
+        .px(space::S2)
+        .center_y()
+        .radius(radius::SMALL)
+        .fill(ui.c.surface)
+        .border(1.0, ui.c.text.alpha(0.3))
+        .child(input)
+}
+
 /// Keeps a search field at the end of a heading small.
 pub fn field_end(field: El) -> El {
     row().w(200.0).child(field)

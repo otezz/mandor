@@ -3,13 +3,15 @@
 use rune::{El, PopupEntry, Tx};
 use serde_json::json;
 
-use crate::app::{App, Approval, Context, Dialog, From, NAME, Target, Worktree, short_path};
+use crate::app::{
+    App, Approval, Context, Dialog, From, Joins, NAME, PickFor, Target, Worktree, short_path,
+};
 use crate::components::*;
 use crate::sessions::{Place, SessionRef};
 use crate::style::Ui;
 use crate::views::chat::servers_dialog;
 use crate::views::settings::{confirm_dialog, group_dialog};
-use crate::views::start::{self, browser};
+use crate::views::start;
 
 pub fn overlays(app: &App, ui: &Ui) -> Option<El> {
     if let Some(asked) = app.approvals.first() {
@@ -139,14 +141,27 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
     // Several windows can show a terminal, and it has one size.
     let fits = app.terminal_of(at).is_some_and(|t| t.running);
     let fit = fits.then(|| plain("Fit to this window", |a, at, _| a.take_over(at)));
-    if s.incognito {
-        // Nothing of it is saved, so there is nothing to change or to start again.
-        let items = split.into_iter().chain(fit).chain([close]);
-        return Some(items.collect());
-    }
-    let mut items = vec![plain("Rename", |a, at, tx| {
+    let rename = plain("Rename", |a, at, tx| {
         a.ask_name(Target::Session(at.clone()), tx);
-    })];
+    });
+    let folder = here.then(|| {
+        [
+            plain("Open in editor", |a, at, _| a.open_folder(at, "editor")),
+            plain("Open in terminal", |a, at, _| a.open_folder(at, "terminal")),
+        ]
+    });
+    let folder = folder.into_iter().flatten();
+    let copy = plain("Copy session ID", |a, at, tx| a.copy_id(at, tx));
+    let remote = s
+        .live
+        .then(|| plain("Enable remote control", |a, at, _| a.enable_remote(at)));
+    if s.incognito {
+        // Mandor saves nothing of it, so the rest can't be changed or started again.
+        let items = [rename].into_iter().chain(split).chain([menu_divider(ui)]);
+        let items = items.chain(folder).chain([copy]).chain(remote).chain(fit);
+        return Some(items.chain([menu_divider(ui), close]).collect());
+    }
+    let mut items = vec![rename];
     let to = at.clone();
     let group = section.list.group_of(s).map_or("Ungrouped", |g| &g.name);
     items.push(
@@ -161,14 +176,7 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
     );
     items.extend(split);
     items.push(menu_divider(ui));
-    if here {
-        items.push(plain("Open in editor", |a, at, _| {
-            a.open_folder(at, "editor")
-        }));
-        items.push(plain("Open in terminal", |a, at, _| {
-            a.open_folder(at, "terminal");
-        }));
-    }
+    items.extend(folder);
     if let Some(pr) = s.pr.as_ref().filter(|pr| !pr.pr_url.is_empty()) {
         let url = pr.pr_url.clone();
         let label = format!("Open PR #{}", pr.pr_number);
@@ -176,16 +184,14 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
             a.open_url(&url, tx);
         }));
     }
-    items.push(plain("Copy session ID", |a, at, tx| a.copy_id(at, tx)));
+    items.push(copy);
     items.push(menu_divider(ui));
     items.push(toggle("Mute notifications", "muted", s.muted));
     items.push(toggle("Pin session", "noSuspend", s.no_suspend));
     items.push(toggle("Skip permission requests", "wantYolo", s.want_yolo));
     items.push(menu_divider(ui));
+    items.extend(remote);
     if s.live {
-        items.push(plain("Enable remote control", |a, at, _| {
-            a.enable_remote(at);
-        }));
         items.push(plain("Suspend", |a, at, _| a.suspend(at)));
     }
     items.push(plain(again, |a, at, _| a.restart_session(at)));
@@ -209,7 +215,7 @@ fn groups(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
     };
     let (place, id) = (at.place.clone(), at.id.clone());
     let new = item(ui, "New group", "", false, move |a, tx| {
-        a.ask_new_group(place.clone(), Some(id.clone()), tx);
+        a.ask_new_group(place.clone(), Joins::Session(id.clone()), tx);
     });
     let named = section
         .list
@@ -228,7 +234,7 @@ fn group(app: &App, ui: &Ui, place: &Place, id: Option<&str>) -> Option<Vec<El>>
     let to = place.clone();
     let Some(id) = id else {
         let new_group = item(ui, "New group", "", false, move |a, tx| {
-            a.ask_new_group(to.clone(), None, tx);
+            a.ask_new_group(to.clone(), Joins::Nothing, tx);
         });
         return Some(vec![new, new_group]);
     };
@@ -240,7 +246,13 @@ fn group(app: &App, ui: &Ui, place: &Place, id: Option<&str>) -> Option<Vec<El>>
     let (dir, group) = (g.dir.clone(), id.to_owned());
     let about = dir.as_deref().map_or("None".into(), short_path);
     let folder = item(ui, "Folder it collects", &about, false, move |a, _| {
-        a.browse_group_folder(&to, &group, dir.as_deref());
+        a.pick_folder(PickFor::Group(to.clone(), group.clone()), dir.as_deref());
+    });
+    let (to, group) = (place.clone(), id.to_owned());
+    let no_folder = g.dir.as_ref().map(|_| {
+        item(ui, "Stop collecting it", "", false, move |a, _| {
+            a.set_group_folder(&to, &group, None);
+        })
     });
     let (to, group) = (place.clone(), id.to_owned());
     let edit = item(ui, "Edit", "", false, move |a, _| a.edit_group(&to, &group));
@@ -258,7 +270,9 @@ fn group(app: &App, ui: &Ui, place: &Place, id: Option<&str>) -> Option<Vec<El>>
     let items = [new].into_iter().chain(tile);
     Some(
         items
-            .chain([rename, edit, folder, menu_divider(ui), delete])
+            .chain([rename, edit, folder])
+            .chain(no_folder)
+            .chain([menu_divider(ui), delete])
             .collect(),
     )
 }
@@ -287,24 +301,7 @@ fn open_dialog(app: &App, ui: &Ui, open: &Dialog) -> El {
         Dialog::Earlier => start::earlier_dialog(app, ui),
         Dialog::Confirm(what) => confirm_dialog(app, ui, what),
         Dialog::Group(g) => group_dialog(ui, g),
-        Dialog::DefaultFolder(folder) => browser(
-            ui,
-            folder,
-            |a, path| a.browse_default_folder(Some(path)),
-            App::take_default_folder,
-            |a| a.dialog = None,
-        ),
         Dialog::Servers(s) => servers_dialog(app, ui, s),
-        Dialog::GroupFolder(place, id, folder) => {
-            let (place, id) = (place.clone(), id.clone());
-            browser(
-                ui,
-                folder,
-                move |a, path| a.browse_group_folder(&place, &id, Some(path)),
-                App::take_group_folder,
-                |a| a.dialog = None,
-            )
-        }
     }
 }
 

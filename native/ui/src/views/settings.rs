@@ -3,9 +3,10 @@
 use rune::{El, Side, Tx};
 use serde_json::{Value, json};
 
-use crate::app::{App, Confirm, Dialog, GroupEdit, Menu, short_path};
+use crate::app::{App, Confirm, Dialog, GroupEdit, Joins, Menu, PickFor, short_path};
 use crate::components::icons::{BACK, CLOSE};
 use crate::components::*;
+use crate::sessions::Place;
 use crate::settings::{Line, Page, Program, SECTIONS, Section};
 use crate::start::MODELS;
 use crate::style::Ui;
@@ -267,7 +268,7 @@ fn sessions(app: &App, ui: &Ui) -> Vec<El> {
     };
     let from = Some(folder.clone()).filter(|f| !f.is_empty());
     let choose = act(ui, "choose-folder", "Choose", move |a| {
-        a.browse_default_folder(from.as_deref());
+        a.pick_folder(PickFor::Default, from.as_deref());
     });
     let clear = (!folder.is_empty()).then(|| {
         act(ui, "clear-folder", "Clear", |a| {
@@ -278,7 +279,7 @@ fn sessions(app: &App, ui: &Ui) -> Vec<El> {
     let model = app.prefs.string("defaultModel");
     let model = MODELS.iter().find(|(v, _)| *v == model);
     let mut rows = vec![
-        setting_row(ui, "Default folder", &shown, picker_row(ui, buttons)),
+        setting_row(ui, "Default folder", &shown, setting_buttons(buttons)),
         setting_row(
             ui,
             "Model for new sessions",
@@ -368,10 +369,10 @@ fn notifications(app: &App, ui: &Ui) -> Vec<El> {
 }
 
 fn groups(app: &App, ui: &Ui) -> Vec<El> {
-    let place = crate::sessions::Place::default();
-    let new = act(ui, "new-group", "New group", {
+    let place = Place::default();
+    let new = button(ui, "New group", false).key("new-group").on_press({
         let place = place.clone();
-        move |a| a.ask_new_group_plainly(place.clone())
+        move |a: &mut App, tx: &mut Tx| a.ask_new_group(place.clone(), Joins::Nothing, tx)
     });
     let mut rows = vec![setting_row(
         ui,
@@ -381,15 +382,31 @@ fn groups(app: &App, ui: &Ui) -> Vec<El> {
     )];
     let section = app.sections.iter().find(|s| s.place == place);
     for g in section.iter().flat_map(|s| &s.list.groups) {
-        let (id, to) = (g.id.clone(), place.clone());
+        let own = || (g.id.clone(), place.clone());
+        let (edited, picked, cleared, deleted) = (own(), own(), own(), own());
         let about = match &g.dir {
             Some(dir) => short_path(dir),
             None => "Collects no folder".into(),
         };
-        let edit = act(ui, &format!("edit-group-{id}"), "Edit", move |a| {
-            a.edit_group(&to, &id);
+        let from = g.dir.clone();
+        let key = |what: &str| format!("{what}-group-{}", g.id);
+        let choose = act(ui, &key("folder"), "Folder", move |a| {
+            let (id, to) = picked.clone();
+            a.pick_folder(PickFor::Group(to, id), from.as_deref());
         });
-        rows.push(setting_row(ui, &g.name, &about, edit));
+        let clear = g.dir.is_some().then(|| {
+            act(ui, &key("clear"), "Clear folder", move |a| {
+                a.set_group_folder(&cleared.1, &cleared.0, None);
+            })
+        });
+        let edit = act(ui, &key("edit"), "Edit", move |a| {
+            a.edit_group(&edited.1, &edited.0);
+        });
+        let delete = act(ui, &key("delete"), "Delete", move |a| {
+            a.delete_group(&deleted.1, &deleted.0);
+        });
+        let buttons = [choose].into_iter().chain(clear).chain([edit, delete]);
+        rows.push(setting_row(ui, &g.name, &about, setting_buttons(buttons)));
     }
     rows
 }
@@ -414,8 +431,9 @@ fn profiles(ui: &Ui, page: &Page) -> Vec<El> {
             "Personal",
             &page.profile_name,
             |a: &mut App| a.settings_line(Line::ProfileName),
-            |a: &mut App, _: &mut Tx| a.add_profile(),
+            |a: &mut App, _: &mut Tx| a.save_profile(),
         );
+        let new = page.profile.is_none();
         let copy = check_row(
             ui,
             "Copy my login",
@@ -431,18 +449,29 @@ fn profiles(ui: &Ui, page: &Page) -> Vec<El> {
         rows.push(adding(
             ui,
             page,
-            [name, copy],
-            "Add profile",
-            App::add_profile,
+            [name].into_iter().chain(new.then_some(copy)),
+            if new { "Add profile" } else { "Rename" },
+            App::save_profile,
         ));
     }
     for p in &page.profiles {
-        let what = p.clone();
-        let key = format!("delete-profile-{}", p.id);
-        let delete = act(ui, &key, "Delete", move |a| {
+        let (what, named) = (p.clone(), p.clone());
+        let place = Place {
+            profile: Some(p.id.clone()),
+            ..Place::default()
+        };
+        let key = |what: &str| format!("{what}-profile-{}", p.id);
+        let new = button(ui, "New session", false)
+            .key(key("start"))
+            .on_press(move |a: &mut App, tx: &mut Tx| a.new_session(place.clone(), None, tx));
+        let rename = act(ui, &key("rename"), "Rename", move |a| {
+            a.edit_profile(&named)
+        });
+        let delete = act(ui, &key("delete"), "Delete", move |a| {
             a.dialog = Some(Dialog::Confirm(Confirm::DeleteProfile(what.clone())));
         });
-        rows.push(setting_row(ui, &p.name, "", delete));
+        let buttons = setting_buttons([new, rename, delete]);
+        rows.push(setting_row(ui, &p.name, "", buttons));
     }
     rows
 }
@@ -489,7 +518,7 @@ fn machines(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
             ),
         ];
         let about = page.checked.get(&m.id).unwrap_or(&m.url);
-        rows.push(setting_row(ui, &m.name, about, picker_row(ui, buttons)));
+        rows.push(setting_row(ui, &m.name, about, setting_buttons(buttons)));
     }
     let own = format!(
         "This one calls itself {}. Give it that name on the others, so their sessions can answer.",

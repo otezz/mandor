@@ -1,12 +1,12 @@
 use rune::{El, PointerPress, Side, Tx};
 
-use crate::app::{App, Dragged, From, Menu, Shown, Target, short_path};
+use crate::app::{App, Dragged, From, Menu, NAME_HERE, Shown, Target, short_path};
 use crate::components::icons::{CLOCK, CLOSE, GEAR, LAPTOP, MOON, PEN, PERSON, PLUS};
 use crate::components::{
     attention_line, empty_line, footer_bar, footer_text, group_header, icon_button, label_header,
-    landing_mark, menu, menu_item, menu_off, mini_button, nav_button, nav_list, place_header,
-    pr_mark, row_actions, row_list, search_field, session_row, sidebar_panel, tab, tab_bar,
-    wide_menu,
+    landing_mark, menu, menu_item, menu_off, mini_button, name_field, nav_button, nav_list,
+    place_header, pr_mark, row_actions, row_list, search_field, session_row, sidebar_panel, tab,
+    tab_bar, wide_menu,
 };
 use crate::sessions::{
     Attention, Filter, Item, Place, SessionRef, SessionRow, active_count, attention, needs_you,
@@ -90,6 +90,17 @@ fn filters(app: &App, ui: &Ui) -> El {
 }
 
 fn item(app: &App, ui: &Ui, item: &Item) -> El {
+    let own = match item {
+        Item::Session(s) => Some(Target::Session(s.at.clone())),
+        Item::Group(g) => Some(Target::Group(g.place.clone(), g.id.clone())),
+        _ => None,
+    };
+    match &app.renaming {
+        Some((target, name)) if own.as_ref() == Some(target) => {
+            return name_field(ui, NAME_HERE, name, App::name_here, App::end_naming);
+        }
+        _ => {}
+    }
     match item {
         Item::Place(p) => {
             let icon = if p.heading.machine { &LAPTOP } else { &PERSON };
@@ -118,7 +129,7 @@ fn item(app: &App, ui: &Ui, item: &Item) -> El {
             let header = with_new(ui, header, &g.place, g.id.as_deref());
             let target = Target::Group(g.place.clone(), g.id.clone());
             let header = movable(app, ui, header, &target, g.id.is_some());
-            with_menu(header, target)
+            with_menu(nameable(ui, header, &target), target)
         }
         Item::Session(s) => {
             let (at, narrow) = (s.at.clone(), ui.narrow);
@@ -140,9 +151,20 @@ fn item(app: &App, ui: &Ui, item: &Item) -> El {
                 });
             let row = with_actions(ui, row, s);
             let target = Target::Session(s.at.clone());
+            let row = nameable(ui, row, &target);
             with_menu(movable(app, ui, row, &target, true), target)
         }
     }
+}
+
+/// A double press gives it another name, and so does F2 while the pointer is on it.
+fn nameable(ui: &Ui, row: El, target: &Target) -> El {
+    if ui.narrow {
+        return row;
+    }
+    let (named, pointed) = (target.clone(), target.clone());
+    row.on_double_press(move |a: &mut App, tx: &mut Tx| a.ask_name(named.clone(), tx))
+        .on_hover_change(move |a: &mut App, over, tx| a.point_at(&pointed, over, tx))
 }
 
 fn with_actions(ui: &Ui, row: El, s: &SessionRow) -> El {

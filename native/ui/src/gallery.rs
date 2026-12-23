@@ -136,6 +136,17 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         ))
         .child(part(
             ui,
+            "Another name for a row",
+            list().child(name_field(
+                ui,
+                "gallery-name",
+                &app.query,
+                |a: &mut App| &mut a.query,
+                |_: &mut App, _, _| {},
+            )),
+        ))
+        .child(part(
+            ui,
             "Tabs",
             tab_bar(ui)
                 .child(tab(ui, "All", None, true))
@@ -773,6 +784,12 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
             settings_tabs(ui, [tab(ui, "General", None, true)]),
             setting_row(ui, "On", "What it does.", switch(ui, "On", true)),
             setting_row(ui, "Off", "", switch(ui, "Off", false)),
+            setting_row(
+                ui,
+                "Several things to do",
+                "",
+                setting_buttons(["Edit", "Delete"].map(|label| button(ui, label, false))),
+            ),
             setting_row(
                 ui,
                 "Text size",

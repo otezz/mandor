@@ -54,12 +54,22 @@ impl Earlier {
 }
 
 /// A folder being looked through to pick one.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Folder {
     pub path: String,
     pub parent: Option<String>,
     pub entries: Vec<FolderEntry>,
+    /// What was asked for isn't there, and this is the home folder.
+    pub missing: bool,
+    /// The path as it is being written.
+    #[serde(skip)]
+    pub typed: TextEdit,
+    /// The name of a folder to make in it.
+    #[serde(skip)]
+    pub new: Option<TextEdit>,
+    #[serde(skip)]
+    pub trouble: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -86,7 +96,6 @@ pub struct Start {
     /// `None` while they are being read.
     pub earlier: Option<Vec<Earlier>>,
     pub query: TextEdit,
-    pub folder: Option<Folder>,
     pub starting: bool,
     pub trouble: String,
     default_model: String,

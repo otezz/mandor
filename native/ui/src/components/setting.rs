@@ -58,6 +58,15 @@ pub fn setting_row(ui: &Ui, name: &str, about: &str, control: El) -> El {
         .child(hairline(ui))
 }
 
+/// What a `setting_row` offers to do, when that is several things.
+pub fn setting_buttons(buttons: impl IntoIterator<Item = El>) -> El {
+    row()
+        .gap(space::S2)
+        .flex_wrap()
+        .justify_end()
+        .children(buttons)
+}
+
 /// More about the setting above it, or something being added.
 pub fn setting_part(ui: &Ui, parts: impl IntoIterator<Item = El>) -> El {
     col()

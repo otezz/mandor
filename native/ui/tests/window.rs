@@ -1,6 +1,6 @@
 //! Approvals, shortcuts and zoom, driven without a window.
 
-use mandor_ui::app::{App, COMPOSER, Dialog};
+use mandor_ui::app::{App, COMPOSER};
 use mandor_ui::settings::Section;
 use mandor_ui::{demo, views};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
@@ -55,8 +55,7 @@ fn shortcuts_open_and_close() {
     press(&mut rt, Key::Escape, Mods::NONE);
     assert!(rt.state.settings.is_none());
     press(&mut rt, Key::Function(2), Mods::NONE);
-    assert!(matches!(rt.state.dialog, Some(Dialog::Rename(..))));
-    rt.state.dialog = None;
+    assert!(rt.state.renaming.take().is_some());
     press(&mut rt, Key::Command('b'), CTRL);
     assert!(!rt.state.sidebar_open);
 }
