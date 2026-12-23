@@ -1,5 +1,6 @@
 //! The screens, put together from `components`.
 
+mod chat;
 mod panel;
 mod sidebar;
 
@@ -23,5 +24,5 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
     if main {
         root = root.child(panel::view(app, &ui, list));
     }
-    root
+    root.children(chat::open_menu(app, &ui))
 }

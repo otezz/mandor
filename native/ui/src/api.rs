@@ -35,6 +35,7 @@ const READ_COMMANDS: &[&str] = &[
     "chat_history",
     "chat_image",
     "chat_status",
+    "chat_location",
     "running_ptys",
     "pending_approvals",
 ];
@@ -116,9 +117,22 @@ impl Api {
         }
     }
 
-    /// Asks for these machines' events, until the socket closes.
-    pub fn watch_machines(&self, ids: &[String]) {
-        let msg = json!({ "machines": { "watch": ids } }).to_string();
+    /// Asks for these sessions' events, instead of those asked for before.
+    pub fn show<'a>(&self, ids: impl Iterator<Item = &'a str>) {
+        let ids: Vec<&str> = ids.collect();
+        let _ = self.inner.input.send(json!({ "show": ids }).to_string());
+    }
+
+    /// Asks for these machines' events, and for those of these sessions on them, until the
+    /// socket closes.
+    pub fn watch_machines<'a>(
+        &self,
+        ids: &[String],
+        show: impl Iterator<Item = (&'a str, &'a str)>,
+    ) {
+        let show = show.map(|(machine, session)| json!({ "machine": machine, "session": session }));
+        let show: Vec<Value> = show.collect();
+        let msg = json!({ "machines": { "watch": ids, "show": show } }).to_string();
         let _ = self.inner.input.send(msg);
     }
 

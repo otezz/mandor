@@ -1,0 +1,120 @@
+//! A chat session: the conversation, and the message box under it.
+
+mod composer;
+mod entry;
+
+pub use composer::open_menu;
+
+use std::borrow::Cow;
+
+use rune::El;
+
+use crate::app::{App, TRANSCRIPT};
+use crate::chat::Kind;
+use crate::components::icons::COPY;
+use crate::components::{
+    icon_button, live_line, note, nothing, transcript, transcript_row, under_reply, usage,
+};
+use crate::conversation::{Conversation, Load};
+use crate::style::Ui;
+
+pub fn view(app: &App, ui: &Ui) -> Vec<El> {
+    vec![body(app, ui), composer::view(app, ui)]
+}
+
+/// What the header says about the session, at its end.
+pub fn header(app: &App, ui: &Ui) -> Option<El> {
+    let info = &app.conversation()?.model.info;
+    let tokens = info.tokens.map_or(String::new(), short_count);
+    let cost = info.cost.map_or(String::new(), |c| format!("${c:.2}"));
+    let any = info.context.is_some() || !cost.is_empty();
+    any.then(|| usage(ui, info.context, &tokens, &cost))
+}
+
+/// 64600 as "64.6K".
+fn short_count(n: u64) -> String {
+    let short = |value: f64, unit: &str| {
+        let digits = usize::from(value < 100.0);
+        format!("{value:.digits$}{unit}")
+    };
+    match n as f64 {
+        n if n >= 999_500.0 => short(n / 1e6, "M"),
+        n if n >= 1e3 => short(n / 1e3, "K"),
+        n => n.to_string(),
+    }
+}
+
+fn body(app: &App, ui: &Ui) -> El {
+    let Some(c) = app.conversation() else {
+        return note(ui, "", "");
+    };
+    let empty = c.model.entries.is_empty() && c.model.queued.is_empty() && !c.model.busy;
+    match &c.load {
+        Load::Failed(why) => return note(ui, "This conversation can't be read", why),
+        Load::Asked | Load::Reading if empty => return note(ui, "", "Opening"),
+        Load::Ready if empty => return note(ui, "Nothing here yet", "Say what Claude should do."),
+        _ => {}
+    }
+    // Entries, then what claude is doing, then what waits for it.
+    let rows = c.model.entries.len() + 1 + c.model.queued.len();
+    let ui = *ui;
+    transcript(&ui, TRANSCRIPT, rows, row_key, move |app: &App, i| {
+        row(app, &ui, i)
+    })
+    .on_at_bottom(|a: &mut App, at_bottom| a.set_at_bottom(at_bottom))
+}
+
+fn row_key(app: &App, i: usize) -> Cow<'_, str> {
+    let Some(c) = app.conversation() else {
+        return "".into();
+    };
+    let entries = &c.model.entries;
+    match i.checked_sub(entries.len()) {
+        None => format!("entry-{}", entries[i].id).into(),
+        Some(0) => "now".into(),
+        Some(n) => format!("queued-{}", c.model.queued.get(n - 1).map_or(0, |q| q.id)).into(),
+    }
+}
+
+fn row(app: &App, ui: &Ui, i: usize) -> El {
+    let Some(c) = app.conversation() else {
+        return nothing();
+    };
+    let entries = &c.model.entries;
+    match i.checked_sub(entries.len()) {
+        None => entry::view(app, ui, c, &entries[i]),
+        Some(0) => now(ui, c),
+        Some(n) => match c.model.queued.get(n - 1) {
+            Some(queued) => entry::queued(app, ui, c, queued),
+            None => nothing(),
+        },
+    }
+}
+
+/// What claude is doing, or once it is done, a button to copy its reply.
+fn now(ui: &Ui, c: &Conversation) -> El {
+    if c.model.busy {
+        return transcript_row(ui, live_line(ui, &c.model.activity()));
+    }
+    match c.model.entries.last().map(|e| &e.kind) {
+        Some(Kind::Reply { text, .. }) => {
+            let reply = text.clone();
+            let copy = icon_button(ui, &COPY, "Copy reply")
+                .key("copy-reply")
+                .on_press(move |_: &mut App, tx: &mut rune::Tx| tx.copy(&*reply));
+            transcript_row(ui, under_reply(copy))
+        }
+        _ => nothing(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_count;
+
+    #[test]
+    fn counts_are_short() {
+        let all = [999, 1_000, 64_600, 114_000, 999_600, 1_250_000].map(short_count);
+        assert_eq!(all, ["999", "1.0K", "64.6K", "114K", "1.0M", "1.2M"]);
+    }
+}

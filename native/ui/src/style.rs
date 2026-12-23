@@ -1,6 +1,10 @@
 //! The design's sizes, text styles and colours (`design/README.md`), in one place.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use rune::{Color, Family, TextStyle};
+use rune_kit::{Kit, MarkdownStyle, PaletteSeed};
 
 use crate::sessions::TILE_COLORS;
 use crate::theme::{Rgba, Theme};
@@ -19,11 +23,15 @@ pub mod radius {
     pub const SMALL: f32 = 6.0;
     pub const CARD: f32 = 10.0;
     pub const BOX: f32 = 16.0;
+    pub const COMPOSER: f32 = 14.0;
+    pub const BUTTON: f32 = 8.0;
 }
 
 /// Below this width the window shows the list or the conversation, not both.
 pub const NARROW: f32 = 700.0;
 pub const SIDEBAR_W: f32 = 288.0;
+/// The widest a line of the conversation gets.
+pub const COLUMN_W: f32 = 696.0;
 
 /// CSS family lists: the system's interface font, and the code font.
 pub const SANS: &str = "Adwaita Sans, -apple-system, Segoe UI, Inter";
@@ -58,6 +66,8 @@ pub struct Palette {
     pub del: Color,
     pub button: Color,
     pub button_text: Color,
+    /// Under what floats over the rest.
+    pub shadow: Color,
 }
 
 impl Palette {
@@ -80,6 +90,7 @@ impl Palette {
             del: color(r.del),
             button: color(r.button),
             button_text: color(r.button_text),
+            shadow: Color::BLACK.alpha(if theme.is_dark() { 0.4 } else { 0.16 }),
         }
     }
 
@@ -157,9 +168,97 @@ impl Ui {
         Self::sized(10.5, 1.2, 700.0)
     }
 
-    pub fn code(&self) -> TextStyle {
-        let mut s = Self::sized(12.5, 1.55, REGULAR);
+    fn mono(size: f32, line: f32, weight: f32) -> TextStyle {
+        let mut s = Self::sized(size, line, weight);
         s.family = Family::Mono;
         s
+    }
+
+    pub fn code(&self) -> TextStyle {
+        Self::mono(12.5, 1.6, REGULAR)
+    }
+
+    pub fn small_code(&self) -> TextStyle {
+        Self::mono(12.0, 1.45, REGULAR)
+    }
+
+    pub fn reading_strong(&self) -> TextStyle {
+        Self::sized(self.pick(14.5, 16.0), 1.6, STRONG)
+    }
+
+    pub fn code_fill(&self) -> Color {
+        self.c.raised
+    }
+
+    /// Replies and other Markdown.
+    pub fn prose(&self) -> Rc<MarkdownStyle> {
+        self.markdown(false)
+    }
+
+    /// Markdown among small text: plans, agents' reports.
+    pub fn small_prose(&self) -> Rc<MarkdownStyle> {
+        self.markdown(true)
+    }
+
+    fn markdown(&self, small: bool) -> Rc<MarkdownStyle> {
+        thread_local! {
+            /// The last looks asked for: building one takes a while, and every reply needs it.
+            static MADE: RefCell<Vec<(Ui, bool, Rc<MarkdownStyle>)>> = const { RefCell::new(Vec::new()) };
+        }
+        MADE.with_borrow_mut(|made| {
+            if let Some((.., style)) = made.iter().find(|(ui, s, _)| ui == self && *s == small) {
+                return style.clone();
+            }
+            let style = Rc::new(self.make_markdown(small));
+            made.truncate(3);
+            made.insert(0, (*self, small, style.clone()));
+            style
+        })
+    }
+
+    fn make_markdown(&self, small: bool) -> MarkdownStyle {
+        let c = &self.c;
+        let kit = Kit::from_palette(PaletteSeed {
+            bg: c.surface,
+            fg: c.text,
+            accent: c.done,
+        });
+        let body = if small { self.body() } else { self.reading() };
+        let mut style = MarkdownStyle::from_kit(&kit)
+            .text(c.text)
+            .muted(c.quiet)
+            .body_font(body)
+            .paragraph_margin(0.0, space::S3)
+            .strong_weight(STRONG)
+            .link(c.text)
+            .link_underline(c.quiet)
+            .inline_code_font(0.88, REGULAR)
+            .inline_code_bg(c.raised)
+            .inline_code_text(c.text)
+            .inline_code_pad(5.0)
+            .code_block(c.raised, Color::TRANSPARENT)
+            .code_block_text(c.text)
+            .code_block_font(self.code())
+            .code_block_padding(space::S4, space::S3)
+            .code_block_radius(radius::CARD)
+            .code_margin(0.0, space::S4)
+            .list(20.0, space::S1)
+            .list_margin(0.0, space::S3)
+            .quote(c.line, 2.0, space::S3, c.quiet)
+            .rule(c.line)
+            .table(c.line, Color::TRANSPARENT)
+            .table_header_text(c.text)
+            .table_font(self.body());
+        for level in 1..=6 {
+            let font = match level {
+                1 | 2 if !small => self.heading(),
+                _ if small => self.body_strong(),
+                _ => self.reading_strong(),
+            };
+            style = style
+                .heading_font(level, font)
+                .heading_margin(level, space::S5, space::S2);
+        }
+        style
     }
 }

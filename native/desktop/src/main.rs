@@ -13,9 +13,29 @@ type Scene = (&'static str, fn(&mut App));
 /// Made-up content, for pictures: `mandor-native --scene sidebar --snap out.png`.
 const SCENES: &[Scene] = &[
     ("sidebar", |a| replace(a, demo::app())),
+    ("asking", |a| {
+        replace(a, demo::app());
+        a.open(demo::here("titles"));
+    }),
+    ("working", |a| {
+        replace(a, demo::app());
+        a.open(demo::here("config"));
+    }),
+    ("question", |a| replace(a, demo::question())),
+    ("plan", |a| replace(a, demo::plan())),
+    ("unfolded", |a| {
+        replace(a, demo::app());
+        a.toggle_row("work-6");
+        a.toggle_row("work-4");
+        a.toggle_row("thought-2");
+    }),
     ("gallery", |a| {
         replace(a, demo::app());
-        a.gallery = true;
+        a.gallery = Some(gallery::view);
+    }),
+    ("gallery-chat", |a| {
+        replace(a, demo::app());
+        a.gallery = Some(gallery::chat);
     }),
 ];
 
@@ -25,10 +45,7 @@ fn replace(app: &mut App, mut with: App) {
 }
 
 fn view(app: &App, cx: &mut Cx<App>) -> El {
-    if app.gallery {
-        return gallery::view(app, cx);
-    }
-    views::root(app, cx)
+    app.gallery.unwrap_or(views::root)(app, cx)
 }
 
 fn load() -> App {

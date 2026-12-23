@@ -1,9 +1,11 @@
-//! Every component in every state, in one picture: `mandor-native --scene gallery`.
+//! Every component in every state, in a few pictures: `mandor-native --scene gallery` for the
+//! sidebar's, `gallery-chat` for the conversation's.
 
 use rune::{Cx, El, col, row, text};
 
 use crate::app::App;
-use crate::components::icons::{ALL, GEAR, LAPTOP, PANEL, PEN, icon};
+use crate::chat::diff::diff;
+use crate::components::icons::{ALL, EYE, GEAR, LAPTOP, PANEL, PEN, PICTURE, TERMINAL, icon};
 use crate::components::*;
 use crate::sessions::{GroupRow, Place, RowState, SessionRef, SessionRow, TILE_COLORS, Tile};
 use crate::style::{SIDEBAR_W, Ui, space};
@@ -183,4 +185,188 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                     "It starts in ~/code/lumen",
                 )),
         )
+}
+
+/// The conversation's components.
+pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
+    let ui = &app.ui(cx.window_size().0);
+    focus_ring(ui, cx);
+    let wide = || col().w(480.0);
+    let one = |name: &str, el: El| part(ui, name, wide().child(el));
+    let tool = |icon, name, arg, changes, trouble: Option<&str>, open| {
+        tool_row(
+            ui,
+            &ToolLine {
+                icon,
+                name,
+                arg,
+                changes,
+                trouble,
+                open,
+            },
+        )
+    };
+    let said = "Some **bold**, `code` and a [link](https://example.com).\n\n- one\n- two";
+    let change = diff("a\nold\nb", "a\nnew\nmore\nb");
+    let tools = [
+        thought_step(ui, "Thinking between two tools."),
+        tool(&EYE, "Read", "src/main.rs", None, None, Some(false)),
+        tool(&TERMINAL, "Bash", "cargo test", None, Some("Failed"), None),
+        tool(&PEN, "Edit", "src/lib.rs", Some((2, 1)), None, Some(true)),
+        diff_block(ui, &change),
+        code_block(ui, "What a tool printed\n  as it is"),
+        todo_list(ui, [("Done", "The first thing"), ("Now", "The second")]),
+    ];
+    let peer = |open: bool| {
+        let body = open.then(|| small_prose::<App>(ui, &"All of the message.".into()));
+        peer_card(ui, peer_head(ui, "api", "How it starts", open), body)
+    };
+    let waits = bubble_foot(ui, "Waits for this turn").child(link_button(ui, "Edit"));
+    let talk = col()
+        .gap(space::S5)
+        .child(one("Message", bubble(ui, "What you said", vec![], false)))
+        .child(one(
+            "Message with a picture, waiting",
+            stack([
+                bubble(ui, "Look", vec![thumbnail(ui, None, &PICTURE)], true),
+                waits,
+            ]),
+        ))
+        .child(one("Reply", prose::<App>(ui, &said.into(), false)))
+        .child(one(
+            "Folded",
+            disclosure(ui, None, "Explored 2 files", false),
+        ))
+        .child(one(
+            "Unfolded",
+            stack([
+                disclosure(ui, Some(&EYE), "Thought for 4s", true),
+                nest(ui, [thought(ui, "What claude thought.")]),
+            ]),
+        ))
+        .child(one("Tools", nest(ui, tools)))
+        .child(one("From another session", peer(false)))
+        .child(one("The same, unfolded", peer(true)))
+        .child(one("Working", live_line(ui, "Running cargo test")))
+        .child(one(
+            "Event",
+            event_line(ui, "Conversation compacted", false),
+        ))
+        .child(one("Trouble", event_line(ui, "Error: no network", true)))
+        .child(one("Picture", {
+            let checks = [255, 90, 90, 255, 90, 160, 255, 255].repeat(2);
+            picture(&rune::Pixels::from_rgba(2, 2, checks)).h(48.0)
+        }))
+        .child(one("Under a reply", {
+            let copy = icon_button(ui, &PEN, "Copy reply");
+            stack([nothing(), under_reply(copy)])
+        }));
+    let field = |hint| {
+        message_field(
+            ui,
+            "gallery-message",
+            hint,
+            &app.chats.draft.text,
+            App::draft_text,
+            App::send,
+            |_, _, _| false,
+        )
+    };
+    let foot = |stop, enabled| {
+        box_foot(ui)
+            .child(picker(ui, "Permissions", "Ask", false))
+            .child(picker(ui, "Model", "Opus 5.6", true))
+            .child(spacer())
+            .child(send_button(ui, stop, enabled))
+    };
+    let taken = attachment(
+        ui,
+        thumbnail(ui, None, &PICTURE),
+        remove_button(ui, "Remove picture"),
+    );
+    let ask = ask_panel(ui, "Run a command?", "1 of 2", "What it is for.")
+        .child(ask_detail(ui, ask_code(ui, "bun test")))
+        .child(choice_list(
+            ui,
+            [
+                choice(ui, "An answer", "What it means", true),
+                choice(ui, "Another answer", "", false),
+            ],
+        ))
+        .child(
+            ask_actions()
+                .child(button(ui, "Allow once", true))
+                .child(button(ui, "Deny", false)),
+        );
+    let boxes = col()
+        .gap(space::S5)
+        .child(one(
+            "Message box",
+            dock(ui)
+                .child(
+                    message_box(ui, false, false)
+                        .child(attachment_row([taken]))
+                        .child(field("Message Claude"))
+                        .child(foot(false, true)),
+                )
+                .child(path_line(ui, "~/code/lumen on main", "This computer")),
+        ))
+        .child(one(
+            "Asking",
+            message_box(ui, false, true)
+                .child(ask)
+                .child(divider(ui))
+                .child(foot(true, true)),
+        ))
+        .child(part(
+            ui,
+            "Usage",
+            row()
+                .gap(space::S4)
+                .center_y()
+                .child(usage_ring(ui, 75.0))
+                .child(usage(ui, Some(32.0), "64.6K", "$1.84")),
+        ))
+        .child(one(
+            "Menu items",
+            stack([
+                menu_item(ui, "Opus 5.6", "For complex work", true),
+                menu_item(ui, "Plan", "", false),
+            ]),
+        ))
+        .child(one("Menu", {
+            let items = [menu_item(ui, "Plan", "", false)];
+            let anchor = row()
+                .key("gallery-anchor")
+                .child(link_button(ui, "Opens here"));
+            stack([anchor]).child(menu::<App>(
+                ui,
+                "gallery-anchor",
+                rune::Side::Bottom,
+                "Menu",
+                items,
+                |_| {},
+            ))
+        }))
+        .child(one("Conversation", {
+            let row = |a: &App, i: usize| {
+                transcript_row(
+                    &a.ui(SIDEBAR_W * 4.0),
+                    event_line(&a.ui(SIDEBAR_W * 4.0), &i.to_string(), false),
+                )
+            };
+            col().h(160.0).child(transcript(
+                ui,
+                "gallery-transcript",
+                9,
+                |_: &App, i| i.to_string().into(),
+                row,
+            ))
+        }));
+    screen(ui)
+        .fill(ui.c.surface)
+        .padding(space::S5)
+        .gap(space::S6)
+        .child(talk)
+        .child(boxes)
 }

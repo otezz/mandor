@@ -63,3 +63,40 @@ pub fn state_mark(ui: &Ui, state: RowState, age: &str) -> El {
         RowState::Idle | RowState::Asleep => text(age).font(ui.small()).color(ui.c.faint),
     }
 }
+
+/// How much of the context is used, as a ring filling up.
+pub fn usage_ring(ui: &Ui, used: f64) -> El {
+    let share = (used / 100.0).clamp(0.0, 1.0) as f32;
+    let stops = [
+        (0.0, ui.c.text),
+        (share, ui.c.text),
+        (share, ui.c.control),
+        (1.0, ui.c.control),
+    ];
+    let hole = el().size(9.0, 9.0).radius(4.5).fill(ui.c.surface);
+    row()
+        .size(14.0, 14.0)
+        .center()
+        .radius(7.0)
+        .conic_gradient([0.5, 0.5], 0.0, stops)
+        .child(hole)
+}
+
+/// What a session has used so far, for its header.
+pub fn usage(ui: &Ui, used: Option<f64>, tokens: &str, cost: &str) -> El {
+    let word = |words: &str| text(words).font(ui.small()).color(ui.c.quiet);
+    let mut line = row().gap(6.0).mr(space::S1).center_y();
+    if let Some(used) = used {
+        line = line
+            .label(format!("{used:.0}% of the context used"))
+            .help(format!("{used:.0}% of the context used"))
+            .child(usage_ring(ui, used));
+    }
+    if !tokens.is_empty() {
+        line = line.child(word(tokens));
+    }
+    if !cost.is_empty() && !ui.narrow {
+        line = line.child(word(cost));
+    }
+    line
+}

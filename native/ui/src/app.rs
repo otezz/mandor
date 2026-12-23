@@ -1,5 +1,7 @@
 //! The window's state, and how it stays in step with the Mandor it talks to.
 
+mod chats;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -8,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use rune::edit::TextEdit;
-use rune::{Tx, Waker};
+use rune::{Cx, El, ImageCache, Tx, Waker};
 use serde_json::{Value, json};
 
 use crate::api::{Api, Event};
@@ -18,6 +20,9 @@ use crate::sessions::{
 };
 use crate::style::Ui;
 use crate::theme::{DEFAULT_THEME, Theme, builtin};
+
+pub use chats::{COMPOSER, Menu, TRANSCRIPT, short_path};
+use chats::{ChatMsg, Chats};
 
 /// Ages are in minutes.
 const AGE_TICK: Duration = Duration::from_secs(60);
@@ -29,6 +34,7 @@ pub enum Msg {
     Lists(Option<String>, Result<Vec<ProfileList>>),
     Machines(Result<Value>),
     Store(Result<Value>),
+    Chat(SessionRef, ChatMsg),
 }
 
 /// Runs calls off the window's thread and brings their answers back to `App::poll`.
@@ -46,6 +52,10 @@ impl Link {
         {
             wake();
         }
+    }
+
+    fn can_write(&self) -> bool {
+        self.api.as_ref().is_some_and(|api| !api.readonly())
     }
 
     fn call(
@@ -116,6 +126,12 @@ pub struct App {
     pub current: Option<SessionRef>,
     pub sidebar_open: bool,
     pub shown: Shown,
+    pub chats: Chats,
+    pub menu: Option<Menu>,
+    /// Decodes pictures off the window's thread.
+    pub pictures: Option<ImageCache>,
+    /// The other computers set up on this one.
+    machines: Vec<String>,
     /// Why the list can't be read, instead of the usual footer.
     pub trouble: Option<String>,
     collapsed: HashSet<String>,
@@ -126,7 +142,7 @@ pub struct App {
     /// A fixed clock for tests and pictures.
     pub clock_ms: Option<u64>,
     /// Shows every component instead of the app.
-    pub gallery: bool,
+    pub gallery: Option<fn(&App, &mut Cx<App>) -> El>,
     /// The computers whose lists are being read, and whether to read them again after.
     loading: HashMap<Option<String>, bool>,
     next_tick: f64,
@@ -148,19 +164,24 @@ impl App {
             current: None,
             sidebar_open: true,
             shown: Shown::List,
+            chats: Chats::default(),
+            menu: None,
+            pictures: None,
+            machines: Vec::new(),
             trouble: None,
             collapsed: HashSet::new(),
             themes: builtin(),
             theme: DEFAULT_THEME.into(),
             fixed_theme: None,
             clock_ms: None,
-            gallery: false,
+            gallery: None,
             loading: HashMap::new(),
             next_tick: 0.0,
         }
     }
 
     pub fn start(&mut self, waker: Waker) {
+        self.pictures = Some(ImageCache::new(waker.clone()));
         let _ = self.link.waker.set(waker);
         let Some(api) = &self.link.api else { return };
         let (events, connects) = (self.link.clone(), self.link.clone());
@@ -195,6 +216,7 @@ impl App {
                 self.load(None);
                 self.load_store();
                 self.load_machines();
+                self.reconnect_chats();
                 self.report_viewing();
                 false
             }
@@ -219,6 +241,7 @@ impl App {
                 }
                 true
             }
+            Msg::Chat(at, msg) => self.chat_msg(at, msg),
             Msg::Machines(Ok(list)) => self.set_machines(list),
             Msg::Store(Ok(store)) => self.apply_settings(&store["settings"]),
             // An older Mandor doesn't tell clients about its machines.
@@ -239,8 +262,29 @@ impl App {
                 self.load(machine);
                 settings && self.apply_settings(&p["value"]["settings"])
             }
-            "session-started" | "pty-exit" | "chat-exit" => {
+            "session-started" => {
+                let changed = self.chat_process(machine.as_deref(), p, true);
                 self.load(machine);
+                changed
+            }
+            "chat-exit" | "pty-exit" => {
+                let changed = self.chat_process(machine.as_deref(), p, false);
+                self.load(machine);
+                changed
+            }
+            "chat-event" => self.chat_events(machine.as_deref(), p),
+            "shown" => {
+                let ids = p["ids"].as_array().into_iter().flatten();
+                let ids: Vec<&str> = ids.filter_map(Value::as_str).collect();
+                self.streams_shown(None, &ids);
+                false
+            }
+            "machines" => {
+                for s in p["show"].as_array().into_iter().flatten() {
+                    if let (Some(m), Some(id)) = (s["machine"].as_str(), s["session"].as_str()) {
+                        self.streams_shown(Some(m), &[id]);
+                    }
+                }
                 false
             }
             "machine-link" => self.set_link(p),
@@ -257,10 +301,8 @@ impl App {
     fn set_machines(&mut self, list: Value) -> bool {
         let machines: Vec<Machine> = serde_json::from_value(list).unwrap_or_default();
         set_machines(&mut self.sections, &machines);
-        let ids: Vec<String> = machines.into_iter().map(|m| m.id).collect();
-        if let Some(api) = &self.link.api {
-            api.watch_machines(&ids);
-        }
+        self.machines = machines.into_iter().map(|m| m.id).collect();
+        self.show_streams();
         true
     }
 
@@ -377,14 +419,17 @@ impl App {
     }
 
     pub fn open(&mut self, at: SessionRef) {
-        self.current = Some(at);
+        let from = self.current.replace(at);
+        self.swap_draft(from);
         self.shown = Shown::Session;
+        self.show_chat();
         self.see_current();
         self.report_viewing();
     }
 
     pub fn show_new_session(&mut self) {
-        self.current = None;
+        let from = self.current.take();
+        self.swap_draft(from);
         self.shown = Shown::Session;
         self.report_viewing();
     }

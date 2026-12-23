@@ -55,8 +55,8 @@ First version:
 - [x] Themes: colour roles, sizes, built-in and custom themes
 - [x] Sidebar: row states, groups, project tiles, All, Active, Recent, search, "needs you"
 - [x] Sidebar: other machines, other profiles
-- [ ] Header and conversation
-- [ ] Message box, permission requests, questions, plan approval
+- [x] Header and conversation
+- [x] Message box, permission requests, questions, plan approval
 - [ ] New session, resume, terminal view
 
 Then what the web interface has besides:

@@ -5,16 +5,28 @@
 pub mod icons;
 
 mod button;
+mod chat;
+mod composer;
 mod field;
 mod layout;
 mod row;
 mod status;
 
 pub use button::{icon_button, nav_button, tab};
+pub use chat::{
+    ToolLine, bubble, bubble_foot, code_block, diff_block, disclosure, event_line, live_line, nest,
+    nothing, peer_card, peer_head, picture, prose, small_prose, stack, thought, thought_step,
+    thumbnail, todo_list, tool_row, transcript, transcript_row, under_reply,
+};
+pub use composer::{
+    ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row, box_foot, button,
+    choice, choice_list, divider, dock, link_button, menu, menu_item, message_box, message_field,
+    path_line, picker, remove_button, send_button, spacer,
+};
 pub use field::search_field;
 pub use layout::{
     brand_bar, focus_ring, footer_bar, header_bar, main_panel, nav_list, note, row_list, screen,
     sidebar_panel, tab_bar, title,
 };
 pub use row::{empty_line, group_header, label_header, place_header, session_row};
-pub use status::{state_mark, tile, unseen_dot, working_mark};
+pub use status::{state_mark, tile, unseen_dot, usage, usage_ring, working_mark};

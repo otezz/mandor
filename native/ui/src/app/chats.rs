@@ -1,0 +1,700 @@
+//! Opening chat sessions, keeping them current, and what the user does in them.
+
+use std::collections::HashMap;
+
+use anyhow::Result;
+use rune::Tx;
+use rune::edit::TextEdit;
+use serde_json::{Value, json};
+
+use super::{App, Link, Msg};
+use crate::api::Api;
+use crate::chat::{AskKind, ChatModel, Signal};
+use crate::conversation::{
+    Attachment, Conversation, Draft, Load, Loaded, Location, Reply, reply, sent,
+};
+use crate::sessions::{SessionRef, find};
+
+/// Conversations kept up to date, so going back to one shows it at once.
+const KEPT: usize = 6;
+pub const TRANSCRIPT: &str = "transcript";
+pub const COMPOSER: &str = "composer";
+
+/// The part of the interface that shows chat sessions.
+#[derive(Default)]
+pub struct Chats {
+    open: HashMap<SessionRef, Conversation>,
+    /// The kept sessions, the one last looked at first.
+    recent: Vec<SessionRef>,
+    pub draft: Draft,
+    drafts: HashMap<SessionRef, Draft>,
+    /// A queued message being taken back to edit, with its pictures.
+    editing: Option<(String, Vec<Attachment>)>,
+    /// How far back in the sent messages the box is.
+    recalled: usize,
+}
+
+impl Chats {
+    /// The pictures in the box, once decoded.
+    pub fn draft_images(&self) -> Vec<Option<rune::Image>> {
+        self.draft.images.iter().map(|i| i.image.clone()).collect()
+    }
+}
+
+/// The menu open over the message box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Menu {
+    Mode,
+    Model,
+    Effort,
+}
+
+impl Menu {
+    /// The picker that opens it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Mode => "pick-mode",
+            Self::Model => "pick-model",
+            Self::Effort => "pick-effort",
+        }
+    }
+}
+
+pub enum ChatMsg {
+    /// The outcome of one read, by its number.
+    Loaded(u64, Result<Loaded>),
+    Location(Location),
+    Image(String, Value),
+    /// A call failed: worth a line in the conversation.
+    Failed(String),
+    /// A message that didn't go out goes back into the box.
+    NotSent(Draft, String),
+    /// A queued message's pictures, before it is taken back.
+    Editing(String, Vec<Attachment>),
+}
+
+fn with_profile(at: &SessionRef, mut args: Value) -> Value {
+    if let Some(profile) = &at.place.profile {
+        args["profileId"] = json!(profile);
+    }
+    args
+}
+
+fn read(api: &Api, at: &SessionRef, cwd: &str, now_ms: u64) -> Result<Loaded> {
+    let machine = at.place.machine.as_ref();
+    let id = json!({ "id": at.id });
+    let history = api.invoke_on(machine, "chat_history", with_profile(at, id.clone()))?;
+    // A session that isn't running has no snapshot, only its transcript.
+    let snapshot = api.invoke_on(machine, "chat_snapshot", id).ok();
+    let mut model = ChatModel::new(cwd, now_ms);
+    model.load_history(history.as_array().map_or(&[], Vec::as_slice));
+    if let Some(snapshot) = &snapshot {
+        model.load_snapshot(snapshot);
+    }
+    Ok(Loaded {
+        model,
+        running: snapshot.is_some(),
+    })
+}
+
+fn attachments(images: &[Attachment]) -> Vec<Value> {
+    let image = |i: &Attachment| {
+        json!({
+            "media_type": i.media_type,
+            "data": &*i.data,
+            "thumb": format!("data:{};base64,{}", i.media_type, i.data),
+        })
+    };
+    images.iter().map(image).collect()
+}
+
+impl Link {
+    fn chat(&self, at: &SessionRef, msg: ChatMsg) {
+        self.post(Msg::Chat(at.clone(), msg));
+    }
+
+    /// Runs `work` off the window's thread.
+    fn work(&self, work: impl FnOnce(&Link, &Api) + Send + 'static) {
+        let Some(api) = self.api.clone() else { return };
+        let link = self.clone();
+        std::thread::spawn(move || work(&link, &api));
+    }
+
+    /// A change to a session, whose failure shows in its conversation.
+    fn on_chat(&self, at: &SessionRef, command: &'static str, mut args: Value) {
+        let at = at.clone();
+        args["id"] = json!(at.id);
+        self.work(move |link, api| {
+            if let Err(e) = api.invoke_on(at.place.machine.as_ref(), command, args) {
+                link.chat(&at, ChatMsg::Failed(format!("{e:#}")));
+            }
+        });
+    }
+}
+
+impl App {
+    pub fn conversation(&self) -> Option<&Conversation> {
+        self.chats.open.get(self.current.as_ref()?)
+    }
+
+    fn conversation_mut(&mut self) -> Option<&mut Conversation> {
+        self.chats.open.get_mut(self.current.as_ref()?)
+    }
+
+    pub fn draft_text(&mut self) -> &mut TextEdit {
+        &mut self.chats.draft.text
+    }
+
+    /// For made-up content.
+    pub fn put_conversation(&mut self, at: SessionRef, c: Conversation) {
+        self.chats.open.insert(at, c);
+    }
+
+    pub(super) fn swap_draft(&mut self, from: Option<SessionRef>) {
+        self.menu = None;
+        self.chats.recalled = 0;
+        let old = std::mem::take(&mut self.chats.draft);
+        if let Some(from) = from.filter(|_| !old.is_empty()) {
+            self.chats.drafts.insert(from, old);
+        }
+        if let Some(at) = &self.current {
+            self.chats.draft = self.chats.drafts.remove(at).unwrap_or_default();
+        }
+    }
+
+    pub(super) fn show_chat(&mut self) {
+        let Some(at) = self.current.clone() else {
+            return;
+        };
+        let chat = find(&self.sections, &at).is_some_and(|(_, s)| s.kind != "terminal");
+        if !chat || self.link.api.is_none() {
+            return;
+        }
+        self.chats.recent.retain(|r| *r != at);
+        self.chats.recent.insert(0, at.clone());
+        for old in self
+            .chats
+            .recent
+            .split_off(KEPT.min(self.chats.recent.len()))
+        {
+            self.chats.open.remove(&old);
+        }
+        let conversation = self.chats.open.entry(at).or_default();
+        if matches!(conversation.load, Load::Failed(_)) {
+            conversation.reload();
+        }
+        self.show_streams();
+    }
+
+    /// Tells the server which sessions' events to send. Its reply starts the reading of those
+    /// that haven't been read, so that no event falls between the two.
+    pub(super) fn show_streams(&self) {
+        let Some(api) = &self.link.api else { return };
+        let (here, away): (Vec<_>, Vec<_>) = self
+            .chats
+            .recent
+            .iter()
+            .partition(|at| at.place.machine.is_none());
+        api.show(here.iter().map(|at| at.id.as_str()));
+        let away = away
+            .iter()
+            .filter_map(|at| Some((at.place.machine.as_deref()?, at.id.as_str())));
+        api.watch_machines(&self.machines, away);
+    }
+
+    /// The socket is new: nothing was sent since the last one closed.
+    pub(super) fn reconnect_chats(&mut self) {
+        let current = self.current.clone();
+        self.chats.recent.retain(|at| current.as_ref() == Some(at));
+        self.chats.open.retain(|at, _| current.as_ref() == Some(at));
+        for c in self.chats.open.values_mut() {
+            c.reload();
+        }
+        self.show_streams();
+    }
+
+    /// The server now sends these sessions' events.
+    pub(super) fn streams_shown(&mut self, machine: Option<&str>, ids: &[&str]) {
+        let now = self.now_ms();
+        let mut read_now = Vec::new();
+        for (at, c) in &mut self.chats.open {
+            let there = at.place.machine.as_deref() == machine;
+            if c.load == Load::Asked && there && ids.contains(&at.id.as_str()) {
+                c.load = Load::Reading;
+                read_now.push((at.clone(), c.reads));
+            }
+        }
+        for (at, n) in read_now {
+            let cwd = find(&self.sections, &at).map_or(String::new(), |(_, s)| s.cwd.clone());
+            self.link.work(move |link, api| {
+                let loaded = read(api, &at, &cwd, now);
+                link.chat(&at, ChatMsg::Loaded(n, loaded));
+            });
+        }
+    }
+
+    fn refs(&self, machine: Option<&str>, id: &str) -> Option<SessionRef> {
+        let is = |at: &&SessionRef| at.id == id && at.place.machine.as_deref() == machine;
+        self.chats.open.keys().find(is).cloned()
+    }
+
+    fn on_screen(&self, at: &SessionRef) -> bool {
+        self.current.as_ref() == Some(at)
+    }
+
+    pub(super) fn chat_events(&mut self, machine: Option<&str>, p: &Value) -> bool {
+        let now = self.now_ms();
+        let Some(at) = p["id"].as_str().and_then(|id| self.refs(machine, id)) else {
+            return false;
+        };
+        let c = self.chats.open.get_mut(&at).unwrap();
+        c.receive(p["events"].as_array().map_or(&[], Vec::as_slice), now);
+        self.act_on_signals(&at);
+        self.on_screen(&at)
+    }
+
+    /// claude started or stopped behind a session.
+    pub(super) fn chat_process(&mut self, machine: Option<&str>, p: &Value, up: bool) -> bool {
+        let Some(at) = p["id"].as_str().and_then(|id| self.refs(machine, id)) else {
+            return false;
+        };
+        let c = self.chats.open.get_mut(&at).unwrap();
+        if up {
+            c.reload();
+            self.show_streams();
+            return false;
+        }
+        c.running = false;
+        c.model.ended();
+        self.on_screen(&at)
+    }
+
+    fn act_on_signals(&mut self, at: &SessionRef) {
+        let Some(c) = self.chats.open.get_mut(at) else {
+            return;
+        };
+        for signal in std::mem::take(&mut c.model.signals) {
+            match signal {
+                Signal::TurnEnded => self.refresh_details(at),
+                Signal::Withdrawn { uuid, text } => {
+                    let editing = self.chats.editing.take_if(|(id, _)| *id == uuid);
+                    let (Some((_, images)), Some(text)) = (editing, text) else {
+                        continue;
+                    };
+                    let draft = &mut self.chats.draft;
+                    let typed = std::mem::take(&mut draft.text.text);
+                    let both = [text, typed].map(|t| t.trim().to_owned());
+                    let both: Vec<_> = both.into_iter().filter(|t| !t.is_empty()).collect();
+                    draft.text.replace_text(both.join("\n"));
+                    let end = draft.text.text.len();
+                    draft.text.set_caret(end);
+                    draft.images.splice(0..0, images);
+                    draft.decode(self.pictures.as_ref());
+                }
+                Signal::Answer { .. } => {}
+            }
+        }
+    }
+
+    /// What changes with a turn but isn't in its events: the context used and the branch.
+    fn refresh_details(&self, at: &SessionRef) {
+        let Some(c) = self.chats.open.get(at).filter(|c| c.running) else {
+            return;
+        };
+        self.control(at, json!({ "subtype": "get_context_usage" }));
+        if c.model.info.effort.is_empty() {
+            self.control(at, json!({ "subtype": "get_settings" }));
+        }
+        self.locate(at);
+    }
+
+    fn locate(&self, at: &SessionRef) {
+        let Some((_, session)) = find(&self.sections, at) else {
+            return;
+        };
+        let args = json!({ "id": at.id, "cwd": session.cwd });
+        let at = at.clone();
+        self.link.work(move |link, api| {
+            // An older Mandor can't tell; the session's folder will do.
+            if let Ok(l) = api.invoke_on(at.place.machine.as_ref(), "chat_location", args) {
+                let text = |key: &str| l[key].as_str().unwrap_or_default().to_owned();
+                let location = Location {
+                    cwd: text("cwd"),
+                    branch: text("branch"),
+                };
+                link.chat(&at, ChatMsg::Location(location));
+            }
+        });
+    }
+
+    pub(super) fn chat_msg(&mut self, at: SessionRef, msg: ChatMsg) -> bool {
+        let now = self.now_ms();
+        let on_screen = self.on_screen(&at);
+        let Some(c) = self.chats.open.get_mut(&at) else {
+            if let ChatMsg::NotSent(draft, _) = msg {
+                self.chats.drafts.insert(at, draft);
+            }
+            return false;
+        };
+        match msg {
+            ChatMsg::Loaded(n, _) if n != c.reads => return false,
+            ChatMsg::Loaded(_, Ok(loaded)) => {
+                c.finish(loaded, now);
+                self.act_on_signals(&at);
+                self.refresh_details(&at);
+                self.locate(&at);
+            }
+            ChatMsg::Loaded(_, Err(e)) => c.load = Load::Failed(format!("{e:#}")),
+            ChatMsg::Location(location) => c.location = location,
+            ChatMsg::Image(key, image) => {
+                if let Some(data) = image["data"].as_str() {
+                    c.image(self.pictures.as_ref(), &key, data);
+                }
+            }
+            ChatMsg::Failed(why) => {
+                c.retry();
+                c.model.now_ms = now;
+                c.model.say(&why, true);
+            }
+            ChatMsg::NotSent(draft, why) => {
+                c.model.now_ms = now;
+                c.model.say(&why, true);
+                if on_screen && self.chats.draft.is_empty() {
+                    self.chats.draft = draft;
+                } else {
+                    self.chats.drafts.insert(at, draft);
+                }
+            }
+            ChatMsg::Editing(uuid, images) => {
+                self.chats.editing = Some((uuid.clone(), images));
+                let request = json!({ "subtype": "cancel_async_message", "message_uuid": uuid });
+                self.control(&at, request);
+            }
+        }
+        on_screen
+    }
+
+    fn control(&self, at: &SessionRef, request: Value) {
+        self.link
+            .on_chat(at, "chat_control", json!({ "request": request }));
+    }
+
+    fn control_current(&self, request: Value) {
+        if let Some(at) = &self.current {
+            self.control(at, request);
+        }
+    }
+
+    pub fn toggle_row(&mut self, row: &str) {
+        if let Some(c) = self.conversation_mut() {
+            c.toggle(row);
+        }
+    }
+
+    pub fn set_at_bottom(&mut self, at_bottom: bool) {
+        if let Some(c) = self.conversation_mut() {
+            c.at_bottom = at_bottom;
+        }
+    }
+
+    /// Fetches the picture a tool call returned, once.
+    pub fn want_image(&mut self, tool_use: &str) {
+        let Some(at) = self.current.clone() else {
+            return;
+        };
+        let Some(c) = self.chats.open.get_mut(&at) else {
+            return;
+        };
+        if !c.wanted.insert(tool_use.to_owned()) {
+            return;
+        }
+        let key = tool_use.to_owned();
+        self.link.work(move |link, api| {
+            let args = with_profile(&at, json!({ "id": at.id, "toolUseId": key }));
+            match api.invoke_on(at.place.machine.as_ref(), "chat_image", args) {
+                Ok(image) => link.chat(&at, ChatMsg::Image(key, image)),
+                Err(e) => log::warn!("{e:#}"),
+            }
+        });
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.conversation().is_some_and(|c| c.model.busy)
+    }
+
+    /// Sends what is in the box: a message, a shell command (`!ls`), or what to do instead of
+    /// the thing claude asks to do.
+    pub fn send(&mut self, tx: &mut Tx) {
+        let Some(at) = self.current.clone() else {
+            return;
+        };
+        if self.chats.draft.is_empty() || !self.link.can_write() {
+            return;
+        }
+        let Some(c) = self.chats.open.get_mut(&at) else {
+            return;
+        };
+        let text = self.chats.draft.text.text.trim().to_owned();
+        if !c.model.asks.is_empty() && self.chats.draft.images.is_empty() {
+            self.chats.draft = Draft::default();
+            return self.answer_instead(text);
+        }
+        if text == "/clear" || text.starts_with("/clear ") {
+            return c.model.say(
+                "/clear isn't supported in chat sessions yet. Start a new session instead.",
+                false,
+            );
+        }
+        let draft = std::mem::take(&mut self.chats.draft);
+        self.chats.recalled = 0;
+        tx.scroll_to_bottom(TRANSCRIPT);
+        let running = c.running;
+        let command = text.strip_prefix('!').map(|c| c.trim().to_owned());
+        self.link.work(move |link, api| {
+            let machine = at.place.machine.as_ref();
+            let run = |command: &str, args: Value| api.invoke_on(machine, command, args);
+            let start = || match running {
+                true => Ok(Value::Null),
+                false => run("session_resume", with_profile(&at, json!({ "id": at.id }))),
+            };
+            let send = || match command.filter(|c| !c.is_empty()) {
+                Some(command) => run("chat_bash", json!({ "id": at.id, "command": command })),
+                None => {
+                    let images = attachments(&draft.images);
+                    let args = json!({ "id": at.id, "text": text, "images": images });
+                    run("chat_send", args)
+                }
+            };
+            if let Err(e) = start().and_then(|_| send()) {
+                link.chat(&at, ChatMsg::NotSent(draft, format!("{e:#}")));
+            }
+        });
+    }
+
+    pub fn stop(&mut self) {
+        self.control_current(json!({ "subtype": "interrupt" }));
+    }
+
+    /// Has claude stop and take this queued message now.
+    pub fn send_now(&mut self, uuid: &str) {
+        self.control_current(json!({
+            "subtype": "interrupt",
+            "send_now": true,
+            "message_uuid": uuid,
+        }));
+    }
+
+    /// Takes a queued message back into the box.
+    pub fn edit_queued(&mut self, uuid: &str) {
+        let Some(at) = self.current.clone() else {
+            return;
+        };
+        let uuid = uuid.to_owned();
+        self.link.work(move |link, api| {
+            let args = json!({ "id": at.id, "uuid": uuid });
+            let images = api
+                .invoke_on(at.place.machine.as_ref(), "chat_queued_images", args)
+                .unwrap_or_default();
+            let image = |i: &Value| {
+                let media_type = i["media_type"].as_str()?;
+                Some(Attachment::new(media_type, i["data"].as_str()?))
+            };
+            let images = images.as_array().into_iter().flatten();
+            let images = images.filter_map(image).collect();
+            link.chat(&at, ChatMsg::Editing(uuid, images));
+        });
+    }
+
+    fn respond(&mut self, response: Value) {
+        let Some(at) = self.current.clone() else {
+            return;
+        };
+        let readonly = self.link.api.as_ref().is_some_and(Api::readonly);
+        let Some(ask) = self
+            .conversation_mut()
+            .and_then(|c| c.model.asks.first_mut())
+            .filter(|a| !a.answering)
+        else {
+            return;
+        };
+        ask.answering = !readonly;
+        let args = json!({ "requestId": ask.id, "response": response });
+        self.link.on_chat(&at, "chat_permission", args);
+    }
+
+    pub fn reply(&mut self, with: Reply) {
+        let ask = self.conversation().and_then(|c| c.model.asks.first());
+        if let Some(response) = ask.map(|ask| reply(ask, with)) {
+            self.respond(response);
+        }
+    }
+
+    /// Answers the question on screen.
+    pub fn answer(&mut self, text: String) {
+        let response = self.conversation_mut().and_then(|c| c.answer(text));
+        if let Some(response) = response {
+            self.respond(response);
+        }
+    }
+
+    fn answer_instead(&mut self, text: String) {
+        let ask = self.conversation().and_then(|c| c.model.asks.first());
+        match ask.map(|a| &a.kind) {
+            Some(AskKind::Questions(_)) => self.answer(text),
+            _ => self.reply(Reply::Instead(text)),
+        }
+    }
+
+    pub fn pick(&mut self, option: usize) {
+        if let Some(c) = self.conversation_mut() {
+            c.pick(option);
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: &str) {
+        if let Some(c) = self.conversation_mut() {
+            mode.clone_into(&mut c.model.info.mode);
+        }
+        self.control_current(json!({ "subtype": "set_permission_mode", "mode": mode }));
+    }
+
+    pub fn set_model(&mut self, model: &str) {
+        if let Some(c) = self.conversation_mut() {
+            model.clone_into(&mut c.model.info.model);
+            // Another model can have another default.
+            c.model.info.effort.clear();
+        }
+        self.control_current(json!({ "subtype": "set_model", "model": model }));
+        self.control_current(json!({ "subtype": "get_settings" }));
+    }
+
+    pub fn set_effort(&mut self, effort: &str) {
+        if let Some(c) = self.conversation_mut() {
+            effort.clone_into(&mut c.model.info.effort);
+        }
+        self.control_current(json!({
+            "subtype": "apply_flag_settings",
+            "settings": { "effortLevel": effort },
+        }));
+    }
+
+    /// The answer to a question that takes several.
+    pub fn answer_picked(&mut self) {
+        if let Some(text) = self.conversation().and_then(Conversation::picked) {
+            self.answer(text);
+        }
+    }
+
+    pub fn choose(&mut self, value: &str) {
+        match self.menu.take() {
+            Some(Menu::Mode) => self.set_mode(value),
+            Some(Menu::Model) => self.set_model(value),
+            Some(Menu::Effort) => self.set_effort(value),
+            None => {}
+        }
+    }
+
+    pub fn detach(&mut self, i: usize) {
+        if i < self.chats.draft.images.len() {
+            self.chats.draft.images.remove(i);
+        }
+    }
+
+    /// Up in an empty box takes back the last queued message, or else goes through the
+    /// messages sent before; Down comes back.
+    pub fn recall(&mut self, step: isize) -> bool {
+        let Some(c) = self.conversation() else {
+            return false;
+        };
+        let typed = &self.chats.draft.text.text;
+        let at = self.chats.recalled;
+        let shown = at.checked_sub(1).and_then(|i| sent(&c.model).nth(i));
+        let untouched = if at == 0 {
+            typed.is_empty()
+        } else {
+            shown == Some(typed)
+        };
+        if !untouched {
+            self.chats.recalled = 0;
+            return false;
+        }
+        if at == 0
+            && step > 0
+            && let Some(uuid) = c.model.last_queued().map(str::to_owned)
+        {
+            self.edit_queued(&uuid);
+            return true;
+        }
+        let Some(to) = at.checked_add_signed(step) else {
+            return false;
+        };
+        let text = match to {
+            0 => String::new(),
+            n => match sent(&c.model).nth(n - 1) {
+                Some(text) => text.to_owned(),
+                None => return true,
+            },
+        };
+        self.chats.recalled = to;
+        let end = text.len();
+        self.chats.draft.text.replace_text(text);
+        self.chats.draft.text.set_caret(end);
+        true
+    }
+
+    /// Writes what claude suggests into the empty box.
+    pub fn take_suggestion(&mut self) -> bool {
+        let Some(c) = self.conversation() else {
+            return false;
+        };
+        let suggestion = c.model.suggestion.clone();
+        let free = !c.model.busy && c.model.asks.is_empty() && self.chats.draft.is_empty();
+        if suggestion.is_empty() || !free {
+            return false;
+        }
+        let end = suggestion.len();
+        self.chats.draft.text.replace_text(suggestion);
+        self.chats.draft.text.set_caret(end);
+        true
+    }
+
+    /// The folder the open session works in, and its branch.
+    pub fn place_path(&self) -> String {
+        let Some((at, c)) = self.current.as_ref().zip(self.conversation()) else {
+            return String::new();
+        };
+        let saved = || find(&self.sections, at).map_or("", |(_, s)| s.cwd.as_str());
+        let cwd = match c.location.cwd.as_str() {
+            "" => saved(),
+            cwd => cwd,
+        };
+        let cwd = short_path(cwd);
+        match c.location.branch.as_str() {
+            "" => cwd,
+            branch => format!("{cwd} on {branch}"),
+        }
+    }
+
+    /// The computer and profile the open session is on.
+    pub fn place_name(&self) -> String {
+        let section = self
+            .current
+            .as_ref()
+            .and_then(|at| find(&self.sections, at));
+        let heading = section.and_then(|(section, _)| section.heading.as_ref());
+        heading.map_or_else(|| "This computer".into(), |h| h.name.clone())
+    }
+}
+
+/// A folder with the home folder as `~`, whoever's home it is.
+pub fn short_path(path: &str) -> String {
+    for homes in ["/home/", "/Users/"] {
+        if let Some(rest) = path.strip_prefix(homes) {
+            return match rest.split_once('/') {
+                Some((_, inside)) => format!("~/{inside}"),
+                None => "~".into(),
+            };
+        }
+    }
+    path.to_owned()
+}

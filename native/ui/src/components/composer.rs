@@ -1,0 +1,375 @@
+use rune::edit::TextEdit;
+use rune::{Align, El, Icon, Side, Tx, auto_grow, col, el, row, text, text_input};
+
+use super::icons::{CHECK, CHEVRON_DOWN, CLOSE, FOLDER, STOP, UP, icon, small_icon};
+use super::layout::hairline;
+use crate::style::{COLUMN_W, Ui, radius, space};
+
+/// The strip under the conversation that holds the message box.
+pub fn dock(ui: &Ui) -> El {
+    col()
+        .w_full()
+        .px(ui.pick(space::S3, space::S2))
+        .pb(space::S3)
+        .items_center()
+}
+
+/// The message box itself; `asking` when claude waits for an answer.
+pub fn message_box(ui: &Ui, focused: bool, asking: bool) -> El {
+    let edge = match (asking, focused) {
+        (true, _) => ui.c.needs,
+        (false, true) => ui.c.text.alpha(0.3),
+        (false, false) => ui.c.line,
+    };
+    col()
+        .key("box")
+        .w_full()
+        .max_w(COLUMN_W + space::S5)
+        .radius(radius::COMPOSER)
+        .fill(ui.c.r#box)
+        .border(1.0, edge)
+        .shadow(1.0, 3.0, ui.c.shadow.alpha(0.12))
+}
+
+/// Where the message is written. It grows with what is in it. `keys` sees each key first.
+pub fn message_field<S: 'static>(
+    ui: &Ui,
+    key: &'static str,
+    hint: &str,
+    value: &TextEdit,
+    field: fn(&mut S) -> &mut TextEdit,
+    send: impl Fn(&mut S, &mut Tx) + 'static,
+    keys: impl Fn(&mut S, &rune::KeyEvent, &mut Tx) -> bool + 'static,
+) -> El {
+    let input = text_input(value, ui.reading())
+        .key(key)
+        .w_full()
+        .color(ui.c.text)
+        .placeholder(hint, ui.c.faint)
+        .label("Message")
+        .on_edit(field)
+        .on_submit(send)
+        .on_input_key(keys);
+    col()
+        .w_full()
+        .min_h(58.0)
+        .px(space::S4)
+        .pt(14.0)
+        .pb(space::S2)
+        .child(auto_grow(input, 1, 8))
+}
+
+/// The row under the text: pickers, then the send button.
+pub fn box_foot(ui: &Ui) -> El {
+    row()
+        .w_full()
+        .px(space::S2)
+        .pb(space::S2)
+        .gap(2.0)
+        .min_h(ui.pick(40.0, 48.0))
+        .center_y()
+}
+
+/// Shows a choice, and opens the menu to change it.
+pub fn picker(ui: &Ui, what: &str, value: &str, open: bool) -> El {
+    let button = row()
+        .h(ui.pick(30.0, 40.0))
+        .px(space::S2)
+        .gap(space::S1)
+        .center_y()
+        .min_w(0.0)
+        .shrink()
+        .radius(radius::SMALL)
+        .hover_group()
+        .hover_fill(ui.c.control)
+        .role("button")
+        .label(format!("{what}: {value}"))
+        .help(what)
+        .expanded(open)
+        .child(
+            text(value)
+                .font(ui.body())
+                .color(if open { ui.c.text } else { ui.c.quiet })
+                .group_color(ui.c.text)
+                .min_w(0.0)
+                .shrink()
+                .truncate(),
+        )
+        .child(small_icon(&CHEVRON_DOWN, ui.c.quiet));
+    if open {
+        button.fill(ui.c.control)
+    } else {
+        button
+    }
+}
+
+/// Pushes what follows to the end of a row.
+pub fn spacer() -> El {
+    el().grow(1.0)
+}
+
+/// Sends the message, or stops claude.
+pub fn send_button(ui: &Ui, stop: bool, enabled: bool) -> El {
+    let side = ui.pick(32.0, 36.0);
+    let (label, i): (_, &'static Icon) = if stop { ("Stop", &STOP) } else { ("Send", &UP) };
+    let button = row()
+        .size(side, side)
+        .center()
+        .radius(9.0)
+        .role("button")
+        .label(label)
+        .help(label);
+    if enabled {
+        button
+            .fill(ui.c.button)
+            .hover_brightness(1.1)
+            .child(icon(i, ui.c.button_text))
+    } else {
+        button
+            .fill(ui.c.control)
+            .disabled(true)
+            .child(icon(i, ui.c.faint))
+    }
+}
+
+/// A button with a word on it; the `main` one is what most people want.
+pub fn button(ui: &Ui, label: &str, main: bool) -> El {
+    let (fill, ink) = if main {
+        (ui.c.button, ui.c.button_text)
+    } else {
+        (ui.c.control, ui.c.text)
+    };
+    let button = row()
+        .h(ui.pick(32.0, 44.0))
+        .px(14.0)
+        .center()
+        .radius(radius::BUTTON)
+        .fill(fill)
+        .hover_brightness(1.1)
+        .role("button")
+        .label(label)
+        .child(text(label).font(ui.body_strong()).color(ink));
+    if ui.narrow { button.grow(1.0) } else { button }
+}
+
+/// Words that do something when pressed.
+pub fn link_button(ui: &Ui, label: &str) -> El {
+    text(label)
+        .font(ui.small_strong())
+        .color(ui.c.text)
+        .role("button")
+        .label(label)
+}
+
+/// What claude asks, on top of the message box: a heading, more about it, then the answers.
+pub fn ask_panel(ui: &Ui, heading: &str, count: &str, about: &str) -> El {
+    let dot = el().size(8.0, 8.0).radius(4.0).fill(ui.c.needs);
+    let mut head = row().w_full().gap(space::S2).items_start();
+    head = head.child(row().h(ui.reading().line_height).center_y().child(dot));
+    head = head.child(
+        text(heading)
+            .font(ui.reading_strong())
+            .color(ui.c.text)
+            .grow(1.0)
+            .min_w(0.0)
+            .wrap(),
+    );
+    if !count.is_empty() {
+        let count = text(count).font(ui.small()).color(ui.c.quiet);
+        head = head.child(row().h(ui.reading().line_height).center_y().child(count));
+    }
+    let panel = col()
+        .key("ask")
+        .w_full()
+        .px(space::S4)
+        .pt(space::S3)
+        .pb(space::S4)
+        .gap(space::S3)
+        .role("group")
+        .label(heading);
+    if about.is_empty() {
+        return panel.child(head);
+    }
+    let about = text(about).font(ui.body()).color(ui.c.quiet).wrap();
+    panel.child(col().w_full().gap(2.0).child(head).child(about))
+}
+
+/// The line between what claude asks and the box to write in.
+pub fn divider(ui: &Ui) -> El {
+    hairline(ui)
+}
+
+/// What a request is about, in full; it scrolls when long.
+pub fn ask_detail(ui: &Ui, content: El) -> El {
+    col()
+        .key("detail")
+        .w_full()
+        .max_h(ui.pick(280.0, 200.0))
+        .radius(radius::SMALL)
+        .fill(ui.c.text.alpha(0.06))
+        .px(space::S3)
+        .py(space::S2)
+        .scroll(rune::ScrollSpec::default())
+        .child(content)
+}
+
+/// A command to be run, or a path to be read.
+pub fn ask_code(ui: &Ui, code: &str) -> El {
+    text(code)
+        .font(ui.code())
+        .color(ui.c.text)
+        .w_full()
+        .wrap()
+        .selectable(true)
+}
+
+/// Holds the answers to a request.
+pub fn ask_actions() -> El {
+    row().w_full().gap(space::S2).flex_wrap()
+}
+
+/// One of several answers to choose from, with what it means.
+pub fn choice(ui: &Ui, label: &str, about: &str, picked: bool) -> El {
+    let edge = if picked { ui.c.text } else { ui.c.line };
+    let mut words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .child(text(label).font(ui.body_strong()).color(ui.c.text).wrap());
+    if !about.is_empty() {
+        words = words.child(text(about).font(ui.body()).color(ui.c.quiet).wrap());
+    }
+    let line = row()
+        .w_full()
+        .px(space::S3)
+        .py(space::S2)
+        .gap(space::S2)
+        .center_y()
+        .radius(radius::BUTTON)
+        .border(1.0, edge)
+        .hover_fill(ui.c.control)
+        .role("button")
+        .label(label)
+        .a11y_selected(picked)
+        .child(words);
+    if picked {
+        line.child(small_icon(&CHECK, ui.c.text))
+    } else {
+        line
+    }
+}
+
+/// Holds the `choice`s of a question.
+pub fn choice_list(ui: &Ui, choices: impl IntoIterator<Item = El>) -> El {
+    col()
+        .key("choices")
+        .w_full()
+        .max_h(ui.pick(320.0, 260.0))
+        .gap(space::S1)
+        .scroll(rune::ScrollSpec::default())
+        .children(choices)
+}
+
+/// Something added to the message, with a way to take it off again.
+pub fn attachment(ui: &Ui, preview: El, remove: El) -> El {
+    preview.child(
+        remove
+            .pin(None, Some(space::S1), Some(space::S1), None)
+            .fill(ui.c.r#box),
+    )
+}
+
+/// A round button over a picture.
+pub fn remove_button(ui: &Ui, label: &str) -> El {
+    row()
+        .size(20.0, 20.0)
+        .center()
+        .radius(10.0)
+        .role("button")
+        .label(label)
+        .child(small_icon(&CLOSE, ui.c.text))
+}
+
+/// Holds the `attachment`s above the text.
+pub fn attachment_row(items: impl IntoIterator<Item = El>) -> El {
+    row()
+        .w_full()
+        .px(space::S4)
+        .pt(space::S3)
+        .gap(space::S2)
+        .flex_wrap()
+        .children(items)
+}
+
+/// Under the box: where the session works, and on which computer.
+pub fn path_line(ui: &Ui, path: &str, place: &str) -> El {
+    let word = |words: &str| text(words).font(ui.small()).color(ui.c.faint);
+    row()
+        .w_full()
+        .max_w(COLUMN_W)
+        .pt(space::S2)
+        .gap(space::S2)
+        .center_y()
+        .child(small_icon(&FOLDER, ui.c.faint))
+        .child(word(path).grow(1.0).min_w(0.0).truncate_fade())
+        .child(word(place))
+}
+
+/// A list of choices floating over the rest, above what is keyed `anchor`.
+pub fn menu<S: 'static>(
+    ui: &Ui,
+    anchor: &str,
+    side: Side,
+    heading: &str,
+    items: impl IntoIterator<Item = El>,
+    close: impl Fn(&mut S) + 'static,
+) -> El {
+    let mut menu = col()
+        .key("menu")
+        .min_w(200.0)
+        .max_w(360.0)
+        .padding(space::S1)
+        .radius(radius::CARD)
+        .fill(ui.c.raised)
+        .border(1.0, ui.c.line)
+        .shadow(10.0, 30.0, ui.c.shadow)
+        .role("menu")
+        .label(heading)
+        .focus_group()
+        .anchored_fit(anchor, side, Align::Start, space::S1)
+        .focus_return(anchor)
+        .scroll(rune::ScrollSpec::default())
+        .modal(true, close);
+    if !heading.is_empty() {
+        let heading = text(heading).font(ui.small()).color(ui.c.quiet);
+        menu = menu.child(row().px(space::S2).pt(6.0).pb(2.0).child(heading));
+    }
+    menu.children(items)
+}
+
+/// One choice in a `menu`.
+pub fn menu_item(ui: &Ui, label: &str, about: &str, chosen: bool) -> El {
+    let mut words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .child(text(label).font(ui.body()).color(ui.c.text).truncate());
+    if !about.is_empty() {
+        words = words.child(text(about).font(ui.small()).color(ui.c.quiet).truncate());
+    }
+    let item = row()
+        .w_full()
+        .min_h(ui.pick(32.0, 44.0))
+        .px(space::S2)
+        .py(if about.is_empty() { 0.0 } else { 5.0 })
+        .gap(space::S3)
+        .center_y()
+        .radius(radius::SMALL)
+        .hover_fill(ui.c.control)
+        .role("menuitem")
+        .label(label)
+        .child(words);
+    if chosen {
+        item.child(small_icon(&CHECK, ui.c.text))
+    } else {
+        item
+    }
+}

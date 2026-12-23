@@ -1,0 +1,226 @@
+//! The message box, with what claude asks docked on top.
+
+use rune::{El, Key, KeyEvent, Tx};
+
+use crate::app::{App, COMPOSER, Menu};
+use crate::chat::tools::Detail;
+use crate::chat::{Ask, AskKind, Question};
+use crate::components::icons::PICTURE;
+use crate::components::*;
+use crate::conversation::{Conversation, Reply};
+use crate::style::Ui;
+
+pub fn view(app: &App, ui: &Ui) -> El {
+    let Some(c) = app.conversation() else {
+        return dock(ui);
+    };
+    let ask = c.model.asks.first();
+    let draft = &app.chats.draft;
+    let mut inside = message_box(ui, draft.text.focused, ask.is_some());
+    if let Some(ask) = ask {
+        inside = inside.child(asked(ui, c, ask)).child(divider(ui));
+    }
+    if !draft.images.is_empty() {
+        inside = inside.child(attached(app, ui));
+    }
+    let hint = match ask.map(|a| &a.kind) {
+        Some(AskKind::Questions(_)) => "Or write your own answer",
+        Some(_) => "Or tell Claude what to do instead",
+        None if c.model.busy => "Add a message for the next turn",
+        None if !c.model.suggestion.is_empty() => &c.model.suggestion,
+        None => "Message Claude",
+    };
+    let field = message_field(
+        ui,
+        COMPOSER,
+        hint,
+        &draft.text,
+        App::draft_text,
+        App::send,
+        key,
+    );
+    let inside = inside.child(field).child(foot(app, ui, c));
+    let mut dock = dock(ui).child(inside);
+    if !ui.narrow {
+        dock = dock.child(path_line(ui, &app.place_path(), &app.place_name()));
+    }
+    dock
+}
+
+/// Keys the box handles before the text does.
+fn key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if plain(ev, Key::Escape) && app.is_busy() {
+        app.stop();
+        return true;
+    }
+    if plain(ev, Key::Up) {
+        return app.recall(1);
+    }
+    if plain(ev, Key::Down) {
+        return app.recall(-1);
+    }
+    if plain(ev, Key::Tab) || plain(ev, Key::Right) {
+        return app.take_suggestion();
+    }
+    let _ = tx;
+    false
+}
+
+fn foot(app: &App, ui: &Ui, c: &Conversation) -> El {
+    let info = &c.model.info;
+    let mut foot = box_foot(ui);
+    if c.running {
+        let pick = |menu: Menu, what: &str, value: &str| {
+            picker(ui, what, value, app.menu == Some(menu))
+                .key(menu.key())
+                .on_press(move |a: &mut App| a.menu = Some(menu))
+        };
+        foot = foot.child(pick(Menu::Mode, "Permissions", info.mode_label()));
+        let model = info.model_label();
+        if !info.models.is_empty() && !model.is_empty() {
+            foot = foot.child(pick(Menu::Model, "Model", &model));
+        }
+        if !info.efforts().is_empty() && !info.effort.is_empty() {
+            let effort = crate::chat::info::effort_label(&info.effort);
+            foot = foot.child(pick(Menu::Effort, "Effort", &effort));
+        }
+    }
+    let empty = app.chats.draft.is_empty();
+    let stop = c.model.busy && empty;
+    let send = send_button(ui, stop, stop || !empty).key("send");
+    let send = match (stop, empty) {
+        (true, _) => send.on_press(|a: &mut App| a.stop()),
+        (_, false) => send.on_press(|a: &mut App, tx: &mut Tx| a.send(tx)),
+        _ => send,
+    };
+    foot.child(spacer()).child(send)
+}
+
+fn attached(app: &App, ui: &Ui) -> El {
+    let pictures = app.chats.draft_images();
+    attachment_row(pictures.iter().enumerate().map(|(i, image)| {
+        let remove = remove_button(ui, "Remove picture")
+            .key(format!("remove-{i}"))
+            .on_press(move |a: &mut App| a.detach(i));
+        let pixels = image.as_ref().map(rune::Image::pixels);
+        attachment(ui, thumbnail(ui, pixels, &PICTURE), remove)
+    }))
+}
+
+fn asked(ui: &Ui, c: &Conversation, ask: &Ask) -> El {
+    let waiting = c.model.asks.len();
+    let count = if waiting > 1 {
+        format!("1 of {waiting}")
+    } else {
+        String::new()
+    };
+    let answer = |label: &str, main: bool, reply: Reply| {
+        button(ui, label, main)
+            .key(format!("answer-{label}"))
+            .on_press(move |a: &mut App| a.reply(reply.clone()))
+    };
+    match &ask.kind {
+        AskKind::Tool(shown) => {
+            let content = match shown {
+                Detail::Diff(d) => diff_block(ui, d),
+                Detail::Text(t) => ask_detail(ui, ask_code(ui, t)),
+                _ => ask_detail(ui, ask_code(ui, "")),
+            };
+            let mut actions = ask_actions().child(answer("Allow once", true, Reply::Once));
+            if ask.rules.is_some() {
+                actions = actions.child(answer("Always allow", false, Reply::Always));
+            }
+            ask_panel(ui, &ask.title, &count, &ask.about)
+                .child(content)
+                .child(actions.child(answer("Deny", false, Reply::No)))
+        }
+        AskKind::Plan(plan) => ask_panel(ui, &ask.title, &count, &ask.about)
+            .child(ask_detail(ui, small_prose::<App>(ui, plan)))
+            .child(
+                ask_actions()
+                    .child(answer("Start", true, Reply::Once))
+                    .child(answer("Keep planning", false, Reply::No)),
+            ),
+        AskKind::Questions(_) => match c.question() {
+            Some((q, i, n)) => question(ui, c, q, i, n).child(question_actions(
+                ui,
+                q,
+                answer("Skip", false, Reply::No),
+            )),
+            None => ask_panel(ui, &ask.title, "", "Sending your answers"),
+        },
+    }
+}
+
+fn question(ui: &Ui, c: &Conversation, q: &Question, i: usize, n: usize) -> El {
+    let count = if n > 1 {
+        format!("{} of {n}", i + 1)
+    } else {
+        String::new()
+    };
+    let several = q.several;
+    let choices = q.options.iter().enumerate().map(|(o, (label, about))| {
+        let text = label.clone();
+        choice(ui, label, about, c.answer.picked.contains(&o))
+            .key(format!("choice-{o}"))
+            .on_press(move |a: &mut App| match several {
+                true => a.pick(o),
+                false => a.answer(text.clone()),
+            })
+    });
+    let about = if several { "Pick any that apply." } else { "" };
+    ask_panel(ui, &q.text, &count, about).child(choice_list(ui, choices))
+}
+
+fn question_actions(ui: &Ui, q: &Question, skip: El) -> El {
+    let mut actions = ask_actions();
+    if q.several {
+        let done = button(ui, "Done", true).key("answer-Done");
+        actions = actions.child(done.on_press(|a: &mut App| a.answer_picked()));
+    }
+    actions.child(skip)
+}
+
+/// The menu a picker opened, over everything else.
+pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
+    let which = app.menu?;
+    let info = &app.conversation()?.model.info;
+    let item = |value: &str, label: &str, about: &str, chosen: bool| {
+        let value = value.to_owned();
+        menu_item(ui, label, about, chosen)
+            .key(format!("item-{value}"))
+            .on_press(move |a: &mut App| a.choose(&value))
+    };
+    let (heading, items): (_, Vec<El>) = match which {
+        Menu::Mode => {
+            let modes = crate::chat::info::MODES.iter();
+            let one = |(v, l): &(&str, &str)| item(v, l, "", info.mode_label() == *l);
+            ("Permissions", modes.map(one).collect())
+        }
+        Menu::Model => {
+            let one = |m: &crate::chat::info::Model| {
+                item(&m.value, &m.label, &m.description, m.value == info.model)
+            };
+            ("Model", info.models.iter().map(one).collect())
+        }
+        Menu::Effort => {
+            let efforts = info.efforts();
+            let one = |(v, l): &(String, String)| item(v, l, "", *v == info.effort);
+            ("Effort", efforts.iter().map(one).collect())
+        }
+    };
+    let close = |a: &mut App| a.menu = None;
+    Some(menu(
+        ui,
+        which.key(),
+        rune::Side::Top,
+        heading,
+        items,
+        close,
+    ))
+}
+
+/// The key on its own, with nothing held down.
+fn plain(ev: &KeyEvent, key: Key) -> bool {
+    ev.key == key && ev.mods == rune::Mods::default()
+}

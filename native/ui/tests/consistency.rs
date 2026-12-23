@@ -115,7 +115,10 @@ fn the_gallery_shows_every_component() {
     assert!(names.len() > 15, "{names:?}");
     let missing: Vec<_> = names
         .iter()
-        .filter(|n| !gallery.contains(&format!("{n}(")))
+        .filter(|n| {
+            let uses = ["(", "::<", " {"].map(|after| format!("{n}{after}"));
+            !uses.iter().any(|used| gallery.contains(used))
+        })
         .collect();
     assert!(missing.is_empty(), "not in gallery.rs: {missing:?}");
 }

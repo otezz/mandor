@@ -5,8 +5,9 @@
 
 pub mod api;
 pub mod app;
-pub mod chat_model;
+pub mod chat;
 pub mod components;
+pub mod conversation;
 pub mod demo;
 pub mod gallery;
 pub mod sessions;

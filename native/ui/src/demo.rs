@@ -1,6 +1,10 @@
 //! The mockup's made-up sessions, for tests and for pictures to compare with it.
 
+use serde_json::{Value, json};
+
 use crate::app::App;
+use crate::chat::ChatModel;
+use crate::conversation::{Conversation, Location};
 use crate::sessions::{Group, Heading, Place, Section, Session, SessionList, SessionRef};
 
 const NOW: u64 = 1_800_000_000_000;
@@ -128,9 +132,202 @@ pub fn app() -> App {
             },
         },
     ];
-    app.current = Some(SessionRef {
-        place: Place::default(),
-        id: "stream".into(),
-    });
+    for (id, events) in [
+        ("stream", stream()),
+        ("titles", titles()),
+        ("config", config()),
+    ] {
+        app.put_conversation(here(id), conversation(id, &events));
+    }
+    app.current = Some(here("stream"));
     app
+}
+
+pub fn here(id: &str) -> SessionRef {
+    SessionRef {
+        place: Place::default(),
+        id: id.into(),
+    }
+}
+
+pub fn question() -> App {
+    let option =
+        |label: &str, description: &str| json!({ "label": label, "description": description });
+    let input = json!({ "questions": [
+        {"question": "Where should the rename event go?", "options": [
+            option("Every client", "Simple, and the sidebar is always right"),
+            option("Only clients showing the session", "Less traffic, but lists can go stale"),
+        ]},
+        {"question": "Which clients should be tested?", "multiSelect": true, "options": [
+            option("Desktop", ""), option("Phone", ""),
+        ]},
+    ]});
+    asking("AskUserQuestion", &input)
+}
+
+pub fn plan() -> App {
+    let plan = "## Send the rename\n\n1. Add `session.renamed` to the server's events\n2. Update the title when it arrives\n3. Test with two clients";
+    asking("ExitPlanMode", &json!({ "plan": plan }))
+}
+
+/// The session claude asks something in.
+fn asking(tool: &str, input: &Value) -> App {
+    let mut app = app();
+    let mut events = titles();
+    events.truncate(events.len() - 2);
+    events.push(ask("ask", tool, input));
+    app.put_conversation(here("titles"), conversation("titles", &events));
+    app.current = Some(here("titles"));
+    app
+}
+
+fn conversation(id: &str, events: &[Value]) -> Conversation {
+    let mut model = ChatModel::new("/home/me/code/demo", NOW);
+    let models = json!([
+        {"value": "opus", "displayName": "Opus 5.6", "description": "For complex work"},
+        {"value": "sonnet", "displayName": "Sonnet 5.6", "description": "For everyday work"},
+        {"value": "haiku", "displayName": "Haiku 5.5", "description": "The fastest"},
+    ]);
+    model.load_snapshot(&json!({
+        "init": {"current_permission_mode": "default", "models": models, "commands": [
+            {"name": "review", "description": "Review the current changes"},
+            {"name": "compact", "description": "Shorten the conversation"},
+        ]},
+        "events": events,
+        "busy": id == "config",
+    }));
+    model.now_ms = NOW;
+    let (used, tokens, cost) = match id {
+        "stream" => (32.0, 64_600, 1.84),
+        "titles" => (18.0, 36_100, 0.92),
+        _ => (57.0, 114_000, 3.47),
+    };
+    let info = &mut model.info;
+    info.model = "opus".into();
+    info.effort = "high".into();
+    (info.context, info.tokens, info.cost) = (Some(used), Some(tokens), Some(cost));
+    let mut c = Conversation::ready(model);
+    let project = if id == "config" { "harbor" } else { "lumen" };
+    c.location = Location {
+        cwd: format!("/home/me/code/{project}"),
+        branch: String::new(),
+    };
+    c
+}
+
+fn says(text: &str) -> Value {
+    json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+}
+
+fn thinks(text: &str) -> Value {
+    json!({"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": text}]}})
+}
+
+fn user(text: &str) -> Value {
+    json!({"type": "mandor_user", "text": text})
+}
+
+/// A tool call that has finished.
+fn did(id: &str, name: &str, input: &Value) -> [Value; 2] {
+    let call = json!({"type": "tool_use", "id": id, "name": name, "input": input});
+    let result = json!({"type": "tool_result", "tool_use_id": id, "content": "Done"});
+    [
+        json!({"type": "assistant", "message": {"content": [call]}}),
+        json!({"type": "user", "message": {"content": [result]}}),
+    ]
+}
+
+fn file(path: &str) -> Value {
+    json!({ "file_path": path })
+}
+
+fn ask(id: &str, tool: &str, input: &Value) -> Value {
+    json!({"type": "control_request", "request_id": id, "request": {
+        "subtype": "can_use_tool",
+        "tool_name": tool,
+        "input": input,
+        "description": match tool {
+            "Bash" => "Claude wants to delete and rebuild the local test database.",
+            _ => "",
+        },
+        "permission_suggestions": [{"type": "addRules"}],
+    }})
+}
+
+fn stream() -> Vec<Value> {
+    let mut all = vec![
+        user(
+            "The event stream drops after the laptop sleeps, and the sidebar stops updating until I reload. Can you find out why and fix it?",
+        ),
+        thinks(
+            "The sidebar depends on the stream, so start where the client opens it and see what happens when nothing arrives.",
+        ),
+        says(
+            "I'll start with how the client opens the stream and what it does when it goes quiet.",
+        ),
+    ];
+    all.extend(did("r1", "Read", &file("src/stream.ts")));
+    all.extend(did("r2", "Read", &file("src/backoff.ts")));
+    all.extend(did("s1", "Grep", &json!({ "pattern": "heartbeat" })));
+    all.push(says(include_str!("demo/stream.md")));
+    all.extend(did(
+        "e1",
+        "Edit",
+        &json!({
+            "file_path": "src/stream.ts",
+            "old_string": "stream.onerror = reconnect",
+            "new_string": "const alive = watchdog(stream, reconnect)\nstream.onmessage = (e) => { alive(); handle(e) }\nstream.onerror = () => reconnect()",
+        }),
+    ));
+    all.extend(did("b1", "Bash", &json!({ "command": "bun test stream" })));
+    all.push(says("The stream now reconnects about 25 seconds after waking, and all 14 stream tests pass. I didn't change the backoff or the sidebar. Want me to fix those too?"));
+    all
+}
+
+fn titles() -> Vec<Value> {
+    let mut all = vec![
+        user("Session titles in the sidebar don't change after I rename them on another device."),
+        thinks("A rename changes the store on the other device. Check whether an event is sent."),
+        says(
+            "The rename is saved, but the server never announces it. I've added the missing event, and next I need to rebuild the local database to test it.",
+        ),
+    ];
+    all.extend(did("s1", "Grep", &json!({ "pattern": "session.rename" })));
+    all.extend(did("r1", "Read", &file("server/sessions.ts")));
+    let lines = |n: usize| (0..n).map(|i| format!("line {i}\n")).collect::<String>();
+    all.extend(did(
+        "e1",
+        "Edit",
+        &json!({"file_path": "server/sessions.ts", "old_string": "", "new_string": lines(6)}),
+    ));
+    all.extend(did("r2", "Read", &file("package.json")));
+    all.push(ask(
+        "one",
+        "Bash",
+        &json!({ "command": "bun run db:reset && bun test sessions" }),
+    ));
+    all.push(ask("two", "Bash", &json!({ "command": "bun run lint" })));
+    all
+}
+
+fn config() -> Vec<Value> {
+    let mut all = vec![
+        user("Move the config loader to the new schema. Keep reading old files."),
+        json!({"type": "mandor_peer", "from": "api-server, Studio Mac", "text": "The new schema is merged, version 3 is live.\n\nOld files still load, but they log a warning. Please drop the warning once the loader converts them."}),
+        says(
+            "Good timing: the server side is merged. I'll convert old files as they're read and write them back in the new format.",
+        ),
+    ];
+    all.extend(did("r1", "Read", &file("loader/config.rs")));
+    all.extend(did("r2", "Read", &file("loader/schema.rs")));
+    all.extend(did(
+        "w1",
+        "Write",
+        &json!({"file_path": "loader/convert.rs", "content": "fn convert() {}\n"}),
+    ));
+    all.push(json!({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": "cargo test loader"}}]}}));
+    all.push(json!({"type": "mandor_user", "queued": 1, "uuid": "u1",
+        "text": "Also add a test for a config file with no version field."}));
+    all
 }
