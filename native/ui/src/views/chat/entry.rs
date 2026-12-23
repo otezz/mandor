@@ -1,5 +1,6 @@
 //! One entry of the conversation.
 
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::rc::Rc;
 
 use rune::{El, Icon, PopupItem, Tx};
@@ -12,7 +13,7 @@ use crate::components::icons::{
     BRAIN, CHAT, COPY, EYE, GLOBE, LIST, PEN, PICTURE, PLUG, SEARCH, TERMINAL,
 };
 use crate::components::*;
-use crate::conversation::{Conversation, local_pictures, unwrap_row};
+use crate::conversation::{Conversation, Sending, local_pictures, unwrap_row};
 use crate::style::Ui;
 use crate::when::clock_text;
 
@@ -95,6 +96,19 @@ pub fn queued(app: &App, ui: &Ui, c: &Conversation, q: &Queued) -> El {
     transcript_row(ui, stack([message, foot]))
 }
 
+/// A message that Mandor doesn't have yet.
+pub fn sending(app: &App, ui: &Ui, c: &Conversation, s: &Sending) -> El {
+    let message = kind(app, ui, c, s.id, &s.kind, true, &Marks::default());
+    transcript_row(ui, stack([message, bubble_foot(ui, "Sending")]))
+}
+
+/// What a picture is remembered by, whichever message it is in.
+fn picture_name(data: &str) -> String {
+    let mut hash = DefaultHasher::new();
+    data.hash(&mut hash);
+    format!("sent-{:x}", hash.finish())
+}
+
 fn kind(
     app: &App,
     ui: &Ui,
@@ -107,15 +121,15 @@ fn kind(
     match kind {
         Kind::User { text, images } => {
             let picture = |(i, thumb): (usize, &Option<String>)| {
-                let key = format!("sent-{id}-{i}");
+                let name = thumb.as_deref().map_or_else(String::new, picture_name);
                 let image = thumb
                     .as_ref()
-                    .and_then(|data| c.image(app.pictures.as_deref(), &key, data));
+                    .and_then(|data| c.image(app.pictures.as_deref(), &name, data));
                 let small = thumbnail(ui, image.as_ref().map(rune::Image::pixels), &PICTURE);
                 match (image, thumb.clone()) {
                     (Some(_), Some(thumb)) => small
-                        .key(key.clone())
-                        .on_press(move |a: &mut App| a.view_sent(&key, &thumb)),
+                        .key(format!("sent-{id}-{i}"))
+                        .on_press(move |a: &mut App| a.view_sent(&name, &thumb)),
                     _ => small,
                 }
             };

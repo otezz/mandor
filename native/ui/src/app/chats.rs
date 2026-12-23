@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::compose::Suggest;
 use super::{App, Link, Msg, transcript_key};
 use crate::api::Api;
+use crate::chat::text::shell_words;
 use crate::chat::{AskKind, ChatModel, Signal};
 use crate::conversation::{
     Attachment, Conversation, Draft, Load, Loaded, Location, Reply, reply, sent,
@@ -105,8 +106,10 @@ pub enum ChatMsg {
     Image(String, Value),
     /// A call failed: worth a line in the conversation.
     Failed(String),
+    /// Mandor has the message shown as being sent under this number.
+    Sent(u64),
     /// A message that didn't go out goes back into the box.
-    NotSent(Draft, String),
+    NotSent(u64, Draft, String),
     /// A call to an MCP server went out under this name, or didn't.
     ServerCall(String, Result<String>),
     /// A queued message's pictures, before it is taken back.
@@ -420,7 +423,7 @@ impl App {
         let now = self.now_ms();
         let on_screen = self.on_screen(&at);
         let Some(c) = self.chats.open.get_mut(&at) else {
-            if let ChatMsg::NotSent(draft, _) = msg {
+            if let ChatMsg::NotSent(_, draft, _) = msg {
                 self.draft_for(at).put_before(draft);
             }
             return false;
@@ -456,7 +459,9 @@ impl App {
                 c.model.now_ms = now;
                 c.model.say(&why, true);
             }
-            ChatMsg::NotSent(draft, why) => {
+            ChatMsg::Sent(id) => c.arrived(id),
+            ChatMsg::NotSent(id, draft, why) => {
+                c.not_sent(id);
                 c.model.now_ms = now;
                 c.model.say(&why, true);
                 self.draft_for(at).put_before(draft);
@@ -578,6 +583,14 @@ impl App {
                 .insert(i.thumb.clone(), i.data.clone());
         }
         self.chats.recalled = 0;
+        let thumbs = draft.images.iter().map(|i| Some(i.thumb.to_string()));
+        let shown = command.as_deref().map_or_else(|| text.clone(), shell_words);
+        let Some(sending) = self
+            .conversation_of_mut(&at)
+            .map(|c| c.show_sending(shown, thumbs.collect()))
+        else {
+            return;
+        };
         tx.scroll_to_bottom(transcript_key(&at));
         self.link.work(move |link, api| {
             let machine = at.place.machine.as_ref();
@@ -594,9 +607,11 @@ impl App {
                     run("chat_send", args)
                 }
             };
-            if let Err(e) = start().and_then(|_| send()) {
-                link.chat(&at, ChatMsg::NotSent(draft, format!("{e:#}")));
-            }
+            let told = match start().and_then(|_| send()) {
+                Ok(_) => ChatMsg::Sent(sending),
+                Err(e) => ChatMsg::NotSent(sending, draft, format!("{e:#}")),
+            };
+            link.chat(&at, told);
         });
     }
 
@@ -859,7 +874,7 @@ mod tests {
     fn a_message_that_was_not_sent_is_never_lost() {
         let mut app = demo::app();
         let at = app.current.clone().unwrap();
-        let not_sent = |text: &str| ChatMsg::NotSent(draft(text), "no".into());
+        let not_sent = |text: &str| ChatMsg::NotSent(0, draft(text), "no".into());
         app.chat_msg(at.clone(), not_sent("first"));
         assert_eq!(app.chats.draft.text.text, "first");
         app.put_draft(draft("newer"));

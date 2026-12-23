@@ -20,7 +20,7 @@ use crate::chat::Kind;
 use crate::components::{
     live_line, note, nothing, picture_viewer, tasks_button, transcript, transcript_row, usage,
 };
-use crate::conversation::{Conversation, Load};
+use crate::conversation::{Conversation, Load, Sending};
 use crate::sessions::SessionRef;
 use crate::style::Ui;
 use crate::when::span_text;
@@ -95,8 +95,8 @@ fn body(app: &App, ui: &Ui, at: &SessionRef) -> El {
         }
         _ => {}
     }
-    // Entries, then what claude is doing, then what waits for it.
-    let rows = c.model.entries.len() + 1 + c.model.queued.len();
+    // Entries, then what claude is doing, then what waits for it, then what is on its way.
+    let rows = c.model.entries.len() + 1 + c.model.queued.len() + c.sending.len();
     let ui = *ui;
     let own = || at.clone();
     let (seen_at, key_at, row_at, end_at) = (own(), own(), own(), own());
@@ -125,7 +125,10 @@ fn row_key<'a>(app: &'a App, at: &SessionRef, i: usize) -> Cow<'a, str> {
     match i.checked_sub(entries.len()) {
         None => format!("entry-{}", entries[i].id).into(),
         Some(0) => "now".into(),
-        Some(n) => format!("queued-{}", c.model.queued.get(n - 1).map_or(0, |q| q.id)).into(),
+        Some(n) => match c.model.queued.get(n - 1) {
+            Some(q) => format!("queued-{}", q.id).into(),
+            None => format!("sending-{}", sending(c, n).map_or(0, |s| s.id)).into(),
+        },
     }
 }
 
@@ -146,9 +149,14 @@ fn row(app: &App, ui: &Ui, at: &SessionRef, i: usize) -> El {
         Some(0) => now(app, ui, c),
         Some(n) => match c.model.queued.get(n - 1) {
             Some(queued) => entry::queued(app, ui, c, queued),
-            None => nothing(),
+            None => sending(c, n).map_or_else(nothing, |s| entry::sending(app, ui, c, s)),
         },
     }
+}
+
+/// The message on its way that is in the `n`th row after the entries.
+fn sending(c: &Conversation, n: usize) -> Option<&Sending> {
+    c.sending.get((n - 1).checked_sub(c.model.queued.len())?)
 }
 
 /// What claude is doing, and for how long.

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::info::Info;
-use super::text::{UserText, classify, first_line, printed};
+use super::text::{UserText, classify, first_line, printed, shell_words};
 use super::tools::{Call, CallState, Detail, Verdict, arg, detail, tool_label};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -379,7 +379,7 @@ impl ChatModel {
             }
             "mandor_bash" => {
                 self.suggestion.clear();
-                self.user(ev, format!("! {}", s(&ev["command"])), Vec::new());
+                self.user(ev, shell_words(s(&ev["command"])), Vec::new());
             }
             "mandor_bash_output" => {
                 match printed(s(&ev["stdout"]), s(&ev["stderr"])) {

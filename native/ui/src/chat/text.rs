@@ -78,6 +78,11 @@ fn unpasted(t: &str) -> Cow<'_, str> {
     plain.trim_matches('\n').to_owned().into()
 }
 
+/// How a shell command shows among the messages.
+pub fn shell_words(command: &str) -> String {
+    format!("! {command}")
+}
+
 pub fn classify(t: &str) -> UserText {
     let t = &*unpasted(t);
     if t.contains("<local-command-caveat>") {
@@ -91,12 +96,16 @@ pub fn classify(t: &str) -> UserText {
         return output(out.trim().to_owned());
     }
     if let Some(bash) = tag(t, "bash-input") {
-        return UserText::Typed(format!("! {bash}"));
+        return UserText::Typed(shell_words(bash));
     }
     if let Some(out) = tag(t, "bash-stdout") {
         return output(printed(out, tag(t, "bash-stderr").unwrap_or_default()));
     }
     let trimmed = t.trim();
+    if trimmed.starts_with("<task-notification>") {
+        let summary = tag(t, "summary").map(str::trim).filter(|s| !s.is_empty());
+        return UserText::Note(summary.unwrap_or("Background task ended").to_owned());
+    }
     if trimmed.starts_with("[Request interrupted by user") && trimmed.ends_with(']') {
         return UserText::Note("Interrupted".into());
     }
@@ -142,6 +151,25 @@ pub fn first_line(s: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_background_task_that_ended_is_told_by_its_summary() {
+        let told = |inside: &str| {
+            let t =
+                format!("<task-notification>\n<task-id>b1</task-id>\n{inside}</task-notification>");
+            match classify(&t) {
+                UserText::Note(note) => note,
+                _ => panic!("not a note"),
+            }
+        };
+        let summary = "Background command \"Build\" completed (exit code 0)";
+        assert_eq!(told(&format!("<summary>{summary}</summary>\n")), summary);
+        assert_eq!(told(""), "Background task ended");
+        assert!(matches!(
+            classify("what is <task-notification>?"),
+            UserText::Typed(_)
+        ));
+    }
 
     #[test]
     fn bookkeeping_and_commands() {

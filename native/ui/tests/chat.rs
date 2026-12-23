@@ -273,3 +273,17 @@ fn a_press_on_an_empty_conversation_goes_to_the_box() {
     press(&mut rt, Key::Text("hi".into()));
     assert_eq!(typed(&rt), "hi");
 }
+
+#[test]
+fn a_message_shows_before_mandor_has_it() {
+    let mut rt = window(demo::app());
+    let c = rt.state.conversation_mut().unwrap();
+    c.show_sending("On its way".into(), Vec::new());
+    rt.invalidate();
+    rt.frame(0.02);
+    let texts = |rt: &Runtime<App>, words: &str| {
+        let mut all = rt.elements().into_iter();
+        all.any(|e| e.label.as_deref() == Some(words) || e.text.as_deref() == Some(words))
+    };
+    assert!(texts(&rt, "On its way") && texts(&rt, "Sending"));
+}

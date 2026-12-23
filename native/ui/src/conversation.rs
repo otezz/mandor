@@ -12,6 +12,7 @@ use rune::{Image, ImageCache};
 use serde_json::{Value, json};
 
 use crate::chat::mcp::Work;
+use crate::chat::text::shell_words;
 use crate::chat::{Ask, AskKind, ChatModel, Kind, Question};
 use crate::pictures::quote_paths;
 
@@ -35,6 +36,14 @@ pub struct Location {
     pub branch: String,
 }
 
+/// A message on its way to Mandor.
+pub struct Sending {
+    pub id: u64,
+    pub kind: Kind,
+    /// Mandor has it, so the conversation has it too when it is read again.
+    arrived: bool,
+}
+
 #[derive(Default)]
 pub struct Conversation {
     pub model: ChatModel,
@@ -44,6 +53,9 @@ pub struct Conversation {
     /// claude is running, so controls reach it.
     pub running: bool,
     pub location: Location,
+    /// Sent, but Mandor hasn't told of them yet.
+    pub sending: Vec<Sending>,
+    next_sending: u64,
     pub at_bottom: bool,
     /// The row at the top of the view.
     pub first_row: usize,
@@ -117,6 +129,9 @@ pub fn unwrap_row(entry: u64, block: impl std::fmt::Display) -> String {
     format!("unwrap-{entry}-{block}")
 }
 
+/// How far back a message can be that was sent just before the conversation was read.
+const LATE: usize = 20;
+
 /// What was read of a session, off the window's thread.
 pub struct Loaded {
     pub model: ChatModel,
@@ -137,7 +152,39 @@ impl Conversation {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.model.entries.is_empty() && self.model.queued.is_empty() && !self.model.busy
+        let m = &self.model;
+        let none = m.entries.is_empty() && m.queued.is_empty() && self.sending.is_empty();
+        none && !m.busy
+    }
+
+    /// Shows a message from now on, although Mandor doesn't have it yet.
+    pub fn show_sending(&mut self, text: String, images: Vec<Option<String>>) -> u64 {
+        self.next_sending += 1;
+        self.sending.push(Sending {
+            id: self.next_sending,
+            kind: Kind::User { text, images },
+            arrived: false,
+        });
+        self.next_sending
+    }
+
+    /// Mandor has it. It stays until Mandor tells of it, which can take a moment longer.
+    pub fn arrived(&mut self, id: u64) {
+        for s in self.sending.iter_mut().filter(|s| s.id == id) {
+            s.arrived = true;
+        }
+    }
+
+    pub fn not_sent(&mut self, id: u64) {
+        self.sending.retain(|s| s.id != id);
+    }
+
+    /// Mandor told of a message with these words, so that one shows for real.
+    fn told(&mut self, words: &str) {
+        let said = |s: &Sending| s.kind.said().unwrap_or_default() == words;
+        if let Some(i) = self.sending.iter().position(said) {
+            self.sending.remove(i);
+        }
     }
 
     pub fn reload(&mut self) {
@@ -149,6 +196,16 @@ impl Conversation {
     pub fn finish(&mut self, loaded: Loaded, now_ms: u64) {
         self.model = loaded.model;
         self.running = loaded.running;
+        self.sending.retain(|s| !s.arrived);
+        // The answer to one that did arrive can still be on its way, or lost.
+        let last = self.model.entries.iter().rev().take(LATE);
+        let last = last.map(|e| &e.kind);
+        let last = last.chain(self.model.queued.iter().map(|q| &q.kind));
+        let sent = last.filter(|k| matches!(k, Kind::User { .. }));
+        let sent: Vec<_> = sent.filter_map(|k| k.said().map(str::to_owned)).collect();
+        for words in sent {
+            self.told(&words);
+        }
         self.looked_through = 0;
         self.load = Load::Ready;
         let early = std::mem::take(&mut self.early);
@@ -162,6 +219,15 @@ impl Conversation {
         if self.load == Load::Ready {
             self.model.now_ms = now_ms;
             self.model.apply_events(events);
+            for ev in events {
+                match ev["type"].as_str() {
+                    Some("mandor_user") => self.told(ev["text"].as_str().unwrap_or_default()),
+                    Some("mandor_bash") => {
+                        self.told(&shell_words(ev["command"].as_str().unwrap_or_default()));
+                    }
+                    _ => {}
+                }
+            }
             self.keep_answer();
         } else {
             self.early.extend_from_slice(events);
@@ -487,6 +553,43 @@ mod tests {
         assert_eq!(empty.text.range(), (5, 5));
         empty.put_before(Draft::default());
         assert_eq!(empty.text.text, "first");
+    }
+
+    #[test]
+    fn a_sent_message_shows_until_mandor_tells_of_it() {
+        let read = |events: &[Value]| {
+            let mut model = ChatModel::default();
+            model.apply_events(events);
+            let running = true;
+            Loaded { model, running }
+        };
+        let user = |text: &str| json!({"type": "mandor_user", "text": text, "seq": 1});
+        let left = |c: &Conversation| c.sending.iter().map(|s| s.id).collect::<Vec<_>>();
+
+        let mut c = Conversation::ready(ChatModel::default());
+        let first = c.show_sending("same".into(), Vec::new());
+        let second = c.show_sending("same".into(), Vec::new());
+        let shell = c.show_sending(shell_words("ls"), Vec::new());
+        assert!(!c.is_empty());
+        c.arrived(first);
+        assert_eq!(left(&c), [first, second, shell], "not told of yet");
+        c.receive(&[user("same")], 0);
+        assert_eq!(left(&c), [second, shell]);
+        c.receive(
+            &[json!({"type": "mandor_bash", "command": "ls", "seq": 2})],
+            0,
+        );
+        assert_eq!(left(&c), [second]);
+        c.not_sent(second);
+        assert!(left(&c).is_empty());
+
+        // The connection broke before Mandor told of them.
+        let known = c.show_sending("known".into(), Vec::new());
+        let arrived = c.show_sending("arrived".into(), Vec::new());
+        let slow = c.show_sending("slow".into(), Vec::new());
+        c.arrived(arrived);
+        c.finish(read(&[user("known")]), 0);
+        assert_eq!(left(&c), [slow], "{known} was read");
     }
 
     #[test]
