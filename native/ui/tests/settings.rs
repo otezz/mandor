@@ -3,7 +3,7 @@
 use mandor_ui::app::{App, Confirm, Dialog, Menu};
 use mandor_ui::settings::Section;
 use mandor_ui::{demo, views};
-use rune::{Env, Key, Runtime};
+use rune::{Env, Key, Runtime, WheelEvent};
 
 fn window(app: App, size: (f32, f32)) -> Runtime<App> {
     let mut rt = Runtime::new(app, views::root, size, Env::new(true, 1.0));
@@ -214,4 +214,18 @@ fn an_older_mandor_keeps_remote_access_to_itself() {
     app.settings.as_mut().unwrap().take_remote(None);
     let rt = window(app, (1240.0, 900.0));
     assert!(rt.find("set-remote").is_none());
+}
+
+#[test]
+fn a_mouse_wheel_reaches_the_last_section_in_a_narrow_window() {
+    let mut rt = window(demo::settings(Section::General), (400.0, 800.0));
+    let about = |rt: &Runtime<App>| rt.find("section-About").unwrap().0;
+    assert!(about(&rt) > 400.0);
+    let tabs = rt.find("section-General").unwrap();
+    let turn = WheelEvent::new(0.0, -2000.0).at(tabs.0, tabs.1);
+    rt.wheel_event(turn.notch(true));
+    for _ in 0..60 {
+        rt.frame(0.02);
+    }
+    assert!(about(&rt) < 400.0, "{}", about(&rt));
 }
