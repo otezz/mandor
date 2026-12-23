@@ -1,0 +1,144 @@
+# What the web interface does that the native one doesn't
+
+Compared on 2026-12-24 (web 0.11.1, native build 372) by reading the code of
+both interfaces, not by using every item side by side. "Web" is `ui/`; "native"
+is `native/ui/src/` unless a path says otherwise.
+
+Numbers are fixed: tick an item when it is done, don't renumber. New finds go at
+the end of their group with the next free number (42 next).
+
+**Order to build:** group A from the top, then B. Group C only when someone
+misses it.
+
+## A. Missed in daily use
+
+### Knowing what needs you
+
+- [ ] **1. List of sessions that need you.** Web: a bell with a count in the
+      title bar; it lists waiting sessions first, then finished ones not seen
+      yet, from other machines and profiles too, and a press opens one. Native:
+      only "N sessions need you" at the bottom of the sidebar, which can't be
+      pressed (`views/sidebar.rs`, `footer`).
+- [ ] **2. A lost connection isn't shown.** Web: a banner. Native: trouble is
+      shown only when reading the list fails; when Mandor stops, the window
+      keeps showing the last state (`api.rs`, `start_events`).
+- [ ] **3. "Exited", "suspended" and "not running" look the same** (a moon).
+      Web says when a session exited by itself (`components/row.rs`).
+- [ ] **4. Bell sound without Mandor's window.** The sound is played by Mandor's
+      own window, so nothing rings when Mandor runs without one. The settings
+      also lack choosing a sound file, going back to the default and trying it
+      out (`settings.rs`). Rune has an audio crate; not tried yet.
+- [ ] **5. MCP servers always visible.** Web: "connected/total" in the footer,
+      coloured when one failed. Native: only in the usage menu or `/mcp`, so a
+      failed server goes unnoticed.
+- [ ] **6. The 5-hour and weekly limits always visible,** with the time they
+      reset. Native: behind a press on the usage ring.
+
+### Getting to a session
+
+- [ ] **7. Reopen the last session at start.** Native restores a split only;
+      otherwise it starts empty (`app/window.rs`, `Look`).
+- [ ] **8. After closing or suspending, show the next running session.** Native
+      shows the empty panel (`app/menus.rs`, `leave`).
+- [ ] **9. Search also matches the folder.** Native: only the title
+      (`sessions.rs`, `matches`).
+- [ ] **10. Remember which groups are folded** for "Ungrouped" and the groups of
+      other machines and profiles. Native forgets on exit (`app.rs`,
+      `collapsed`).
+- [ ] **11. Buttons on hover:** suspend and close on a session, "+" on a group.
+      Native: right-click menu only.
+- [ ] **12. Tooltips:** a session's full name, folder and id; a group's folder.
+- [ ] **13. Machine and profile headings:** fold, count, right-click menu (new
+      session, new group), and a highlight when folding hides a question.
+- [ ] **14. Group count** also while the group is open. Native: only folded.
+- [ ] **15. Marks on a session** for YOLO (no permission questions) and muted.
+      Incognito is only a prefix in the name.
+
+### Pull requests
+
+- [ ] **16. Pull request number on the session,** a press opens it. Native: a
+      menu item only.
+- [ ] **17. Pull requests are looked up by the web page,** not by Mandor
+      (`session_pr` is called from `ui/app.js`). With only the native window
+      open, none is found or refreshed. Needs work in `src-tauri/`; do it before
+      16.
+
+### Reading and answering
+
+- [ ] **18. Answered permission requests and questions stay** in the
+      conversation as "Allowed", "Denied" or "Cancelled". Native: they vanish.
+- [ ] **19. Several questions at once,** changeable before sending. Native: one
+      at a time, no way back.
+- [ ] **20. Code blocks:** the language in the header, and a switch to wrap long
+      lines (web wraps by default, native scrolls sideways).
+- [ ] **21. Time of a message** under messages and replies. Native has it but
+      doesn't show it.
+- [ ] **22. Seconds in the status line** ("Working, 12s").
+- [ ] **23. The Stop button stays while typing.** Native replaces it with Send;
+      Esc still stops.
+- [ ] **24. Pictures in replies:** `file://` and percent-encoded paths, and
+      "Image not available" with the path when one can't be read. Native: plain
+      absolute paths only, a failure is only logged (`conversation.rs`,
+      `local_pictures`).
+
+## B. Smaller
+
+- [ ] **25. Press the folder line to copy the path**
+      (`components/composer.rs`, `path_line`).
+- [ ] **26. Copy on select** in the chat (a setting).
+- [ ] **27. Editor and terminal as one-press buttons** in the title bar, with a
+      choice of program and its icon. Native: menu items.
+- [ ] **28. New session page:** remove a recent folder (needs an API command),
+      make a new group from the group choice, type or paste a path, create a
+      folder. Rune can open the system's folder dialog for this computer.
+- [ ] **29. Resume list shows sessions already in the sidebar** and goes to
+      them. Native hides them.
+- [ ] **30. Rename in place:** double press on the name, and F2 on the session
+      or group under the pointer. Native: a dialog, F2 only for the open one.
+- [ ] **31. Clear a group's folder.** Native can only change it. The group list
+      in Settings also lacks the folder and Delete.
+- [ ] **32. Profiles:** rename one, and open a new one after adding it.
+- [ ] **33. "Restart to update"** can be dismissed, and is checked every minute.
+      Native checks only on focus and on connecting.
+- [ ] **34. Incognito session's menu:** rename, editor, terminal, remote
+      control, restart, YOLO, mute, move to group, copy id.
+- [ ] **35. Small signs in the chat:** "Remote control on" as a link, a
+      "Nothing waiting to send" note, a press on empty space puts the cursor in
+      the message box, errors in their own colour and shown longer.
+- [ ] **36. Dropping a session on a folded group** opens that group.
+
+## C. Belongs to the window or the program
+
+- [ ] **37. Window title names the session.** Native always says "Mandor". Rune
+      has `Tx::set_title`.
+- [ ] **38. Remember the window's size and place.** Nothing found in our code or
+      in Rune; check by hand first.
+- [ ] **39. Tray icon, closing to the tray, one window at a time, launch at
+      login.** Rune has a single-instance module and can keep running without a
+      window; no tray found in it.
+- [ ] **40. A session, machine or profile in a window of its own.**
+- [ ] **41. Settings:** remote access (on or off, port, local network, token,
+      address), and colour samples in the theme choice.
+
+## Not gaps
+
+- **Different on purpose:** opening a suspended session shows its conversation
+  and starts claude only when something is sent (the web interface asks first).
+  New group, Profiles and Quit are in menus and Settings, not under the sidebar.
+  No costs are shown.
+- **Terminal view is frozen:** no choice of font, ligatures, second terminal
+  engine, find or copy on select there.
+- **For phones and browsers only:** key bar, push notifications, upload button,
+  paste dialog, long press, the phone's session list.
+- **In neither:** `/clear`; a press on a notification opening its session.
+
+## Compared and equal
+
+Groups, reordering, project tiles, filters and their empty texts, clearing the
+search, background tasks, find in a conversation, jump to the end, compacting,
+permission requests (always allow, paths outside the folder, feedback, plans),
+question descriptions and own answers, notes, sub-agents, todos, stopped and
+failed tools, attachments, large pictures, slash suggestions, sending queued
+messages, MCP (reload, reconnect, sign in, on and off), usage, closing with a
+worktree, approvals from all profiles, split view, machines, custom themes, idle
+suspend, restart and quit.

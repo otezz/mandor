@@ -57,6 +57,8 @@ Its API is listed in `docs/api-index.md` in its own repository.
 
 ## What is done
 
+What the web interface has and this one doesn't yet is a numbered list in [GAPS.md](GAPS.md).
+
 First version:
 
 - [x] Themes: colour roles, sizes, built-in and custom themes
@@ -88,17 +90,16 @@ Then what the web interface has besides:
 - [x] Pictures: those sent, returned by tools and shown in replies, and each one large
 - [x] Approval requests from sessions
 - [x] Dialogs: close (with its worktree), quit, restart after an update
-- [x] Notifications: Mandor sends them and rings the bell, and holds them back while this window
-      has the focus
+- [x] Notifications: Mandor sends them, and holds them back while this window has the focus. The
+      bell is played by Mandor's own window, so it is silent when Mandor runs without one
 - [x] Settings: general, appearance (theme, custom themes), sessions, notifications, groups,
-      profiles, claude executable. Machines, remote access and launch at login stay in Mandor's
-      own window: they hold tokens, or belong to the computer Mandor runs on
+      profiles, machines, claude executable. Remote access and launch at login are still only in
+      Mandor's own window
 - [x] Take over a terminal's size ("Fit to this window" in the session menu)
 - [x] Zoom and the other keyboard shortcuts: Ctrl (Cmd on the Mac) with `+`, `-`, `0`, `,` for
       settings, `F` to find, `N` for a new session, `B` for the sidebar; F2 renames; Tab and the
       arrows reach every control
-- [ ] Tray, launch at login, single instance: these belong to the program that runs the sessions,
-      so they wait for the decision whether this window moves into it
+- [ ] Tray, launch at login, single instance
 
 The terminal view is a rarely used fallback, so it stays as it is and only gets fixes: no find,
 copy on select or font choice of its own. What still sends people to it belongs in the chat view.
