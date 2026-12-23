@@ -1,6 +1,6 @@
 use rune::{Color, El, Icon, el, row, text};
 
-use super::icons::icon;
+use super::icons::{icon, small_icon};
 use crate::style::{Ui, radius, space};
 
 /// A square button with only an icon; `label` is its tooltip and accessible name.
@@ -15,6 +15,19 @@ pub fn icon_button(ui: &Ui, i: &'static Icon, label: &str) -> El {
         .label(label)
         .help(label)
         .child(icon(i, ui.c.quiet))
+}
+
+/// One of the `row_actions`.
+pub fn mini_button(ui: &Ui, i: &'static Icon, label: &str) -> El {
+    row()
+        .size(24.0, 24.0)
+        .center()
+        .radius(radius::SMALL)
+        .hover_fill(ui.c.control)
+        .role("button")
+        .label(label)
+        .help(label)
+        .child(small_icon(i, ui.c.text))
 }
 
 /// A full-width button in the sidebar's top part.

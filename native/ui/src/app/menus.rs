@@ -10,7 +10,9 @@ use super::settings::{Confirm, GroupEdit};
 use super::terminals::TERMINAL;
 use super::{App, COMPOSER, Msg, Shown, pane_key};
 use crate::api::Api;
-use crate::sessions::{Group, Place, Section, Session, SessionRef, find};
+use crate::sessions::{
+    Group, Item, Place, RowState, Section, Session, SessionRef, SessionRow, find,
+};
 use crate::start::Folder;
 
 /// The line to write a name in.
@@ -353,12 +355,53 @@ impl App {
         });
     }
 
-    /// From a session that goes away to the empty panel.
+    /// From a session that goes away to the next one that runs, or the empty panel.
     fn leave(&mut self) {
+        if let Some(next) = self.next_running() {
+            self.make_current(next);
+            self.show_session();
+            self.shown = Shown::List;
+            return;
+        }
         let from = self.current.take();
         self.swap_draft(from);
         self.shown = Shown::List;
         self.report_viewing();
+    }
+
+    /// The one after the current one in the sidebar, or else the one before it. One that wants
+    /// a look is left for the user to open: it would count as seen.
+    fn next_running(&self) -> Option<SessionRef> {
+        let rows = self.items().into_iter().filter_map(|i| match i {
+            Item::Session(s) => Some(s),
+            _ => None,
+        });
+        let rows: Vec<_> = rows.collect();
+        let at = rows.iter().position(|s| s.current).unwrap_or(0);
+        let (above, below) = rows.split_at(at);
+        let runs = |s: &&SessionRow| {
+            let calm = matches!(s.state, RowState::Idle | RowState::Working);
+            calm && self.current.as_ref() != Some(&s.at)
+        };
+        let next = below.iter().find(runs).or(above.iter().rev().find(runs));
+        next.map(|s| s.at.clone())
+    }
+
+    /// Stops it for now, and goes on with another one if it was on screen alone.
+    pub fn suspend(&mut self, at: &SessionRef) {
+        self.on_session(at, "session_suspend");
+        if self.split.is_empty()
+            && self.current.as_ref() == Some(at)
+            && self.next_running().is_some()
+        {
+            self.leave();
+        }
+    }
+
+    pub fn open_url(&mut self, url: &str, tx: &mut Tx) {
+        if let Err(e) = tx.open_url(url) {
+            self.say(format!("The link can't be opened: {e}"));
+        }
     }
 
     pub fn browse_group_folder(&mut self, place: &Place, id: &str, path: Option<&str>) {

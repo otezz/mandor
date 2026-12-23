@@ -15,7 +15,7 @@ mod row;
 mod setting;
 mod status;
 
-pub use button::{icon_button, nav_button, tab};
+pub use button::{icon_button, mini_button, nav_button, tab};
 pub use chat::{
     FOUND, Seek, ToolLine, bubble, bubble_foot, code_block, diff_block, disclosure, event_line,
     live_line, mark_found, nest, nothing, peer_card, peer_head, picture, picture_viewer, prose,
@@ -27,7 +27,7 @@ pub use composer::{
     box_foot, button, choice, choice_list, divider, dock, drop_note, file_chip, jump_button,
     link_button, menu, menu_at, menu_danger, menu_divider, menu_item, menu_off, menu_part,
     message_box, message_field, path_line, picker, picker_row, picker_with, remove_button,
-    resting_field, send_button, shell_mark, spacer, suggestion, suggestion_list,
+    resting_field, send_button, shell_mark, spacer, suggestion, suggestion_list, wide_menu,
 };
 pub use dialog::{
     asking_dialog, check_row, dialog, dialog_list, dialog_text, end_buttons, field_pair,
@@ -35,19 +35,21 @@ pub use dialog::{
 };
 pub use field::{field_end, find_bar, search_field};
 pub use layout::{
-    button_row, floating, footer_bar, header_bar, keyboard, listing, main_panel, nav_list, note,
-    pane, panes, row_list, screen, sidebar_panel, split_panel, tab_bar, title, title_bar, toast,
-    whole_panel,
+    banner, button_row, floating, footer_bar, footer_text, header_bar, keyboard, listing,
+    main_panel, nav_list, note, pane, panes, row_list, screen, sidebar_panel, split_panel, tab_bar,
+    title, title_bar, toast, whole_panel,
 };
 pub use row::{
-    earlier_row, empty_line, group_header, label_header, landing_mark, place_header, session_row,
+    earlier_row, empty_line, group_header, label_header, landing_mark, place_header, row_actions,
+    session_row,
 };
 pub use setting::{
     setting_part, setting_row, settings_page, settings_tabs, step_button, stepper, switch,
     text_area,
 };
 pub use status::{
-    fact, meter, pin_mark, server_row, state_mark, tasks_button, tasks_mark, tile, unseen_dot,
-    usage, usage_ring, working_mark,
+    attention_bell, attention_line, fact, meter, muted_mark, pin_mark, pr_mark, server_row,
+    state_mark, tasks_button, tasks_mark, tile, unseen_dot, usage, usage_ring, working_mark,
+    yolo_mark,
 };
 pub use terminal::{terminal_note, terminal_screen};

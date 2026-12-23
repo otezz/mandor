@@ -1,12 +1,16 @@
-use rune::{El, PointerPress, Tx};
+use rune::{El, PointerPress, Side, Tx};
 
-use crate::app::{App, Dragged, From, Target};
-use crate::components::icons::{CLOCK, GEAR, LAPTOP, PEN, PERSON};
+use crate::app::{App, Dragged, From, Menu, Shown, Target, short_path};
+use crate::components::icons::{CLOCK, CLOSE, GEAR, LAPTOP, MOON, PEN, PERSON, PLUS};
 use crate::components::{
-    empty_line, footer_bar, group_header, icon_button, label_header, landing_mark, nav_button,
-    nav_list, place_header, row_list, search_field, session_row, sidebar_panel, tab, tab_bar,
+    attention_line, empty_line, footer_bar, footer_text, group_header, icon_button, label_header,
+    landing_mark, menu, menu_item, menu_off, mini_button, nav_button, nav_list, place_header,
+    pr_mark, row_actions, row_list, search_field, session_row, sidebar_panel, tab, tab_bar,
+    wide_menu,
 };
-use crate::sessions::{Filter, Item, Place, SessionRef, active_count, needs_you};
+use crate::sessions::{
+    Attention, Filter, Item, Place, SessionRef, SessionRow, active_count, attention, needs_you,
+};
 use crate::style::Ui;
 
 pub fn view(app: &App, ui: &Ui) -> El {
@@ -87,13 +91,18 @@ fn filters(app: &App, ui: &Ui) -> El {
 
 fn item(app: &App, ui: &Ui, item: &Item) -> El {
     match item {
-        Item::Heading(h) => {
-            let icon = if h.machine { &LAPTOP } else { &PERSON };
-            let header = place_header(ui, icon, &h.name, &h.note).key(format!("place-{}", h.name));
-            match &h.trouble {
+        Item::Place(p) => {
+            let icon = if p.heading.machine { &LAPTOP } else { &PERSON };
+            let key = p.key.clone();
+            let header = place_header(ui, icon, p)
+                .key(format!("place-{}", p.key))
+                .on_press(move |a: &mut App| a.toggle_place(&key));
+            let header = match &p.heading.trouble {
                 Some(trouble) => header.help(trouble.as_str()),
                 None => header,
-            }
+            };
+            let header = with_new(ui, header, &p.place, None);
+            with_menu(header, Target::Group(p.place.clone(), None))
         }
         Item::Label { name, count } => label_header(ui, name, *count).key(format!("label-{name}")),
         Item::Empty(text) => empty_line(ui, text).key("empty"),
@@ -102,26 +111,67 @@ fn item(app: &App, ui: &Ui, item: &Item) -> El {
             let header = group_header(ui, g)
                 .key(format!("group-{}", g.key))
                 .on_press(move |a: &mut App| a.toggle_group(&group));
+            let header = match &g.dir {
+                Some(dir) => header.help(short_path(dir)),
+                None => header,
+            };
+            let header = with_new(ui, header, &g.place, g.id.as_deref());
             let target = Target::Group(g.place.clone(), g.id.clone());
             let header = movable(app, ui, header, &target, g.id.is_some());
             with_menu(header, target)
         }
         Item::Session(s) => {
             let (at, narrow) = (s.at.clone(), ui.narrow);
-            let row =
-                session_row(ui, s)
-                    .key(row_key(&s.at))
-                    .on_press(move |a: &mut App, tx: &mut Tx| {
-                        tx.instant();
-                        a.open(at.clone());
-                        if !narrow {
-                            a.focus_main(tx);
-                        }
-                    });
+            let pr = s.pr.as_ref().map(|pr| {
+                let url = pr.pr_url.clone();
+                pr_mark(ui, pr.pr_number)
+                    .key(format!("pr-{}", s.at.id))
+                    .on_press(move |a: &mut App, tx: &mut Tx| a.open_url(&url, tx))
+            });
+            let row = session_row(ui, s, pr)
+                .key(row_key(&s.at))
+                .help(format!("{}\n{}\n{}", s.title, short_path(&s.cwd), s.at.id))
+                .on_press(move |a: &mut App, tx: &mut Tx| {
+                    tx.instant();
+                    a.open(at.clone());
+                    if !narrow {
+                        a.focus_main(tx);
+                    }
+                });
+            let row = with_actions(ui, row, s);
             let target = Target::Session(s.at.clone());
             with_menu(movable(app, ui, row, &target, true), target)
         }
     }
+}
+
+fn with_actions(ui: &Ui, row: El, s: &SessionRow) -> El {
+    if ui.narrow {
+        return row;
+    }
+    let suspend = s.live.then(|| {
+        let at = s.at.clone();
+        mini_button(ui, &MOON, "Suspend")
+            .key(format!("suspend-{}", s.at.id))
+            .on_press(move |a: &mut App| a.suspend(&at))
+    });
+    let at = s.at.clone();
+    let close = mini_button(ui, &CLOSE, "Close session")
+        .key(format!("close-{}", s.at.id))
+        .on_press(move |a: &mut App| a.ask_close(&at));
+    row_actions(ui, row, suspend.into_iter().chain([close]))
+}
+
+/// Offers a new session in what `header` is over.
+fn with_new(ui: &Ui, header: El, place: &Place, group: Option<&str>) -> El {
+    if ui.narrow {
+        return header;
+    }
+    let (to, id) = (place.clone(), group.map(str::to_owned));
+    let new = mini_button(ui, &PLUS, "New session here")
+        .key(format!("new-in-{}", id.as_deref().unwrap_or_default()))
+        .on_press(move |a: &mut App, tx: &mut Tx| a.new_session(to.clone(), id.as_deref(), tx));
+    row_actions(ui, header, [new])
 }
 
 pub fn row_key(at: &SessionRef) -> String {
@@ -131,13 +181,70 @@ pub fn row_key(at: &SessionRef) -> String {
 }
 
 fn footer(app: &App, ui: &Ui) -> El {
-    let status = match &app.trouble {
-        Some(trouble) => trouble.clone(),
-        None => needs_you(&app.sections),
+    let found = attention(&app.sections, app.current.as_ref());
+    let words = needs_you(&found);
+    let status = match () {
+        _ if app.trouble.is_some() => footer_text(ui, "Not connected"),
+        _ if found.is_empty() && app.menu != Some(Menu::Attention) => footer_text(ui, &words),
+        _ => opens_attention(attention_line(ui, found.iter().any(|a| a.asks), &words)),
     };
-    footer_bar(ui, &status).child(
+    footer_bar(status).child(
         icon_button(ui, &GEAR, "Settings")
             .key("settings")
             .on_press(App::open_settings),
     )
+}
+
+/// Makes `button` list the sessions that want a look.
+pub fn opens_attention(button: El) -> El {
+    button
+        .key(Menu::Attention.key())
+        .on_press(|a: &mut App| a.menu = Some(Menu::Attention))
+}
+
+pub fn attention_menu(app: &App, ui: &Ui) -> Option<El> {
+    app.menu.filter(|m| *m == Menu::Attention)?;
+    let found = attention(&app.sections, app.current.as_ref());
+    let mut items: Vec<El> = found.into_iter().map(|a| attention_item(ui, a)).collect();
+    if items.is_empty() {
+        items.push(menu_off(ui, "Nothing needs you any more"));
+    }
+    let side = if sidebar_shown(app, ui) {
+        Side::Top
+    } else {
+        Side::Bottom
+    };
+    let close = |a: &mut App| a.menu = None;
+    let list = menu(ui, Menu::Attention.key(), side, "", items, close);
+    Some(wide_menu(list))
+}
+
+fn attention_item(ui: &Ui, a: Attention) -> El {
+    let state = if a.asks {
+        "Waiting for you"
+    } else {
+        "Finished"
+    };
+    let about = match a.place.as_str() {
+        "" => state.to_owned(),
+        place => format!("{state} \u{b7} {place}"),
+    };
+    let narrow = ui.narrow;
+    menu_item(ui, &a.title, &about, false)
+        .key(format!("attention-{}", row_key(&a.at)))
+        .on_press(move |app: &mut App, tx: &mut Tx| {
+            app.menu = None;
+            app.open(a.at.clone());
+            if !narrow {
+                app.focus_main(tx);
+            }
+        })
+}
+
+pub fn sidebar_shown(app: &App, ui: &Ui) -> bool {
+    if ui.narrow {
+        app.shown == Shown::List
+    } else {
+        app.sidebar_open
+    }
 }

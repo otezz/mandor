@@ -27,6 +27,12 @@ struct Inner {
 }
 
 /// The commands a read-only client may call: they never change the server's state.
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// How long a connection may take, and stay silent although it was asked for a sign of life.
+const PATIENCE: Duration = Duration::from_secs(15);
+
 const READ_COMMANDS: &[&str] = &[
     "session_list",
     "get_store",
@@ -209,11 +215,13 @@ impl Api {
 
     /// Runs the socket on its own thread and calls `on_event` there for each server event.
     /// Reconnects with a short backoff; `on_connect` runs after every (re)connect so the
-    /// caller can reload state, since events are not replayed.
+    /// caller can reload state, since events are not replayed. `on_lost` runs whenever trying to
+    /// connect fails, not when a connection that ends can be made again at once.
     pub fn start_events(
         &self,
         on_event: impl Fn(Event) + Send + 'static,
         on_connect: impl Fn() + Send + 'static,
+        on_lost: impl Fn() + Send + 'static,
     ) {
         let api = self.clone();
         let mut input_rx = self
@@ -232,9 +240,18 @@ impl Api {
                     .expect("tokio runtime");
                 rt.block_on(async move {
                     loop {
-                        match api.run_socket(&mut input_rx, &on_event, &on_connect).await {
-                            Ok(()) => log::info!("socket closed"),
-                            Err(e) => log::warn!("socket error: {e:#}"),
+                        match api.connect().await {
+                            Ok(ws) => {
+                                on_connect();
+                                match run_socket(ws, &mut input_rx, &on_event).await {
+                                    Ok(()) => log::info!("socket closed"),
+                                    Err(e) => log::warn!("socket error: {e:#}"),
+                                }
+                            }
+                            Err(e) => {
+                                log::warn!("can't connect: {e:#}");
+                                on_lost();
+                            }
                         }
                         tokio::time::sleep(Duration::from_secs(1)).await;
                     }
@@ -243,12 +260,7 @@ impl Api {
             .expect("spawn socket thread");
     }
 
-    async fn run_socket(
-        &self,
-        input_rx: &mut mpsc::UnboundedReceiver<String>,
-        on_event: &impl Fn(Event),
-        on_connect: &impl Fn(),
-    ) -> Result<()> {
+    async fn connect(&self) -> Result<Socket> {
         let ws_base = self
             .inner
             .base
@@ -263,26 +275,43 @@ impl Api {
             "Authorization",
             HeaderValue::from_str(&format!("Bearer {}", self.inner.token))?,
         );
-        let (ws, _) = tokio_tungstenite::connect_async(req).await?;
-        let (mut tx, mut rx) = ws.split();
-        on_connect();
-        let mut ping = tokio::time::interval(Duration::from_secs(30));
-        loop {
-            tokio::select! {
-                msg = rx.next() => {
-                    let Some(msg) = msg else { return Ok(()) };
-                    match msg? {
-                        Message::Text(text) => {
-                            let Ok(mut v) = serde_json::from_str::<Value>(&text) else { continue };
-                            let name = v["event"].as_str().unwrap_or_default().to_owned();
-                            on_event(Event { name, payload: v["payload"].take() });
-                        }
-                        Message::Close(_) => return Ok(()),
-                        _ => {}
+        let connecting = tokio_tungstenite::connect_async(req);
+        let (ws, _) = tokio::time::timeout(PATIENCE, connecting).await??;
+        Ok(ws)
+    }
+}
+
+/// Passes events and input on until the connection ends.
+async fn run_socket(
+    ws: Socket,
+    input_rx: &mut mpsc::UnboundedReceiver<String>,
+    on_event: &impl Fn(Event),
+) -> Result<()> {
+    let (mut tx, mut rx) = ws.split();
+    let mut ping = tokio::time::interval(PATIENCE);
+    let mut heard = true;
+    loop {
+        tokio::select! {
+            msg = rx.next() => {
+                let Some(msg) = msg else { return Ok(()) };
+                heard = true;
+                match msg? {
+                    Message::Text(text) => {
+                        let Ok(mut v) = serde_json::from_str::<Value>(&text) else { continue };
+                        let name = v["event"].as_str().unwrap_or_default().to_owned();
+                        on_event(Event { name, payload: v["payload"].take() });
                     }
+                    Message::Close(_) => return Ok(()),
+                    _ => {}
                 }
-                Some(input) = input_rx.recv() => tx.send(Message::Text(input.into())).await?,
-                _ = ping.tick() => tx.send(Message::Ping(Vec::new().into())).await?,
+            }
+            Some(input) = input_rx.recv() => tx.send(Message::Text(input.into())).await?,
+            _ = ping.tick() => {
+                // A network that went away doesn't end the connection.
+                if !std::mem::take(&mut heard) {
+                    return Err(anyhow!("no answer any more"));
+                }
+                tx.send(Message::Ping(Vec::new().into())).await?;
             }
         }
     }
@@ -290,7 +319,31 @@ impl Api {
 
 #[cfg(test)]
 mod tests {
+    use tokio_tungstenite::tungstenite;
+
     use super::*;
+
+    #[test]
+    fn tells_of_a_connection_that_is_lost_and_of_one_that_is_back() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = server.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (connected, lost) = (tx.clone(), tx);
+        let api = Api::new(format!("http://{at}"), "t".into(), true);
+        api.start_events(
+            |_| {},
+            move || connected.send("connected").unwrap_or(()),
+            move || lost.send("lost").unwrap_or(()),
+        );
+        let next = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let socket = tungstenite::accept(server.accept().unwrap().0).unwrap();
+        assert_eq!(next(), "connected");
+        drop((socket, server));
+        assert_eq!(next(), "lost");
+        let server = std::net::TcpListener::bind(at).unwrap();
+        let _socket = tungstenite::accept(server.accept().unwrap().0).unwrap();
+        assert_eq!(rx.iter().find(|s| *s == "connected"), Some("connected"));
+    }
 
     #[test]
     fn finds_the_mandor_on_this_computer_unless_told_otherwise() {

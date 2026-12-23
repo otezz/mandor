@@ -34,6 +34,10 @@ icons! {
     STOP = r#"<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/>"#;
     MORE = r#"<path stroke-width="2.75" d="M5.5 12h.01M12 12h.01M18.5 12h.01"/>"#;
     MOON = r#"<path d="M20 14.2A8.3 8.3 0 1 1 9.8 4a6.6 6.6 0 0 0 10.2 10.2z"/>"#;
+    BELL = r#"<path d="M6 10a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 15 6 10zM10 19.5a2.2 2.2 0 0 0 4 0"/>"#;
+    BELL_OFF = r#"<path d="M8 5.7A6 6 0 0 1 18 10c0 2.6.5 4.2 1 5.2M16.5 16.5H4S6 15 6 10c0-.6.1-1.2.3-1.7M10 19.5a2.2 2.2 0 0 0 4 0M4 4l16 16"/>"#;
+    BOLT = r#"<path d="M13 3 5 14h6l-1 7 8-11h-6z"/>"#;
+    PLUS = r#"<path d="M12 5.5v13M5.5 12h13"/>"#;
     CLOCK = r#"<path d="M4.2 9.5A8.3 8.3 0 1 1 3.7 13M3.7 4.5v5h5"/><path d="M12 7.8V12l3 2"/>"#;
     PULSE = r#"<path d="M3 12h4l3-7.5 4 15 3-7.5h4"/>"#;
     PIN = r#"<path d="M9 3.5h6M10 3.5v6l-3 3.5v1.5h10V13l-3-3.5v-6M12 14.5v6"/>"#;

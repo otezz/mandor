@@ -263,7 +263,10 @@ pub enum RowState {
     Unseen,
     Working,
     Idle,
+    /// Suspended, or not started since Mandor was.
     Asleep,
+    /// claude ended by itself.
+    Exited,
 }
 
 pub fn row_state(s: &Session) -> RowState {
@@ -272,6 +275,7 @@ pub fn row_state(s: &Session) -> RowState {
         "needs-attention" => RowState::Unseen,
         "working" => RowState::Working,
         _ if s.live => RowState::Idle,
+        "exited" => RowState::Exited,
         _ => RowState::Asleep,
     }
 }
@@ -296,6 +300,12 @@ pub struct SessionRow {
     pub pinned: bool,
     /// How many tasks go on in the background.
     pub tasks: usize,
+    pub live: bool,
+    pub muted: bool,
+    /// Works without permission requests.
+    pub yolo: bool,
+    pub pr: Option<PullRequest>,
+    pub cwd: String,
     /// Under a group's header, which already carries the tile.
     pub grouped: bool,
     pub current: bool,
@@ -313,11 +323,25 @@ pub struct GroupRow {
     pub count: usize,
     pub collapsed: bool,
     pub asks: bool,
+    /// The folder whose sessions it collects.
+    pub dir: Option<String>,
+}
+
+/// Another machine or profile, over its groups.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaceRow {
+    /// As in `GroupRow`.
+    pub key: String,
+    pub place: Place,
+    pub heading: Heading,
+    pub count: usize,
+    pub collapsed: bool,
+    pub asks: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
-    Heading(Heading),
+    Place(PlaceRow),
     Group(GroupRow),
     Label { name: String, count: usize },
     Session(SessionRow),
@@ -412,12 +436,56 @@ pub fn active_count(sections: &[Section]) -> usize {
     sessions.filter(|s| s.live).count()
 }
 
-pub fn needs_you(sections: &[Section]) -> String {
-    let sessions = sections.iter().flat_map(|s| &s.list.sessions);
-    match sessions.filter(|s| s.waiting).count() {
-        0 => "Nothing needs you".into(),
-        1 => "1 session needs you".into(),
-        n => format!("{n} sessions need you"),
+/// A session that wants a look.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attention {
+    pub at: SessionRef,
+    pub title: String,
+    /// It waits for an answer, rather than being finished and not seen yet.
+    pub asks: bool,
+    /// The machine or profile it is on and its group.
+    pub place: String,
+}
+
+/// Those that wait for an answer first. The one on screen is being seen.
+pub fn attention(sections: &[Section], current: Option<&SessionRef>) -> Vec<Attention> {
+    let one = |section: &Section, s: &Session| {
+        let at = SessionRef {
+            place: section.place.clone(),
+            id: s.id.clone(),
+        };
+        let asks = match row_state(s) {
+            RowState::Asks => true,
+            RowState::Unseen if current != Some(&at) => false,
+            _ => return None,
+        };
+        let heading = section.heading.as_ref().map(|h| h.name.as_str());
+        let group = section.list.group_of(s).map(|g| g.name.as_str());
+        let place: Vec<&str> = heading.into_iter().chain(group).collect();
+        Some(Attention {
+            at,
+            title: s.title().to_owned(),
+            asks,
+            place: place.join(" \u{b7} "),
+        })
+    };
+    let all = |sec| {
+        let sec: &Section = sec;
+        sec.list.sessions.iter().filter_map(move |s| one(sec, s))
+    };
+    let mut found: Vec<Attention> = sections.iter().flat_map(all).collect();
+    found.sort_by_key(|a| !a.asks);
+    found
+}
+
+pub fn needs_you(found: &[Attention]) -> String {
+    let asking = found.iter().filter(|a| a.asks).count();
+    match (asking, found.len()) {
+        (0, 0) => "Nothing needs you".into(),
+        (0, 1) => "1 session finished".into(),
+        (0, n) => format!("{n} sessions finished"),
+        (1, _) => "1 session needs you".into(),
+        (n, _) => format!("{n} sessions need you"),
     }
 }
 
@@ -427,6 +495,11 @@ pub fn find<'a>(sections: &'a [Section], at: &SessionRef) -> Option<(&'a Section
     Some((section, session))
 }
 
+fn place_key(place: &Place) -> String {
+    let part = |p: &Option<String>| p.clone().unwrap_or_default();
+    format!("{}/{}", part(&place.machine), part(&place.profile))
+}
+
 struct Rows<'a> {
     view: &'a ListView<'a>,
     query: String,
@@ -434,7 +507,28 @@ struct Rows<'a> {
 
 impl Rows<'_> {
     fn matches(&self, s: &Session) -> bool {
-        self.query.is_empty() || s.title().to_lowercase().contains(&self.query)
+        let has = |text: &str| text.to_lowercase().contains(&self.query);
+        self.query.is_empty() || has(s.title()) || has(&s.cwd)
+    }
+
+    /// Whether it is listed under All or Active.
+    fn shows(&self, s: &Session) -> bool {
+        self.matches(s) && (self.view.filter != Filter::Active || s.live)
+    }
+
+    fn place(&self, section: &Section) -> Option<PlaceRow> {
+        let heading = section.heading.clone()?;
+        let key = place_key(&section.place);
+        let shown = section.list.sessions.iter().filter(|s| self.shows(s));
+        let (count, asks) = shown.fold((0, false), |(n, asks), s| (n + 1, asks || s.waiting));
+        Some(PlaceRow {
+            collapsed: self.view.collapsed.contains(&key),
+            key,
+            place: section.place.clone(),
+            heading,
+            count,
+            asks,
+        })
     }
 
     fn row(&self, section: &Section, s: &Session, tile: Tile, grouped: bool) -> SessionRow {
@@ -455,6 +549,11 @@ impl Rows<'_> {
             tile,
             pinned: s.no_suspend,
             tasks: if s.live { s.background_tasks } else { 0 },
+            live: s.live,
+            muted: s.muted,
+            yolo: s.want_yolo,
+            pr: s.pr.clone().filter(|pr| !pr.pr_url.is_empty()),
+            cwd: s.cwd.clone(),
             grouped,
             current,
             at,
@@ -470,22 +569,13 @@ impl Rows<'_> {
             None => list.group_of(s).is_none(),
         };
         for g in list.groups.iter().map(Some).chain([None]) {
-            let members: Vec<&Session> = list
-                .sessions
-                .iter()
-                .filter(|s| is_member(s, g) && self.matches(s))
-                .filter(|s| self.view.filter != Filter::Active || s.live)
-                .collect();
+            let shown = list.sessions.iter().filter(|s| self.shows(s));
+            let members: Vec<&Session> = shown.filter(|s| is_member(s, g)).collect();
             if members.is_empty() && (narrowed || g.is_none()) {
                 continue;
             }
             let headed = !list.groups.is_empty();
-            let key = format!(
-                "{}/{}/{}",
-                section.place.machine.as_deref().unwrap_or(""),
-                section.place.profile.as_deref().unwrap_or(""),
-                g.map_or("", |g| &g.id)
-            );
+            let key = format!("{}/{}", place_key(&section.place), g.map_or("", |g| &g.id));
             let saved = g.is_some_and(|g| g.collapsed) && section.place == Place::default();
             let collapsed = headed && (saved || self.view.collapsed.contains(&key));
             if headed {
@@ -501,6 +591,7 @@ impl Rows<'_> {
                     count: members.len(),
                     collapsed,
                     asks: members.iter().any(|s| s.waiting),
+                    dir: g.and_then(|g| g.dir.clone()),
                 }));
             }
             if !collapsed {
@@ -548,15 +639,18 @@ pub fn items(sections: &[Section], view: &ListView) -> Vec<Item> {
         rows.recent(sections, &mut out);
     } else {
         for section in sections {
-            let mut body = Vec::new();
-            rows.grouped(section, &mut body);
             let narrowed = view.filter == Filter::Active || !query.is_empty();
-            if let Some(h) = &section.heading
-                && (!body.is_empty() || !narrowed)
-            {
-                out.push(Item::Heading(h.clone()));
+            if let Some(place) = rows.place(section) {
+                if narrowed && place.count == 0 {
+                    continue;
+                }
+                let collapsed = place.collapsed;
+                out.push(Item::Place(place));
+                if collapsed {
+                    continue;
+                }
             }
-            out.append(&mut body);
+            rows.grouped(section, &mut out);
         }
     }
     if out.is_empty() {
@@ -626,7 +720,7 @@ mod tests {
         items(sections, &view)
             .into_iter()
             .map(|i| match i {
-                Item::Heading(h) => format!("== {} {}", h.name, h.note),
+                Item::Place(p) => format!("== {} {}", p.heading.name, p.heading.note),
                 Item::Group(g) => format!("# {} {}", g.name, g.count),
                 Item::Label { name, count } => format!("- {name} {count}"),
                 Item::Session(s) => s.at.id,
@@ -715,10 +809,36 @@ mod tests {
             shown(&sections(), Filter::All, " SESSION B ", &[]),
             ["# web 1", "b"]
         );
+        let mut elsewhere = sections();
+        elsewhere[0].list.sessions[2].cwd = "/home/me/code/Quill".into();
+        assert_eq!(
+            shown(&elsewhere, Filter::All, "quill", &[]),
+            ["# Ungrouped 1", "c"],
+            "by its folder"
+        );
         assert_eq!(
             shown(&sections(), Filter::All, "zzz", &[]),
             ["No session matches \u{201c}zzz\u{201d}"]
         );
+    }
+
+    #[test]
+    fn a_folded_machine_keeps_its_heading() {
+        let mut s = sections();
+        let mut other = s[0].clone();
+        other.place.machine = Some("m".into());
+        other.heading = Some(Heading {
+            name: "Mac".into(),
+            ..Heading::default()
+        });
+        other.list.sessions[0].waiting = true;
+        s.push(other);
+        let rows = |shut: &[&str]| shown(&s, Filter::All, "", shut);
+        let (open, folded) = (rows(&[]), rows(&["m/"]));
+        assert_eq!(open.len(), 17);
+        assert_eq!(folded, open[..9]);
+        assert_eq!(folded[8], "== Mac ");
+        assert_eq!(shown(&s, Filter::All, "zzz", &[]).len(), 1);
     }
 
     #[test]
@@ -791,6 +911,8 @@ mod tests {
         s.status = "suspended".into();
         s.live = false;
         assert_eq!(row_state(&s), RowState::Asleep);
+        s.status = "exited".into();
+        assert_eq!(row_state(&s), RowState::Exited);
     }
 
     #[test]
@@ -846,13 +968,21 @@ mod tests {
     }
 
     #[test]
-    fn the_footer_counts_who_needs_you() {
+    fn those_that_need_you_are_counted_and_listed_questions_first() {
         let mut s = sections();
-        assert_eq!(needs_you(&s), "Nothing needs you");
-        s[0].list.sessions[0].waiting = true;
-        assert_eq!(needs_you(&s), "1 session needs you");
+        let words = |s: &[Section]| needs_you(&attention(s, None));
+        assert_eq!(words(&s), "Nothing needs you");
+        s[0].list.sessions[0].status = "needs-attention".into();
+        assert_eq!(words(&s), "1 session finished");
         s[0].list.sessions[1].waiting = true;
-        assert_eq!(needs_you(&s), "2 sessions need you");
+        assert_eq!(words(&s), "1 session needs you");
+        let found = attention(&s, None);
+        let ids: Vec<_> = found.iter().map(|a| (a.at.id.as_str(), a.asks)).collect();
+        let sessions = &s[0].list.sessions;
+        assert_eq!(ids, [(&*sessions[1].id, true), (&*sessions[0].id, false)]);
+        assert_eq!(attention(&s, Some(&found[1].at)), found[..1], "seen");
+        s[0].list.sessions[0].waiting = true;
+        assert_eq!(words(&s), "2 sessions need you");
     }
 
     fn list(ids: &[&str]) -> SessionList {

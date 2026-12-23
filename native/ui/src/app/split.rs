@@ -123,6 +123,17 @@ impl App {
     }
 
     /// Puts the sessions of the last time side by side again, as far as they still run.
+    /// Opens the session of the last time once its list is there, unless something else is open.
+    pub(super) fn restore_current(&mut self) {
+        let known = |at: &SessionRef| find(&self.sections, at).is_some();
+        if self.current.is_none() && self.current_before.as_ref().is_some_and(known) {
+            let at = self.current_before.take();
+            at.into_iter().for_each(|at| self.make_current(at));
+            self.show_session();
+            self.shown = Shown::List;
+        }
+    }
+
     pub(super) fn restore_split(&mut self) {
         let mut panes = std::mem::take(&mut self.split_before);
         panes.retain(|at| find(&self.sections, at).is_some_and(|(_, s)| s.live));
@@ -130,7 +141,8 @@ impl App {
         if self.current.is_some() || panes.len() < 2 {
             return;
         }
-        let first = panes[0].clone();
+        let before = self.current_before.take().filter(|at| panes.contains(at));
+        let first = before.unwrap_or_else(|| panes[0].clone());
         self.split = panes;
         self.open(first);
         self.shown = Shown::List;

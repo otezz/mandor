@@ -60,8 +60,12 @@ const AGE_TICK: Duration = Duration::from_secs(60);
 /// How long a passing word stays, in seconds.
 const SAID: f64 = 4.0;
 
+const UNREACHABLE: &str = "Can't reach Mandor";
+
 pub enum Msg {
     Connected,
+    /// Mandor can't be reached; tried again and again.
+    Lost,
     Server(Event),
     /// The lists of one computer, `None` for this one.
     Lists(Option<String>, Result<Vec<ProfileList>>),
@@ -177,6 +181,8 @@ pub struct App {
     pub split: Vec<SessionRef>,
     /// Those of the last time, until the sessions are known.
     split_before: Vec<SessionRef>,
+    /// The session on screen the last time, until it is known.
+    current_before: Option<SessionRef>,
     pub sidebar_open: bool,
     pub shown: Shown,
     pub chats: Chats,
@@ -251,6 +257,7 @@ impl App {
             current: None,
             split: Vec::new(),
             split_before: Vec::new(),
+            current_before: None,
             sidebar_open: true,
             shown: Shown::List,
             chats: Chats::default(),
@@ -293,10 +300,11 @@ impl App {
         self.pictures = Some(Rc::new(ImageCache::new(waker.clone())));
         let _ = self.link.waker.set(waker);
         let Some(api) = &self.link.api else { return };
-        let (events, connects) = (self.link.clone(), self.link.clone());
+        let (events, connects, losses) = (self.link.clone(), self.link.clone(), self.link.clone());
         api.start_events(
             move |ev| events.post(Msg::Server(ev)),
             move || connects.post(Msg::Connected),
+            move || losses.post(Msg::Lost),
         );
         self.load(None);
         self.load_store();
@@ -374,6 +382,7 @@ impl App {
                 self.look_for_update();
                 false
             }
+            Msg::Lost => self.trouble.replace(UNREACHABLE.into()).is_none(),
             Msg::Server(ev) => self.on_event(None, &ev.name, &ev.payload),
             Msg::Lists(machine, result) => {
                 if self.loading.remove(&machine) == Some(true) {
@@ -388,13 +397,14 @@ impl App {
                         if machine.is_none() {
                             self.restore_split();
                         }
+                        self.restore_current();
                         self.settle_split();
                         self.keep_view();
                         self.see_current();
                     }
                     Err(e) if machine.is_none() => {
                         log::warn!("{e:#}");
-                        self.trouble = Some("Can't reach Mandor".into());
+                        self.trouble = Some(UNREACHABLE.into());
                     }
                     Err(e) => log::warn!("{e:#}"),
                 }
@@ -645,6 +655,7 @@ impl App {
     }
 
     fn make_current(&mut self, at: SessionRef) {
+        self.current_before = None;
         self.find = None;
         self.viewing = None;
         self.chats.looked_at(&at);
@@ -703,6 +714,13 @@ impl App {
             "set_viewing",
             json!({ "clientId": api.client_id(), "ids": ids, "focused": self.focused }),
         );
+    }
+
+    /// Folds or unfolds a machine or a profile.
+    pub fn toggle_place(&mut self, key: &str) {
+        if !self.collapsed.remove(key) {
+            self.collapsed.insert(key.to_owned());
+        }
     }
 
     pub fn toggle_group(&mut self, g: &GroupRow) {

@@ -12,22 +12,26 @@ pub(crate) use chat::hits;
 
 use rune::{Cx, El, Tx};
 
-use crate::app::{App, Confirm, Dialog, Shown};
+use crate::app::{App, Confirm, Dialog, Menu, Shown};
 use crate::components::icons::{PANEL, PEN};
-use crate::components::{icon_button, keyboard, link_button, panes, screen, title_bar, toast};
-use crate::sessions::Place;
+use crate::components::{
+    attention_bell, banner, icon_button, keyboard, link_button, panes, screen, title_bar, toast,
+};
+use crate::sessions::{Place, attention, needs_you};
 use crate::style::Ui;
+
+/// While Mandor doesn't answer.
+const LOST: &str = "Can't reach Mandor. What you see may be out of date; trying again.";
 
 pub fn root(app: &App, cx: &mut Cx<App>) -> El {
     cx.zoom(app.zoom);
     let ui = app.ui(cx.window_size().0);
     keyboard(&ui, cx);
     cx.caption_color(ui.c.quiet);
-    let (list, main) = if ui.narrow {
-        (app.shown == Shown::List, app.shown == Shown::Session)
-    } else {
-        (app.sidebar_open, true)
-    };
+    let list = sidebar::sidebar_shown(app, &ui);
+    let main = !ui.narrow || app.shown == Shown::Session;
+    let any = app.sections.iter().any(|s| !s.list.sessions.is_empty());
+    let lost = app.trouble.as_ref().filter(|_| any);
     let sidebar = list.then(|| sidebar::view(app, &ui));
     let panel = main.then(|| match &app.settings {
         Some(page) => settings::view(app, &ui, page, list),
@@ -36,11 +40,13 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
     });
     screen(&ui)
         .child(title_bar(&ui, cx.chrome_insets(), window_buttons(app, &ui)))
+        .children(lost.map(|_| banner(&ui, LOST)))
         .child(panes(sidebar.into_iter().chain(panel)))
         .children(chat::suggestions(app, &ui))
         .children(chat::open_menu(app, &ui))
         .children(settings::open_menu(app, &ui))
         .children(chat::viewer(app, &ui))
+        .children(sidebar::attention_menu(app, &ui))
         .children(menus::overlays(app, &ui))
         .children(start::folders(app, &ui))
         .children(start::open_menu(app, &ui))
@@ -50,8 +56,15 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
 
 /// What stays in reach whether or not the sidebar is there.
 fn window_buttons(app: &App, ui: &Ui) -> Vec<El> {
+    let found = attention(&app.sections, app.current.as_ref());
+    let listed = !found.is_empty() || app.menu == Some(Menu::Attention);
+    let bell = (listed && !sidebar::sidebar_shown(app, ui)).then(|| {
+        let asks = found.iter().any(|a| a.asks);
+        let bell = attention_bell(ui, found.len(), asks, &needs_you(&found));
+        sidebar::opens_attention(bell)
+    });
     if ui.narrow {
-        return Vec::new();
+        return bell.into_iter().collect();
     }
     let open = app.sidebar_open;
     let label = if open { "Hide sidebar" } else { "Show sidebar" };
@@ -68,7 +81,7 @@ fn window_buttons(app: &App, ui: &Ui) -> Vec<El> {
             .key("update")
             .on_press(|a: &mut App| a.dialog = Some(Dialog::Confirm(Confirm::Restart)))
     });
-    [Some(toggle), (!open).then_some(new), update]
+    [Some(toggle), (!open).then_some(new), bell, update]
         .into_iter()
         .flatten()
         .collect()

@@ -172,10 +172,8 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
     if let Some(pr) = s.pr.as_ref().filter(|pr| !pr.pr_url.is_empty()) {
         let url = pr.pr_url.clone();
         let label = format!("Open PR #{}", pr.pr_number);
-        items.push(item(ui, &label, "", false, move |_, tx| {
-            if let Err(e) = tx.open_url(&url) {
-                log::warn!("{e:?}");
-            }
+        items.push(item(ui, &label, "", false, move |a, tx| {
+            a.open_url(&url, tx);
         }));
     }
     items.push(plain("Copy session ID", |a, at, tx| a.copy_id(at, tx)));
@@ -188,9 +186,7 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
         items.push(plain("Enable remote control", |a, at, _| {
             a.enable_remote(at);
         }));
-        items.push(plain("Suspend", |a, at, _| {
-            a.on_session(at, "session_suspend");
-        }));
+        items.push(plain("Suspend", |a, at, _| a.suspend(at)));
     }
     items.push(plain(again, |a, at, _| a.restart_session(at)));
     items.extend(fit);

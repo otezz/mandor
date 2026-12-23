@@ -1,5 +1,6 @@
 //! The window itself: its focus, its size of things, its shortcuts, and what it remembers.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use rune::{Key, KeyEvent, Tx};
@@ -19,6 +20,9 @@ pub struct Look {
     pub sidebar_open: bool,
     pub filter: Filter,
     pub split: Vec<SessionRef>,
+    pub current: Option<SessionRef>,
+    /// The groups and places folded in this window only.
+    pub collapsed: HashSet<String>,
 }
 
 impl Default for Look {
@@ -28,6 +32,8 @@ impl Default for Look {
             sidebar_open: true,
             filter: Filter::All,
             split: Vec::new(),
+            current: None,
+            collapsed: HashSet::new(),
         }
     }
 }
@@ -51,6 +57,8 @@ impl App {
                 true => self.split.clone(),
                 false => self.split_before.clone(),
             },
+            current: self.current_before.clone().or(self.current.clone()),
+            collapsed: self.collapsed.clone(),
         }
     }
 
@@ -64,6 +72,8 @@ impl App {
         self.sidebar_open = kept.sidebar_open;
         self.filter = kept.filter;
         self.split_before = kept.split;
+        self.current_before = kept.current;
+        self.collapsed = kept.collapsed;
         self.kept = Some((file, self.look()));
     }
 
@@ -182,10 +192,19 @@ mod tests {
         app.sidebar_open = false;
         app.filter = Filter::Recent;
         app.split = vec![crate::demo::here("stream"), crate::demo::here("titles")];
+        app.current = Some(crate::demo::here("titles"));
+        app.toggle_place("studio/");
         app.keep_look();
         let mut next = App::new(None);
         next.remember_in(file.clone());
         assert_eq!(next.look(), app.look());
+        next.split_before.clear();
+        next.restore_current();
+        assert_eq!(next.current, None, "not known yet");
+        next.sections = crate::demo::app().sections;
+        next.restore_current();
+        assert_eq!(next.current, app.current);
+        next.restore_current();
         std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 }

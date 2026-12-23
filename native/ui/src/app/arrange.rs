@@ -4,7 +4,7 @@ use rune::{PayloadHover, PointerEvent};
 use serde_json::json;
 
 use super::{App, Target};
-use crate::sessions::{Edge, Filter, SessionRef};
+use crate::sessions::{Edge, Filter, Item, SessionRef};
 
 /// What is being dragged.
 pub struct Dragged(pub Target);
@@ -76,6 +76,23 @@ impl App {
             }
             _ => return,
         };
+        let into = match on {
+            Target::Group(place, id) if command == "session_move" => Some((place, id)),
+            _ => None,
+        };
+        let folded = into.and_then(|(place, id)| {
+            let rows = self.items().into_iter();
+            let groups = rows.filter_map(|i| match i {
+                Item::Group(g) => Some(g),
+                _ => None,
+            });
+            let mut folded = groups.filter(|g| g.collapsed);
+            folded.find(|g| g.place == *place && g.id == *id)
+        });
         self.act_simply(place, command, args);
+        // What was dropped there shall not be out of sight.
+        if let Some(group) = folded {
+            self.toggle_group(&group);
+        }
     }
 }

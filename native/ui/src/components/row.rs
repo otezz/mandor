@@ -2,8 +2,8 @@ use rune::{El, Icon, col, el, row, text};
 
 use super::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, small_icon};
 use super::layout::hairline;
-use super::status::{pin_mark, state_mark, tasks_mark, tile};
-use crate::sessions::{Edge, GroupRow, RowState, SessionRow};
+use super::status::{muted_mark, pin_mark, state_mark, tasks_mark, tile, yolo_mark};
+use crate::sessions::{Edge, GroupRow, PlaceRow, RowState, SessionRow};
 use crate::style::{Ui, radius, space};
 
 /// The pieces of a header line.
@@ -13,13 +13,13 @@ struct RowParts<'a> {
     end: Option<El>,
 }
 
-/// A session: its title, then the one thing worth saying about it.
-pub fn session_row(ui: &Ui, s: &SessionRow) -> El {
+/// A session: its title, then the one thing worth saying about it. `pr` is its `pr_mark`.
+pub fn session_row(ui: &Ui, s: &SessionRow, pr: Option<El>) -> El {
     let color = match s.state {
         _ if s.current => ui.c.text,
         RowState::Asks | RowState::Unseen => ui.c.text,
         RowState::Working | RowState::Idle => ui.c.quiet,
-        RowState::Asleep => ui.c.faint,
+        RowState::Asleep | RowState::Exited => ui.c.faint,
     };
     let indent = if s.grouped {
         ui.pick(34.0, 36.0)
@@ -53,9 +53,23 @@ pub fn session_row(ui: &Ui, s: &SessionRow) -> El {
             .grow(1.0)
             .truncate_fade(),
     )
+    .children(pr)
+    .children(s.yolo.then(|| yolo_mark(ui)))
+    .children(s.muted.then(|| muted_mark(ui)))
     .children((s.tasks > 0).then(|| tasks_mark(ui, s.tasks)))
     .children(s.pinned.then(|| pin_mark(ui)))
     .child(state_mark(ui, s.state, &s.age))
+}
+
+/// Puts what can be done to a row on its end while the pointer is over it.
+pub fn row_actions(ui: &Ui, line: El, buttons: impl IntoIterator<Item = El>) -> El {
+    let buttons = row()
+        .pin(None, None, Some(2.0), Some(2.0))
+        .radius(radius::SMALL)
+        .fill(ui.c.raised)
+        .group_opacity(0.0, 1.0)
+        .children(buttons);
+    line.hover_group().child(buttons)
 }
 
 /// Shows on a row where something dragged over it would land.
@@ -97,8 +111,19 @@ fn count(ui: &Ui, n: usize) -> El {
     text(n.to_string()).font(ui.small()).color(ui.c.faint)
 }
 
-/// A group's name, which folds its sessions away. Folded, it says how many there are and
-/// whether one of them asks.
+/// What stands at the end of a header: whether something hidden under it asks, and how many
+/// sessions there are.
+fn header_end(ui: &Ui, collapsed: bool, asks: bool, n: usize) -> El {
+    let asks = (collapsed && asks).then(|| state_mark(ui, RowState::Asks, ""));
+    row()
+        .gap(space::S2)
+        .center_y()
+        .children(asks)
+        .child(count(ui, n))
+        .children(collapsed.then(|| small_icon(&CHEVRON_RIGHT, ui.c.faint)))
+}
+
+/// A group's name, which folds its sessions away.
 pub fn group_header(ui: &Ui, g: &GroupRow) -> El {
     let chevron = if g.collapsed {
         &CHEVRON_RIGHT
@@ -112,18 +137,10 @@ pub fn group_header(ui: &Ui, g: &GroupRow) -> El {
             .center()
             .child(small_icon(chevron, ui.c.quiet)),
     };
-    let end = g.collapsed.then(|| {
-        let mut end = row().gap(space::S2).center_y();
-        if g.asks {
-            end = end.child(state_mark(ui, RowState::Asks, ""));
-        }
-        end.child(count(ui, g.count))
-            .child(small_icon(chevron, ui.c.faint))
-    });
     let parts = RowParts {
         title: &g.name,
         lead: Some(lead),
-        end,
+        end: Some(header_end(ui, g.collapsed, g.asks, g.count)),
     };
     header(ui, parts)
         .role("button")
@@ -143,16 +160,27 @@ pub fn label_header(ui: &Ui, name: &str, n: usize) -> El {
     )
 }
 
-/// Another machine or profile, under a hairline, and how it is doing.
-pub fn place_header(ui: &Ui, i: &'static Icon, name: &str, state: &str) -> El {
+/// Another machine or profile, under a hairline, and how it is doing. Folds like a group.
+pub fn place_header(ui: &Ui, i: &'static Icon, p: &PlaceRow) -> El {
+    let note = text(p.heading.note.as_str())
+        .font(ui.small())
+        .color(ui.c.faint);
+    let end = row()
+        .gap(space::S2)
+        .center_y()
+        .child(note)
+        .child(header_end(ui, p.collapsed, p.asks, p.count));
     let parts = RowParts {
-        title: name,
+        title: &p.heading.name,
         lead: Some(small_icon(i, ui.c.quiet)),
-        end: Some(text(state).font(ui.small()).color(ui.c.faint)),
+        end: Some(end),
     };
     col()
         .w_full()
         .mt(space::S3)
+        .role("button")
+        .label(p.heading.name.as_str())
+        .expanded(!p.collapsed)
         .child(hairline(ui))
         .child(header(ui, parts))
 }

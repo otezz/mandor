@@ -62,6 +62,20 @@ const SCENES: &[Scene] = &[
         replace(a, demo::servers());
         a.menu = Some(Menu::Usage);
     }),
+    ("attention", |a| {
+        replace(a, demo::app());
+        a.menu = Some(Menu::Attention);
+    }),
+    ("lost", |a| {
+        replace(a, demo::app());
+        a.sidebar_open = false;
+        a.trouble = Some("Can't reach Mandor".into());
+    }),
+    ("bell", |a| {
+        replace(a, demo::app());
+        a.sidebar_open = false;
+        a.menu = Some(Menu::Attention);
+    }),
     ("tasks", |a| {
         replace(a, demo::servers());
         a.menu = Some(Menu::Tasks);

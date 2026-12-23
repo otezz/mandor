@@ -1,18 +1,17 @@
 //! Drives the sidebar without a window.
 
-use mandor_ui::app::{App, Shown};
+use mandor_ui::app::{App, Menu, Shown};
 use mandor_ui::sessions::Edge;
 use mandor_ui::style::TITLEBAR_H;
 use mandor_ui::{demo, views};
 use rune::{ChromeInsets, Env, Key, Runtime};
 
 fn window(width: f32) -> Runtime<App> {
-    let mut rt = Runtime::new(
-        demo::app(),
-        views::root,
-        (width, 800.0),
-        Env::new(true, 1.0),
-    );
+    showing(demo::app(), width)
+}
+
+fn showing(app: App, width: f32) -> Runtime<App> {
+    let mut rt = Runtime::new(app, views::root, (width, 800.0), Env::new(true, 1.0));
     rt.frame(0.0);
     rt
 }
@@ -159,4 +158,62 @@ fn a_dragged_row_shows_where_it_lands() {
     let (group, other) = ("group-//lumen", "group-//quill");
     assert_eq!(landing(group, other, 6.0), Some(Edge::Below));
     assert_eq!(landing(group, one, 6.0), None);
+}
+
+#[test]
+fn the_sessions_that_need_you_are_listed_and_open() {
+    let mut rt = window(1240.0);
+    rt.click("attention");
+    rt.frame(0.02);
+    rt.frame(0.02);
+    assert_eq!(rt.state.menu, Some(Menu::Attention));
+    rt.click("attention-session---titles");
+    rt.frame(0.02);
+    assert_eq!(rt.state.menu, None);
+    assert_eq!(rt.state.current, Some(demo::here("titles")));
+}
+
+#[test]
+fn a_bell_stands_in_for_the_footer_when_the_sidebar_is_hidden() {
+    let mut app = demo::app();
+    app.sidebar_open = false;
+    let mut rt = showing(app, 1240.0);
+    rt.click("attention");
+    rt.frame(0.02);
+    rt.frame(0.02);
+    assert!(rt.find("attention-session---titles").is_some());
+}
+
+#[test]
+fn a_lost_connection_is_said_across_the_window() {
+    let mut app = demo::app();
+    assert!(window(1240.0).find("banner").is_none());
+    app.trouble = Some("Can't reach Mandor".into());
+    let rt = showing(app, 1240.0);
+    assert!(rt.find("banner").is_some());
+    assert!(rt.find("attention").is_none());
+}
+
+#[test]
+fn buttons_on_a_row_suspend_and_close_it() {
+    let mut rt = window(1240.0);
+    assert!(has(&rt, "suspend-titles"));
+    assert!(!has(&rt, "suspend-foot"), "it doesn't run");
+    assert!(has(&rt, "close-foot"));
+    let on_screen = rt.state.current.clone();
+    click(&mut rt, "suspend-titles");
+    assert_eq!(rt.state.current, on_screen, "a press there opens nothing");
+    click(&mut rt, "suspend-stream");
+    assert_eq!(rt.state.current, Some(demo::here("config")), "the next");
+    assert!(!has(&window(400.0), "close-foot"), "no room for them");
+}
+
+#[test]
+fn a_machine_folds_and_starts_sessions() {
+    let mut rt = window(1240.0);
+    assert!(has(&rt, "session-studio--tiles"));
+    click(&mut rt, "place-studio/");
+    assert!(!has(&rt, "session-studio--tiles"));
+    click(&mut rt, "place-studio/");
+    assert!(has(&rt, "session-studio--tiles"));
 }

@@ -72,7 +72,7 @@ pub fn row_list(key: &'static str, rows: impl IntoIterator<Item = El>) -> El {
 }
 
 /// A quiet line along the bottom of the sidebar, with room for buttons at the end.
-pub fn footer_bar(ui: &Ui, status: &str) -> El {
+pub fn footer_bar(status: El) -> El {
     row()
         .w_full()
         .pl(space::S4)
@@ -81,14 +81,29 @@ pub fn footer_bar(ui: &Ui, status: &str) -> El {
         .pb(space::S3)
         .gap(space::S2)
         .center_y()
-        .child(
-            text(status)
-                .key("status")
-                .font(ui.small())
-                .color(ui.c.quiet)
-                .grow(1.0)
-                .truncate_fade(),
-        )
+        .child(row().grow(1.0).min_w(0.0).child(status))
+}
+
+/// What the footer says when there is nothing to press.
+pub fn footer_text(ui: &Ui, words: &str) -> El {
+    text(words)
+        .key("status")
+        .font(ui.small())
+        .color(ui.c.quiet)
+        .truncate_fade()
+}
+
+/// Something wrong with the whole window, across it.
+pub fn banner(ui: &Ui, words: &str) -> El {
+    let words = text(words).font(ui.body()).color(ui.c.needs);
+    row()
+        .key("banner")
+        .w_full()
+        .px(space::S4)
+        .py(space::S2)
+        .justify_center()
+        .role("status")
+        .child(words.min_w(0.0).wrap())
 }
 
 /// The surface the conversation sits on, inset from the window's edges.

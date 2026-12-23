@@ -547,6 +547,11 @@ pub fn menu<S: 'static>(
         .focus_return(anchor)
 }
 
+/// A `menu` with room for titles.
+pub fn wide_menu(menu: El) -> El {
+    menu.min_w(320.0)
+}
+
 /// A `menu` where the pointer is, in window points.
 pub fn menu_at<S: 'static>(
     ui: &Ui,

@@ -6,15 +6,17 @@ use rune::{Cx, El, col, row, text};
 use crate::app::App;
 use crate::chat::diff::diff;
 use crate::components::icons::{
-    ALL, EYE, GEAR, LAPTOP, PANEL, PEN, PICTURE, TERMINAL, icon, quiet_icon,
+    ALL, EYE, GEAR, LAPTOP, MOON, PANEL, PEN, PICTURE, TERMINAL, icon, quiet_icon,
 };
 use crate::components::terminal::Rows;
 use crate::components::*;
-use crate::sessions::{Edge, GroupRow, Place, RowState, SessionRef, SessionRow, TILE_COLORS, Tile};
+use crate::sessions::{
+    Edge, GroupRow, Heading, Place, PlaceRow, RowState, SessionRef, SessionRow, TILE_COLORS, Tile,
+};
 use crate::style::{SIDEBAR_W, Ui, space};
 use crate::terminal::Drawn;
 
-const STATES: [(RowState, &str); 5] = [
+const STATES: [(RowState, &str); 6] = [
     (RowState::Asks, "Asks you something"),
     (RowState::Unseen, "Finished, not seen yet"),
     (RowState::Working, "Working"),
@@ -23,6 +25,7 @@ const STATES: [(RowState, &str); 5] = [
         "Idle, with a title too long to fit in its row",
     ),
     (RowState::Asleep, "Suspended"),
+    (RowState::Exited, "Ended by itself"),
 ];
 
 fn part(ui: &Ui, name: &str, body: El) -> El {
@@ -47,6 +50,11 @@ fn session(state: RowState, title: &str, grouped: bool, current: bool) -> Sessio
         },
         pinned: matches!(state, RowState::Idle | RowState::Asleep) && grouped,
         tasks: usize::from(state == RowState::Idle) * 2,
+        live: true,
+        muted: state == RowState::Asleep,
+        yolo: state == RowState::Asleep,
+        pr: None,
+        cwd: String::new(),
         grouped,
         current,
     }
@@ -62,6 +70,22 @@ fn group(name: &str, tile: Option<usize>, collapsed: bool) -> GroupRow {
         count: 4,
         collapsed,
         asks: collapsed,
+        dir: None,
+    }
+}
+
+fn place(collapsed: bool) -> PlaceRow {
+    PlaceRow {
+        key: format!("gallery-{collapsed}"),
+        place: Place::default(),
+        heading: Heading {
+            name: "Studio Mac".into(),
+            note: "Connected".into(),
+            ..Heading::default()
+        },
+        count: 3,
+        collapsed,
+        asks: true,
     }
 }
 
@@ -70,11 +94,12 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     keyboard(ui, cx);
     let list = || col().w(SIDEBAR_W);
     let rows = |grouped| {
-        let states =
-            STATES.map(|(state, title)| session_row(ui, &session(state, title, grouped, false)));
+        let states = STATES
+            .map(|(state, title)| session_row(ui, &session(state, title, grouped, false), None));
         list().children(states).child(session_row(
             ui,
             &session(RowState::Idle, "The one on screen", grouped, true),
+            None,
         ))
     };
     let controls = col()
@@ -155,12 +180,22 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                 .child(group_header(ui, &group("A folded group", Some(3), true)))
                 .child(group_header(ui, &group("Ungrouped", None, false)))
                 .child(label_header(ui, "Inactive", 12))
-                .child(place_header(ui, &LAPTOP, "Studio Mac", "Connected"))
+                .child(place_header(ui, &LAPTOP, &place(false)))
+                .child(place_header(ui, &LAPTOP, &place(true)))
+                .child(row_actions(
+                    ui,
+                    session_row(
+                        ui,
+                        &session(RowState::Idle, "Point here for its buttons", true, false),
+                        Some(pr_mark(ui, 12)),
+                    ),
+                    [mini_button(ui, &MOON, "Suspend")],
+                ))
                 .child(empty_line(ui, "No session matches")),
         ))
         .child(part(ui, "Where a dragged row lands", {
             let onto = |title, edge| {
-                let row = session_row(ui, &session(RowState::Idle, title, true, false));
+                let row = session_row(ui, &session(RowState::Idle, title, true, false), None);
                 landing_mark(ui, row, edge)
             };
             let folded = group_header(ui, &group("Into a group", Some(2), false));
@@ -180,11 +215,15 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                     [session_row(
                         ui,
                         &session(RowState::Unseen, "A session", false, false),
+                        None,
                     )],
                 ))
                 .child(
-                    footer_bar(ui, "2 sessions need you").child(icon_button(ui, &GEAR, "Settings")),
-                ),
+                    footer_bar(attention_line(ui, true, "2 sessions need you"))
+                        .child(icon_button(ui, &GEAR, "Settings")),
+                )
+                .child(footer_bar(footer_text(ui, "Nothing needs you")))
+                .child(banner(ui, "Can't reach Mandor")),
         ))
         .child(part(
             ui,
@@ -470,14 +509,9 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
             let anchor = row()
                 .key("gallery-anchor")
                 .child(link_button(ui, "Opens here"));
-            stack([anchor]).child(menu::<App>(
-                ui,
-                "gallery-anchor",
-                rune::Side::Bottom,
-                "Menu",
-                items,
-                |_| {},
-            ))
+            let side = rune::Side::Bottom;
+            let menu = menu::<App>(ui, "gallery-anchor", side, "Menu", items, |_| {});
+            stack([anchor]).child(wide_menu(menu))
         }))
         .child(one("Found words", {
             let seek = Seek {
@@ -673,6 +707,10 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         fact(ui, "Tokens", "64.6K"),
         tasks_button(ui, 2),
         tasks_mark(ui, 1),
+        yolo_mark(ui),
+        muted_mark(ui),
+        attention_bell(ui, 2, true, "2 sessions need you"),
+        attention_bell(ui, 1, false, "1 session finished"),
         meter(ui, "Context", "32%", 32.0),
         meter(ui, "Weekly limit", "94%, starts again in 2d 3h", 94.0),
         server_row(

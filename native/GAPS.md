@@ -14,15 +14,15 @@ misses it.
 
 ### Knowing what needs you
 
-- [ ] **1. List of sessions that need you.** Web: a bell with a count in the
+- [x] **1. List of sessions that need you.** Web: a bell with a count in the
       title bar; it lists waiting sessions first, then finished ones not seen
       yet, from other machines and profiles too, and a press opens one. Native:
       only "N sessions need you" at the bottom of the sidebar, which can't be
       pressed (`views/sidebar.rs`, `footer`).
-- [ ] **2. A lost connection isn't shown.** Web: a banner. Native: trouble is
+- [x] **2. A lost connection isn't shown.** Web: a banner. Native: trouble is
       shown only when reading the list fails; when Mandor stops, the window
       keeps showing the last state (`api.rs`, `start_events`).
-- [ ] **3. "Exited", "suspended" and "not running" look the same** (a moon).
+- [x] **3. "Exited", "suspended" and "not running" look the same** (a moon).
       Web says when a session exited by itself (`components/row.rs`).
 - [ ] **4. Bell sound without Mandor's window.** The sound is played by Mandor's
       own window, so nothing rings when Mandor runs without one. The settings
@@ -36,27 +36,27 @@ misses it.
 
 ### Getting to a session
 
-- [ ] **7. Reopen the last session at start.** Native restores a split only;
+- [x] **7. Reopen the last session at start.** Native restores a split only;
       otherwise it starts empty (`app/window.rs`, `Look`).
-- [ ] **8. After closing or suspending, show the next running session.** Native
+- [x] **8. After closing or suspending, show the next running session.** Native
       shows the empty panel (`app/menus.rs`, `leave`).
-- [ ] **9. Search also matches the folder.** Native: only the title
+- [x] **9. Search also matches the folder.** Native: only the title
       (`sessions.rs`, `matches`).
-- [ ] **10. Remember which groups are folded** for "Ungrouped" and the groups of
+- [x] **10. Remember which groups are folded** for "Ungrouped" and the groups of
       other machines and profiles. Native forgets on exit (`app.rs`,
       `collapsed`).
-- [ ] **11. Buttons on hover:** suspend and close on a session, "+" on a group.
+- [x] **11. Buttons on hover:** suspend and close on a session, "+" on a group.
       Native: right-click menu only.
-- [ ] **12. Tooltips:** a session's full name, folder and id; a group's folder.
-- [ ] **13. Machine and profile headings:** fold, count, right-click menu (new
+- [x] **12. Tooltips:** a session's full name, folder and id; a group's folder.
+- [x] **13. Machine and profile headings:** fold, count, right-click menu (new
       session, new group), and a highlight when folding hides a question.
-- [ ] **14. Group count** also while the group is open. Native: only folded.
-- [ ] **15. Marks on a session** for YOLO (no permission questions) and muted.
+- [x] **14. Group count** also while the group is open. Native: only folded.
+- [x] **15. Marks on a session** for YOLO (no permission questions) and muted.
       Incognito is only a prefix in the name.
 
 ### Pull requests
 
-- [ ] **16. Pull request number on the session,** a press opens it. Native: a
+- [x] **16. Pull request number on the session,** a press opens it. Native: a
       menu item only.
 - [ ] **17. Pull requests are looked up by the web page,** not by Mandor
       (`session_pr` is called from `ui/app.js`). With only the native window
@@ -105,7 +105,7 @@ misses it.
 - [ ] **35. Small signs in the chat:** "Remote control on" as a link, a
       "Nothing waiting to send" note, a press on empty space puts the cursor in
       the message box, errors in their own colour and shown longer.
-- [ ] **36. Dropping a session on a folded group** opens that group.
+- [x] **36. Dropping a session on a folded group** opens that group.
 
 ## C. Belongs to the window or the program
 

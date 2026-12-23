@@ -1,6 +1,6 @@
 use rune::{Cycle, El, col, el, row, text};
 
-use super::icons::{MOON, PIN, PULSE, small_icon};
+use super::icons::{BELL, BELL_OFF, BOLT, MOON, PIN, PULSE, small_icon};
 use crate::sessions::{RowState, Tile};
 use crate::style::{Ui, radius, space};
 
@@ -68,15 +68,71 @@ pub fn state_mark(ui: &Ui, state: RowState, age: &str) -> El {
             .label("Not running")
             .child(small_icon(&MOON, ui.c.faint))
             .child(text(age).font(ui.small()).color(ui.c.faint)),
+        RowState::Exited => text("Exited").font(ui.small()).color(ui.c.faint),
     }
+}
+
+/// How many sessions want a look, where there is no room for more; a press lists them.
+pub fn attention_bell(ui: &Ui, n: usize, asks: bool, words: &str) -> El {
+    let color = if asks { ui.c.needs } else { ui.c.done };
+    row()
+        .h(ui.pick(28.0, 40.0))
+        .px(space::S2)
+        .gap(space::S1)
+        .center_y()
+        .radius(radius::SMALL)
+        .hover_fill(ui.c.raised)
+        .role("button")
+        .label(words)
+        .help(words)
+        .child(small_icon(&BELL, color))
+        .child(text(n.to_string()).font(ui.small_strong()).color(color))
+}
+
+/// The same in the sidebar's footer, in words.
+pub fn attention_line(ui: &Ui, asks: bool, words: &str) -> El {
+    let color = if asks { ui.c.needs } else { ui.c.text };
+    row()
+        .h(ui.pick(28.0, 40.0))
+        .px(space::S2)
+        .ml(-space::S2)
+        .center_y()
+        .radius(radius::SMALL)
+        .hover_fill(ui.c.raised)
+        .role("button")
+        .label(words)
+        .child(text(words).font(ui.small_strong()).color(color).truncate())
+}
+
+fn mark(key: &'static str, icon: &'static rune::Icon, words: &str, color: rune::Color) -> El {
+    let mark = row().key(key).label(words).help(words);
+    mark.child(small_icon(icon, color))
+}
+
+/// On the row of a session that works without asking for permission.
+pub fn yolo_mark(ui: &Ui) -> El {
+    mark("yolo", &BOLT, "Skips permission requests", ui.c.needs)
+}
+
+pub fn muted_mark(ui: &Ui) -> El {
+    mark("muted", &BELL_OFF, "Muted", ui.c.faint)
+}
+
+/// The number of the pull request claude opened; a press shows it.
+pub fn pr_mark(ui: &Ui, number: u64) -> El {
+    let words = format!("Open pull request #{number}");
+    let number = text(format!("#{number}")).font(ui.small());
+    row()
+        .role("button")
+        .label(words.as_str())
+        .help(words.as_str())
+        .hover_group()
+        .child(number.color(ui.c.quiet).group_color(ui.c.text))
 }
 
 /// On the row of a session that Mandor doesn't suspend for idling.
 pub fn pin_mark(ui: &Ui) -> El {
-    row()
-        .key("pin")
-        .label("Pinned")
-        .child(small_icon(&PIN, ui.c.quiet))
+    mark("pin", &PIN, "Pinned", ui.c.quiet)
 }
 
 /// On the row of a session with something running in the background.
