@@ -19,6 +19,23 @@ pub fn screen(ui: &Ui, clear: [f32; 4]) -> El {
     screen.pt(top).pr(right).pb(bottom).pl(left)
 }
 
+/// A `screen` that shows only the main panel, so that nothing around it has another shade.
+pub fn surfaced(ui: &Ui, screen: El) -> El {
+    screen.fill(ui.c.surface)
+}
+
+/// The top of a phone's page that isn't reached from another: its name, and what to do there.
+pub fn page_head(ui: &Ui, name: &str, buttons: impl IntoIterator<Item = El>) -> El {
+    let name = text(name).font(ui.heading()).color(ui.c.text);
+    row()
+        .w_full()
+        .pl(space::S2)
+        .gap(space::S1)
+        .center_y()
+        .child(name.grow(1.0))
+        .children(buttons)
+}
+
 /// What is side by side under the title bar.
 pub fn panes(panes: impl IntoIterator<Item = El>) -> El {
     row().w_full().grow(1.0).min_h(0.0).children(panes)
@@ -106,7 +123,7 @@ pub fn banner(ui: &Ui, words: &str) -> El {
         .py(space::S2)
         .justify_center()
         .role("status")
-        .child(words.min_w(0.0).wrap())
+        .child(words.shrink().wrap())
 }
 
 /// The surface the conversation sits on, inset from the window's edges.
@@ -273,8 +290,9 @@ pub fn floating(what: El) -> El {
         .child(what)
 }
 
-/// A passing word at the bottom of the window; `error` when something went wrong.
-pub fn toast(ui: &Ui, words: &str, error: bool) -> El {
+/// A passing word at the bottom of the window, `clear` of what a phone has there; `error` when
+/// something went wrong.
+pub fn toast(ui: &Ui, words: &str, error: bool, clear: f32) -> El {
     let (edge, ink) = match error {
         true => (ui.c.del, ui.c.del),
         false => (ui.c.line, ui.c.text),
@@ -284,6 +302,7 @@ pub fn toast(ui: &Ui, words: &str, error: bool) -> El {
         .px(space::S4)
         .py(space::S3)
         .max_w(COLUMN_W)
+        .shrink()
         .radius(radius::CARD)
         .fill(ui.c.raised)
         .border(1.0, edge)
@@ -291,5 +310,5 @@ pub fn toast(ui: &Ui, words: &str, error: bool) -> El {
         .font(ui.body())
         .wrap()
         .color(ink);
-    floating(card).key("toast").inert()
+    floating(card).px(space::S4).pb(clear).key("toast").inert()
 }

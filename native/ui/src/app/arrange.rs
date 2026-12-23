@@ -10,9 +10,10 @@ use crate::sessions::{Edge, Filter, Item, SessionRef};
 pub struct Dragged(pub Target);
 
 impl App {
-    /// Whether rows can be dragged: not where they are ordered by their age.
+    /// Whether rows can be dragged: not where they are ordered by their age, nor on a phone,
+    /// where holding one opens its menu.
     pub fn arranges(&self) -> bool {
-        self.filter != Filter::Recent
+        self.filter != Filter::Recent && !self.phone
     }
 
     /// Where `moved` would go when dropped on `on`, at `y` of `h`.

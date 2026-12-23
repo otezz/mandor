@@ -4,8 +4,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use rune::{
-    El, GrowthSpec, Icon, Image, Pixels, ScrollSpec, SurfaceFit, TextHighlight, Tx, col, el, row,
-    text,
+    El, GrowthSpec, Icon, Image, KeyboardDismissMode, Pixels, ScrollSpec, SurfaceFit,
+    TextHighlight, Tx, col, el, row, text,
 };
 use rune_kit::{Case, CodeFrame, Highlight, Markdown};
 
@@ -51,6 +51,7 @@ pub fn transcript<S: 'static>(
         .min_h(0.0)
         .scroll(ScrollSpec::stick_bottom())
         .scroll_edge_fade(space::S4)
+        .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
         .selection_group(true)
         .child(list)
 }
@@ -96,7 +97,7 @@ pub fn transcript_row(ui: &Ui, content: El) -> El {
 /// What the user said, with the pictures sent along. `waiting` for claude to take it in.
 pub fn bubble(ui: &Ui, words: &str, pictures: Vec<El>, waiting: bool) -> El {
     let mut inside = col()
-        .max_w(COLUMN_W * ui.pick(0.8, 0.88))
+        .max_w_frac(ui.pick(0.8, 0.88))
         .px(14.0)
         .py(10.0)
         .gap(space::S2)

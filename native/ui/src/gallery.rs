@@ -130,6 +130,18 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         ))
         .child(part(
             ui,
+            "Top of a phone's page",
+            surfaced(
+                ui,
+                list().child(page_head(
+                    ui,
+                    "Mandor",
+                    [icon_button(ui, &PEN, "New session")],
+                )),
+            ),
+        ))
+        .child(part(
+            ui,
             "Navigation button",
             list().child(nav_button(ui, &PEN, "New session")),
         ))
@@ -314,12 +326,14 @@ pub fn terminal(app: &App, cx: &mut Cx<App>) -> El {
             "A passing word",
             col()
                 .h(60.0)
-                .child(toast(ui, "Copied 24 characters", false)),
+                .child(toast(ui, "Copied 24 characters", false, 0.0)),
         ))
         .child(part(
             ui,
             "When something went wrong",
-            col().h(60.0).child(toast(ui, "The folder is gone", true)),
+            col()
+                .h(60.0)
+                .child(toast(ui, "The folder is gone", true, 0.0)),
         ));
     let screens = col()
         .gap(space::S5)
@@ -721,6 +735,15 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
                         |_: &mut App, _| {},
                     )
                 }),
+            ),
+            address_field(
+                ui,
+                "gallery-address",
+                "Address",
+                "100.64.0.1:7420",
+                &app.start.query,
+                App::start_query,
+                |_: &mut App, _| {},
             ),
             secret_field(
                 ui,

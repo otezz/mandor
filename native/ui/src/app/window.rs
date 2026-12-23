@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::settings::SettingsMsg;
-use super::{App, Msg};
+use super::{App, Msg, Shown};
 use crate::sessions::{Filter, Place, SessionRef, find};
 
 const ZOOMS: [f32; 11] = [0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5];
@@ -293,6 +293,15 @@ impl App {
         *kept = look;
     }
 
+    /// One step back towards the list, for a swipe from the edge.
+    pub fn go_back(&mut self) {
+        if self.settings.is_some() {
+            self.close_settings();
+        } else {
+            self.shown = Shown::List;
+        }
+    }
+
     /// The window came to the front, or went behind another.
     pub fn focus_changed(&mut self, focused: bool, _: &mut Tx) {
         self.focused = focused;
@@ -301,6 +310,9 @@ impl App {
         }
         self.report_viewing();
         if focused {
+            if let Some(api) = self.link.api.as_ref().filter(|_| self.phone) {
+                api.check();
+            }
             self.see_current();
             self.look_for_update();
         }

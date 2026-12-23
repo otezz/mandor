@@ -39,7 +39,9 @@ pub fn header(app: &App, ui: &Ui) -> Vec<El> {
         return Vec::new();
     };
     let info = &c.model.info;
-    let tokens = info.tokens.map_or(String::new(), short_count);
+    // The title needs the room; a press tells the rest.
+    let tokens = info.tokens.filter(|_| !ui.narrow);
+    let tokens = tokens.map_or(String::new(), short_count);
     let used = usage(ui, info.context, &tokens)
         .key(Menu::Usage.key())
         .on_press(App::open_usage);

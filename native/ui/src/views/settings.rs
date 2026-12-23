@@ -205,6 +205,18 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
         ),
     ];
     rows.splice(2..2, own);
+    if app.phone {
+        let forget = act(ui, "forget-access", "Forget", |a| {
+            a.dialog = Some(Dialog::Confirm(Confirm::Forget));
+        });
+        let change = act(ui, "change-access", "Change", App::change_access);
+        let address = app.address().unwrap_or_default();
+        let buttons = setting_buttons([forget, change]);
+        rows.insert(
+            0,
+            setting_row(ui, "This phone\u{2019}s Mandor", &address, buttons),
+        );
+    }
     rows
 }
 
@@ -876,6 +888,11 @@ pub fn confirm_dialog(app: &App, ui: &Ui, what: &Confirm) -> El {
             "Restart Mandor?".into(),
             format!("{} This window connects again by itself.", stops(app)),
             "Restart",
+        ),
+        Confirm::Forget => (
+            "Forget this Mandor?".into(),
+            "Its address and token are removed from this phone. Its sessions keep running.".into(),
+            "Forget",
         ),
         Confirm::NoRemote => (
             "Turn off remote access?".into(),

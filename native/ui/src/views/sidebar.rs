@@ -5,8 +5,8 @@ use crate::components::icons::{CLOCK, CLOSE, GEAR, LAPTOP, MOON, PEN, PERSON, PL
 use crate::components::{
     attention_line, empty_line, footer_bar, footer_text, group_header, icon_button, label_header,
     landing_mark, menu, menu_item, menu_off, mini_button, name_field, nav_button, nav_list,
-    place_header, pr_mark, row_actions, row_list, search_field, session_row, sidebar_panel, tab,
-    tab_bar, wide_menu,
+    page_head, place_header, pr_mark, row_actions, row_list, search_field, session_row,
+    sidebar_panel, tab, tab_bar, wide_menu,
 };
 use crate::sessions::{
     Attention, Filter, Item, Place, SessionRef, SessionRow, active_count, attention, needs_you,
@@ -55,6 +55,24 @@ fn movable(app: &App, ui: &Ui, row: El, target: &Target, moves: bool) -> El {
 }
 
 fn nav(app: &App, ui: &Ui) -> El {
+    let search = search_field(
+        ui,
+        "search",
+        "Search sessions",
+        &app.query,
+        |a: &mut App| &mut a.query,
+    );
+    if app.phone {
+        let resume = icon_button(ui, &CLOCK, "Resume a session")
+            .key("resume-session")
+            .on_press(|a: &mut App, tx: &mut Tx| a.resume_session(Place::default(), tx));
+        let new = icon_button(ui, &PEN, "New session")
+            .key("new-session")
+            .on_press(|a: &mut App, tx: &mut Tx| a.new_session(Place::default(), None, tx));
+        return nav_list()
+            .child(page_head(ui, "Mandor", [resume, new]))
+            .child(search);
+    }
     nav_list()
         .child(
             nav_button(ui, &PEN, "New session")
@@ -66,13 +84,7 @@ fn nav(app: &App, ui: &Ui) -> El {
                 .key("resume-session")
                 .on_press(|a: &mut App, tx: &mut Tx| a.resume_session(Place::default(), tx)),
         )
-        .child(search_field(
-            ui,
-            "search",
-            "Search sessions",
-            &app.query,
-            |a: &mut App| &mut a.query,
-        ))
+        .child(search)
 }
 
 fn filters(app: &App, ui: &Ui) -> El {

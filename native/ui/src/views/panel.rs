@@ -11,7 +11,7 @@ use crate::components::{
 use crate::sessions::{Section, Session, SessionRef, find, tile_for};
 use crate::settings::Line;
 use crate::style::Ui;
-use crate::views::{chat, start, terminal};
+use crate::views::{bell, chat, start, terminal};
 
 /// Opens the menu of the current session.
 const MENU: &str = "session-menu";
@@ -28,6 +28,7 @@ pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
         Some((at, (section, s))) => {
             let head = back(app, ui, header_bar(ui)).children(names(ui, section, s));
             let head = head
+                .children(app.phone.then(|| bell(app, ui)).flatten())
                 .children(chat::header(app, ui))
                 .children(programs(app, ui, at))
                 .child(menu(ui, at));

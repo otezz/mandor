@@ -9,6 +9,8 @@ is the one agreed in `design/README.md` and `design/mockup.html`.
 - `desktop/` (`mandor-native`): the window around it.
 - `ios/` (`mandor-ios`): the same on an iPhone, a trial. `ios/simulator.sh` builds and starts it
   in a simulator. A debug build takes `MANDOR_URL` and `MANDOR_TOKEN` instead of asking.
+  `MANDOR_DEMO=1` shows made-up sessions, `MANDOR_DEMO=long` a long conversation. `ios/touch/touch.sh`
+  taps, types and swipes in it, and takes pictures.
 
 ## Run
 

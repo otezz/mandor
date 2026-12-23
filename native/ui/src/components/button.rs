@@ -39,7 +39,7 @@ pub fn more_button(ui: &Ui, label: &str, open: bool) -> El {
 }
 
 fn square(ui: &Ui, label: &str, shown: El) -> El {
-    let side = ui.pick(28.0, 40.0);
+    let side = ui.pick(28.0, 44.0);
     row()
         .size(side, side)
         .center()

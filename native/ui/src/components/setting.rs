@@ -25,13 +25,12 @@ pub fn settings_page(ui: &Ui, rows: impl IntoIterator<Item = El>) -> El {
 
 /// Holds the sections of the settings, over the page.
 pub fn settings_tabs(ui: &Ui, tabs: impl IntoIterator<Item = El>) -> El {
-    row()
-        .w_full()
-        .px(ui.pick(space::S5, space::S4))
-        .gap(space::S4)
-        .flex_wrap()
-        .justify_center()
-        .children(tabs)
+    let line = row().gap(space::S4).children(tabs);
+    if ui.narrow {
+        let line = line.px(space::S4);
+        return row().key("settings-tabs").w_full().scroll_x().child(line);
+    }
+    line.w_full().px(space::S5).flex_wrap().justify_center()
 }
 
 /// A setting: its name, what it does, and what changes it.

@@ -84,9 +84,9 @@ pub struct Said {
 const UNREACHABLE: &str = "Can't reach Mandor";
 
 pub enum Msg {
-    /// The Mandor to talk to, or `None` to ask for it.
-    Access(Option<(String, String)>),
-    NoAccess(String),
+    /// The Mandor to talk to, or `None` to ask for it. Also why it can't be kept, if so.
+    Access(Option<(String, String)>, Option<String>),
+    NoAccess(anyhow::Error),
     Connected,
     /// Mandor can't be reached; tried again and again.
     Lost,
@@ -487,8 +487,8 @@ impl App {
 
     fn receive(&mut self, msg: Msg) -> bool {
         match msg {
-            Msg::Access(access) => self.take_access(access),
-            Msg::NoAccess(why) => self.no_access(why),
+            Msg::Access(access, unkept) => self.take_access(access, unkept),
+            Msg::NoAccess(why) => self.no_access(&why),
             Msg::Connected => {
                 self.load(None);
                 self.load_store();

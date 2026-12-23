@@ -3,12 +3,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
 use futures::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
+use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
 
 #[derive(Clone)]
@@ -28,6 +30,9 @@ struct Inner {
     agent: ureq::Agent,
     input: mpsc::UnboundedSender<String>,
     input_rx: std::sync::Mutex<Option<mpsc::UnboundedReceiver<String>>>,
+    /// Has the socket's thread look whether it is still connected, or closed.
+    nudge: Notify,
+    closed: AtomicBool,
 }
 
 /// The commands a read-only client may call: they never change the server's state.
@@ -36,6 +41,10 @@ type Socket =
 
 /// How long a connection may take, and stay silent although it was asked for a sign of life.
 const PATIENCE: Duration = Duration::from_secs(15);
+/// The same while somebody waits for it.
+const HASTE: Duration = Duration::from_secs(2);
+/// The least time from one try to connect to the next.
+const PAUSE: Duration = Duration::from_secs(1);
 
 const READ_COMMANDS: &[&str] = &[
     "session_list",
@@ -55,6 +64,18 @@ const READ_COMMANDS: &[&str] = &[
     "detect_terminals",
     "remote_config",
 ];
+
+/// Mandor is there, but the token isn't its own.
+#[derive(Debug)]
+pub struct Refused;
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Mandor doesn't accept this token.")
+    }
+}
+
+impl std::error::Error for Refused {}
 
 pub struct Event {
     pub name: String,
@@ -80,6 +101,8 @@ impl Api {
                 agent,
                 input,
                 input_rx: std::sync::Mutex::new(Some(input_rx)),
+                nudge: Notify::new(),
+                closed: AtomicBool::new(false),
             }),
         }
     }
@@ -113,6 +136,27 @@ impl Api {
         &self.inner.client_id
     }
 
+    /// Where Mandor is.
+    pub fn address(&self) -> String {
+        self.access().0
+    }
+
+    /// Finds out soon whether the connection still works, and connects again if not: a phone
+    /// comes back from the background with one that ended unnoticed.
+    pub fn check(&self) {
+        self.inner.nudge.notify_one();
+    }
+
+    /// Ends the connection for good.
+    pub fn close(&self) {
+        self.inner.closed.store(true, Ordering::Relaxed);
+        self.inner.nudge.notify_one();
+    }
+
+    fn closed(&self) -> bool {
+        self.inner.closed.load(Ordering::Relaxed)
+    }
+
     /// Blocking; call it off the UI thread.
     pub fn invoke(&self, command: &str, args: Value) -> Result<Value> {
         let what = match command {
@@ -135,6 +179,8 @@ impl Api {
         let body: Value = res.body_mut().read_json().unwrap_or(Value::Null);
         if status == 200 {
             Ok(body)
+        } else if status == 401 {
+            Err(Refused.into())
         } else {
             let msg = body["error"]
                 .as_str()
@@ -270,11 +316,17 @@ impl Api {
                     .build()
                     .expect("tokio runtime");
                 rt.block_on(async move {
-                    loop {
-                        match api.connect().await {
+                    let nudge = &api.inner.nudge;
+                    while !api.closed() {
+                        let began = Instant::now();
+                        let connected = tokio::select! {
+                            connected = api.connect() => connected,
+                            () = nudge.notified() => continue,
+                        };
+                        match connected {
                             Ok(ws) => {
                                 on_connect();
-                                match run_socket(ws, &mut input_rx, &on_event).await {
+                                match run_socket(ws, &api, &mut input_rx, &on_event).await {
                                     Ok(()) => log::info!("socket closed"),
                                     Err(e) => log::warn!("socket error: {e:#}"),
                                 }
@@ -285,7 +337,10 @@ impl Api {
                                 api.look_again();
                             }
                         }
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        tokio::select! {
+                            () = tokio::time::sleep_until(began + PAUSE) => {}
+                            () = nudge.notified() => {}
+                        }
                     }
                 });
             })
@@ -315,17 +370,21 @@ impl Api {
 /// Passes events and input on until the connection ends.
 async fn run_socket(
     ws: Socket,
+    api: &Api,
     input_rx: &mut mpsc::UnboundedReceiver<String>,
     on_event: &impl Fn(Event),
 ) -> Result<()> {
     let (mut tx, mut rx) = ws.split();
     let mut ping = tokio::time::interval(PATIENCE);
     let mut heard = true;
+    // When a sign of life that was asked for in haste has to be there.
+    let mut due = None;
     loop {
         tokio::select! {
             msg = rx.next() => {
                 let Some(msg) = msg else { return Ok(()) };
                 heard = true;
+                due = None;
                 match msg? {
                     Message::Text(text) => {
                         let Ok(mut v) = serde_json::from_str::<Value>(&text) else { continue };
@@ -335,6 +394,16 @@ async fn run_socket(
                     Message::Close(_) => return Ok(()),
                     _ => {}
                 }
+            }
+            () = api.inner.nudge.notified() => {
+                if api.closed() {
+                    return Ok(());
+                }
+                due = Some(Instant::now() + HASTE);
+                tx.send(Message::Ping(Vec::new().into())).await?;
+            }
+            () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                return Err(anyhow!("no answer any more"));
             }
             Some(input) = input_rx.recv() => tx.send(Message::Text(input.into())).await?,
             _ = ping.tick() => {
@@ -374,6 +443,28 @@ mod tests {
         let server = std::net::TcpListener::bind(at).unwrap();
         let _socket = tungstenite::accept(server.accept().unwrap().0).unwrap();
         assert_eq!(rx.iter().find(|s| *s == "connected"), Some("connected"));
+    }
+
+    #[test]
+    fn a_connection_that_ended_unnoticed_is_found_when_checked_and_closing_ends_it() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = Api::new(
+            format!("http://{}", server.local_addr().unwrap()),
+            "t".into(),
+            true,
+        );
+        api.start_events(|_| {}, || {}, || {});
+        // Never read from again, so it answers nothing.
+        let _silent = tungstenite::accept(server.accept().unwrap().0).unwrap();
+        let began = std::time::Instant::now();
+        api.check();
+        let mut next = tungstenite::accept(server.accept().unwrap().0).unwrap();
+        assert!(began.elapsed() < HASTE + PAUSE + Duration::from_secs(1));
+        api.close();
+        while next.read().is_ok() {}
+        server.set_nonblocking(true).unwrap();
+        std::thread::sleep(PAUSE + Duration::from_millis(200));
+        assert!(server.accept().is_err(), "it stays closed");
     }
 
     #[test]

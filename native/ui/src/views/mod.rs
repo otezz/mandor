@@ -11,16 +11,20 @@ mod terminal;
 
 pub(crate) use chat::hits;
 
-use rune::{Cx, El, Tx};
+use rune::{Cx, Drag, El, Phase, SwipeEdge, Tx};
 
 use crate::app::{App, Confirm, Dialog, Menu};
 use crate::components::icons::{CLOSE, PANEL, PEN};
 use crate::components::{
     attention_bell, banner, icon_button, keyboard, link_button, mini_button, panes, screen,
-    title_bar, toast,
+    surfaced, title_bar, toast,
 };
 use crate::sessions::{Place, attention, needs_you};
 use crate::style::Ui;
+
+/// Where a swipe back begins, from the edge, and how far it goes at least.
+const EDGE: f32 = 24.0;
+const SWIPED: f32 = 60.0;
 
 /// While Mandor doesn't answer.
 const LOST: &str = "Can't reach Mandor. What you see may be out of date; trying again.";
@@ -36,7 +40,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         [top, right, bottom.max(cx.keyboard_inset()), left]
     };
     if let Some(page) = &app.connecting {
-        return screen(&ui, clear).child(connect::page(&ui, page));
+        return surfaced(&ui, screen(&ui, clear)).child(connect::page(&ui, page));
     }
     let list = sidebar::sidebar_shown(app, &ui);
     let main = !list || !ui.narrow;
@@ -48,8 +52,23 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         None if app.start.page => start::page(app, &ui, list),
         None => panel::view(app, &ui, list),
     });
-    screen(&ui, clear)
-        .child(title_bar(&ui, cx.chrome_insets(), window_buttons(app, &ui)))
+    let screen = match (app.phone, list) {
+        (true, false) => surfaced(&ui, screen(&ui, clear)).on_edge_drag(
+            SwipeEdge::Left,
+            EDGE,
+            |a: &mut App, drag: &mut Drag, _: &mut Tx| {
+                if drag.phase == Phase::Up && !drag.cancelled() && drag.dx > SWIPED {
+                    a.go_back();
+                }
+            },
+        ),
+        _ => screen(&ui, clear),
+    };
+    // A phone has no window to move, and its screen is small.
+    let title_bar =
+        (!app.phone).then(|| title_bar(&ui, cx.chrome_insets(), window_buttons(app, &ui)));
+    screen
+        .children(title_bar)
         .children(lost.map(|_| banner(&ui, LOST)))
         .child(panes(sidebar.into_iter().chain(panel)))
         .children(chat::suggestions(app, &ui))
@@ -61,7 +80,21 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         .children(start::folders(app, &ui))
         .children(start::open_menu(app, &ui))
         .children(menus::text_menu(app, &ui))
-        .children(app.said().map(|said| toast(&ui, &said.words, said.error)))
+        .children(
+            app.said()
+                .map(|said| toast(&ui, &said.words, said.error, clear[2])),
+        )
+}
+
+/// How many sessions want a look, where the sidebar doesn't say so.
+fn bell(app: &App, ui: &Ui) -> Option<El> {
+    let found = attention(&app.sections, app.current.as_ref());
+    let listed = !found.is_empty() || app.menu == Some(Menu::Attention);
+    (listed && !sidebar::sidebar_shown(app, ui)).then(|| {
+        let asks = found.iter().any(|a| a.asks);
+        let bell = attention_bell(ui, found.len(), asks, &needs_you(&found));
+        sidebar::opens_attention(bell)
+    })
 }
 
 /// What stays in reach whether or not the sidebar is there.
@@ -69,13 +102,7 @@ fn window_buttons(app: &App, ui: &Ui) -> Vec<El> {
     if app.only_session() {
         return Vec::new();
     }
-    let found = attention(&app.sections, app.current.as_ref());
-    let listed = !found.is_empty() || app.menu == Some(Menu::Attention);
-    let bell = (listed && !sidebar::sidebar_shown(app, ui)).then(|| {
-        let asks = found.iter().any(|a| a.asks);
-        let bell = attention_bell(ui, found.len(), asks, &needs_you(&found));
-        sidebar::opens_attention(bell)
-    });
+    let bell = bell(app, ui);
     if ui.narrow {
         return bell.into_iter().collect();
     }

@@ -1,0 +1,64 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		B10000000000000000000001 /* Touch.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = Touch.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10000000000000000000002 /* Touch */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Touch; sourceTree = "<group>"; };
+		B10000000000000000000003 = {isa = PBXGroup; children = (B10000000000000000000002, B10000000000000000000004); sourceTree = "<group>"; };
+		B10000000000000000000004 /* Products */ = {isa = PBXGroup; children = (B10000000000000000000001); name = Products; sourceTree = "<group>"; };
+		B10000000000000000000005 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		B10000000000000000000006 /* Touch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B10000000000000000000007;
+			buildPhases = (B10000000000000000000005);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (B10000000000000000000002);
+			name = Touch;
+			productName = Touch;
+			productReference = B10000000000000000000001;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		B10000000000000000000007 = {isa = XCConfigurationList; buildConfigurations = (B10000000000000000000008); defaultConfigurationName = Debug; };
+		B10000000000000000000008 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.otezz.mandor-native.touch";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		B10000000000000000000009 = {isa = XCConfigurationList; buildConfigurations = (B1000000000000000000000A); defaultConfigurationName = Debug; };
+		B1000000000000000000000A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+			};
+			name = Debug;
+		};
+		B1000000000000000000000B /* Project object */ = {
+			isa = PBXProject;
+			attributes = {LastUpgradeCheck = 2730; };
+			buildConfigurationList = B10000000000000000000009;
+			developmentRegion = en;
+			knownRegions = (en, Base);
+			mainGroup = B10000000000000000000003;
+			productRefGroup = B10000000000000000000004;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (B10000000000000000000006);
+		};
+	};
+	rootObject = B1000000000000000000000B /* Project object */;
+}

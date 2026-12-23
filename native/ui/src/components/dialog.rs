@@ -1,5 +1,5 @@
 use rune::edit::TextEdit;
-use rune::{El, Icon, Tx, col, row, text, text_input};
+use rune::{El, Icon, InputMode, Tx, col, row, text, text_input};
 
 use super::icons::{CHECK, CHEVRON_DOWN, FILE, FOLDER, icon, small_icon};
 use crate::style::{FORM_W, Ui, radius, space};
@@ -182,6 +182,20 @@ pub fn text_field<S: 'static>(
     submit: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     prefixed_field(ui, key, name, "", hint, value, field, submit)
+}
+
+/// A `text_field` for the address of a computer, with a phone's keyboard for that.
+pub fn address_field<S: 'static>(
+    ui: &Ui,
+    key: &'static str,
+    name: &str,
+    hint: &str,
+    value: &TextEdit,
+    field: fn(&mut S) -> &mut TextEdit,
+    submit: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let input = line_input(ui, key, name, hint, value, field, submit).input_mode(InputMode::Url);
+    named(ui, key, name, field_box(ui, edge(ui, value)).child(input))
 }
 
 /// A `text_field` for a password or a token: what is written shows as dots.

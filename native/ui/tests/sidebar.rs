@@ -3,7 +3,7 @@
 use mandor_ui::app::{App, Menu, Shown};
 use mandor_ui::sessions::Edge;
 use mandor_ui::style::TITLEBAR_H;
-use mandor_ui::{demo, views};
+use mandor_ui::{components, demo, views};
 use rune::{ChromeInsets, Env, Key, Runtime};
 
 fn window(width: f32) -> Runtime<App> {
@@ -216,4 +216,73 @@ fn a_machine_folds_and_starts_sessions() {
     assert!(!has(&rt, "session-studio--tiles"));
     click(&mut rt, "place-studio/");
     assert!(has(&rt, "session-studio--tiles"));
+}
+
+fn phone(app: App) -> Runtime<App> {
+    let mut app = app;
+    app.on_phone();
+    let mut rt = showing(app, 393.0);
+    rt.frame(0.02);
+    rt
+}
+
+#[test]
+fn a_phone_keeps_the_top_of_its_screen_for_the_sessions() {
+    let mut rt = phone(demo::app());
+    assert!(!has(&rt, "title-bar"));
+    let y = |rt: &Runtime<App>, key: &str| rt.find(key).unwrap().1;
+    assert_eq!(y(&rt, "new-session"), y(&rt, "resume-session"));
+    assert!(y(&rt, "session---stream") < 250.0);
+    click(&mut rt, "session---titles");
+    assert!(!has(&rt, "title-bar") && has(&rt, "attention"));
+    assert!(y(&rt, "back") < 40.0);
+}
+
+#[test]
+fn going_back_leads_to_the_list_from_a_session_and_from_the_settings() {
+    let mut rt = phone(demo::app());
+    click(&mut rt, "session---titles");
+    rt.state.go_back();
+    rt.invalidate();
+    rt.frame(0.02);
+    assert!(has(&rt, "sidebar"));
+    click(&mut rt, "settings");
+    assert!(has(&rt, "close-settings"));
+    click(&mut rt, "close-settings");
+    assert!(has(&rt, "sidebar") && rt.state.current.is_some());
+}
+
+/// Everything `view` shows is on the screen of a phone.
+fn fits(view: fn(&App, &mut rune::Cx<App>) -> rune::El) {
+    let mut rt = Runtime::new(demo::app(), view, (393.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    for e in rt.elements() {
+        assert!(
+            e.rect[0] >= 0.0 && e.rect[0] + e.rect[2] <= 393.5,
+            "{:?} {:?}",
+            e.key,
+            e.rect
+        );
+    }
+}
+
+const WORDS: &str = "<output-file>/tmp/some/long/path/without/a/place/to/break/0f0e/tasks.output</output-file> and more words than fit on one line of it";
+
+#[test]
+fn a_long_message_stays_on_a_phones_screen() {
+    fits(|app, cx| {
+        let ui = app.ui(cx.window_size().0);
+        components::transcript_row(&ui, components::bubble(&ui, WORDS, Vec::new(), false))
+    });
+}
+
+#[test]
+fn passing_words_stay_on_a_phones_screen() {
+    fits(|app, cx| {
+        let ui = app.ui(cx.window_size().0);
+        let screen = components::screen(&ui, [0.0; 4]);
+        screen
+            .child(components::banner(&ui, WORDS))
+            .child(components::toast(&ui, WORDS, true, 34.0))
+    });
 }
