@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use rune::{ClipboardContent, Tx};
 
-use super::chats::{COMPOSER, ChatMsg};
+use super::chats::COMPOSER;
 use super::{App, Msg};
 use crate::chat::info::{Command, slash_word};
 use crate::conversation::Attachment;
@@ -165,10 +165,12 @@ impl App {
         self.add(paths.iter().cloned().map(Source::File).collect());
     }
 
-    /// Makes these ready off the window's thread: `ChatMsg::Added` brings them back.
+    /// Makes these ready off the window's thread: `Msg::Added` brings them back.
     fn add(&mut self, sources: Vec<Source>) {
-        let Some(at) = self.current.clone() else {
-            return;
+        let at = self.current.clone();
+        let place = match &at {
+            Some(at) => at.place.clone(),
+            None => self.start.place.clone(),
         };
         let (link, api) = (self.link.clone(), self.link.api.clone());
         std::thread::spawn(move || {
@@ -193,7 +195,7 @@ impl App {
                     continue;
                 }
                 let there = match &api {
-                    Some(api) => api.place_file(at.place.machine.as_ref(), &path),
+                    Some(api) => api.place_file(place.machine.as_ref(), &path),
                     None => Ok(path.to_string_lossy().into_owned()),
                 };
                 match there {
@@ -203,15 +205,20 @@ impl App {
                         .push(format!("Can't add {}: {e:#}", path.display())),
                 }
             }
-            link.post(Msg::Chat(at, ChatMsg::Added(added)));
+            link.post(Msg::Added(at, added));
         });
     }
 
-    pub(super) fn added(&mut self, at: &SessionRef, added: Added) {
-        let draft = if self.current.as_ref() == Some(at) {
-            &mut self.chats.draft
-        } else {
-            self.chats.drafts.entry(at.clone()).or_default()
+    /// `at` is `None` for the session to be.
+    pub(super) fn added(&mut self, at: Option<SessionRef>, added: Added) {
+        match &at {
+            Some(at) => self.say_failed(at, &added.failed),
+            None => self.start.trouble = added.failed.join("\n"),
+        }
+        let draft = match at {
+            at if at == self.current => &mut self.chats.draft,
+            Some(at) => self.chats.drafts.entry(at).or_default(),
+            None => self.chats.new_draft.get_or_insert_default(),
         };
         draft.images.extend(added.images);
         draft.files.extend(added.files);

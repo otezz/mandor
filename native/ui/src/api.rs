@@ -39,6 +39,8 @@ const READ_COMMANDS: &[&str] = &[
     "chat_location",
     "running_ptys",
     "pending_approvals",
+    "list_sessions",
+    "browse_dir",
 ];
 
 pub struct Event {

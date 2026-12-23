@@ -43,3 +43,8 @@ pub fn search_field<S: 'static>(
             }),
     )
 }
+
+/// Keeps a search field at the end of a heading small.
+pub fn field_end(field: El) -> El {
+    row().w(200.0).child(field)
+}

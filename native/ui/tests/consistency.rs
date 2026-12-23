@@ -23,12 +23,19 @@ fn sources(dir: &str) -> Vec<(PathBuf, String)> {
     found
 }
 
+/// `text(` is used in ` text(`, not in `age_text(`.
+fn uses(code: &str, what: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    code.match_indices(what)
+        .any(|(at, _)| !what.starts_with(word) || !code[..at].chars().next_back().is_some_and(word))
+}
+
 fn refuse(dir: &str, banned: &[&str], instead: &str) {
     let mut wrong = Vec::new();
     for (path, code) in sources(dir) {
         for (n, line) in code.lines().enumerate() {
             let code = line.split("//").next().unwrap();
-            for what in banned.iter().filter(|b| code.contains(**b)) {
+            for what in banned.iter().filter(|b| uses(code, b)) {
                 wrong.push(format!("{}:{}: {what}", path.display(), n + 1));
             }
         }

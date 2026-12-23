@@ -291,3 +291,13 @@ fn claudes_own_bookkeeping_is_not_shown() {
     assert_eq!(outline(&m), ["* Conversation compacted"]);
     assert_eq!(m.activity(), "Compacting");
 }
+
+#[test]
+fn settings_name_the_model_and_effort() {
+    let mut m = ChatModel::new("", 0);
+    m.apply_events(&[json!({"seq": 1, "type": "control_response", "response": {
+        "subtype": "success", "request_id": "r",
+        "response": {"applied": {"model": "claude-haiku-5-5", "effort": "medium"}}}})]);
+    assert_eq!(m.info.model_label(), "Haiku 5.5");
+    assert_eq!(m.info.effort, "medium");
+}

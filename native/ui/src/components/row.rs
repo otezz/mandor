@@ -152,3 +152,28 @@ pub fn empty_line(ui: &Ui, why: &str) -> El {
         .py(space::S3)
         .child(text(why).font(ui.body()).color(ui.c.faint))
 }
+
+/// An earlier session that can be continued: its title, where it was and how long ago.
+pub fn earlier_row(ui: &Ui, title: &str, place: &str, age: &str) -> El {
+    let word = |words: &str| text(words).font(ui.small()).color(ui.c.faint);
+    row()
+        .w_full()
+        .min_h(ui.pick(32.0, 46.0))
+        .px(space::S2)
+        .gap(space::S3)
+        .center_y()
+        .radius(radius::SMALL)
+        .hover_fill(ui.c.raised)
+        .role("button")
+        .label(title)
+        .child(
+            text(title)
+                .font(ui.body())
+                .color(ui.c.text)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate_fade(),
+        )
+        .child(word(place).max_w(ui.pick(260.0, 120.0)).truncate())
+        .child(row().min_w(26.0).justify_end().child(word(age)))
+}

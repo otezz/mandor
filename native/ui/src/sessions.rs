@@ -13,6 +13,12 @@ pub struct Group {
     pub id: String,
     pub name: String,
     pub collapsed: bool,
+    /// Sessions started in this folder join the group.
+    pub dir: Option<String>,
+    pub name_prefix: Option<String>,
+    pub worktree: bool,
+    /// `""` is claude's own default, `None` the default setting.
+    pub model: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -296,6 +302,16 @@ pub fn tile_for(s: &Session, list: &SessionList) -> Tile {
     session_tile(s, list, &tile_colors(&list.groups))
 }
 
+pub fn group_tile(g: &Group, list: &SessionList) -> Tile {
+    Tile {
+        letter: letter(&g.name),
+        color: tile_colors(&list.groups)
+            .get(g.id.as_str())
+            .copied()
+            .unwrap_or(0),
+    }
+}
+
 /// How long ago, as short as it gets: "now", "5m", "7h", "3d", "6w".
 pub fn age_text(at_ms: Option<u64>, now_ms: u64) -> String {
     let Some(at) = at_ms else {
@@ -498,6 +514,7 @@ mod tests {
             id: id.into(),
             name: id.into(),
             collapsed: false,
+            ..Group::default()
         }
     }
 

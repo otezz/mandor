@@ -4,7 +4,7 @@
 //! MANDOR_READONLY=1 (never write), MANDOR_THEME (over the saved one).
 
 use mandor_ui::api::{Api, token_from_env};
-use mandor_ui::app::App;
+use mandor_ui::app::{App, Menu};
 use mandor_ui::{demo, gallery, style, views};
 use rune::{AppSpec, Cx, El, Titlebar};
 
@@ -21,6 +21,15 @@ const SCENES: &[Scene] = &[
         replace(a, demo::app());
         a.open(demo::here("config"));
     }),
+    ("new", |a| replace(a, demo::new_session())),
+    ("new-options", |a| {
+        replace(a, demo::new_session());
+        a.menu = Some(Menu::Options);
+    }),
+    ("folders", |a| {
+        replace(a, demo::new_session());
+        a.start.folder = Some(demo::folder());
+    }),
     ("question", |a| replace(a, demo::question())),
     ("plan", |a| replace(a, demo::plan())),
     ("unfolded", |a| {
@@ -34,6 +43,10 @@ const SCENES: &[Scene] = &[
     ("gallery", |a| {
         replace(a, demo::app());
         a.gallery = Some(gallery::view);
+    }),
+    ("gallery-dialogs", |a| {
+        replace(a, demo::new_session());
+        a.gallery = Some(gallery::dialogs);
     }),
     ("gallery-chat", |a| {
         replace(a, demo::app());

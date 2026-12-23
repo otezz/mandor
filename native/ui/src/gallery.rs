@@ -5,7 +5,9 @@ use rune::{Cx, El, col, row, text};
 
 use crate::app::App;
 use crate::chat::diff::diff;
-use crate::components::icons::{ALL, EYE, GEAR, LAPTOP, PANEL, PEN, PICTURE, TERMINAL, icon};
+use crate::components::icons::{
+    ALL, EYE, GEAR, LAPTOP, PANEL, PEN, PICTURE, TERMINAL, icon, quiet_icon,
+};
 use crate::components::*;
 use crate::sessions::{GroupRow, Place, RowState, SessionRef, SessionRow, TILE_COLORS, Tile};
 use crate::style::{SIDEBAR_W, Ui, space};
@@ -281,8 +283,13 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
     };
     let foot = |stop, enabled| {
         box_foot(ui)
-            .child(picker(ui, "Permissions", "Ask", false))
-            .child(picker(ui, "Model", "Opus 5.6", true))
+            .child(picker_row(
+                ui,
+                [
+                    picker_with(ui, Some(quiet_icon(ui, &PEN)), "Permissions", "Ask", false),
+                    picker(ui, "Model", "Opus 5.6", true),
+                ],
+            ))
             .child(spacer())
             .child(send_button(ui, stop, enabled))
     };
@@ -391,4 +398,74 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
     screen(ui)
         .fill(ui.c.surface)
         .child(panes([talk, boxes]).padding(space::S5).gap(space::S6))
+}
+
+/// Dialogs, and what is used in them.
+pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
+    let ui = &app.ui(cx.window_size().0);
+    focus_ring(ui, cx);
+    let column = || col().w(400.0).gap(space::S5);
+    let field = |key, name: &str| {
+        text_field(
+            ui,
+            key,
+            name,
+            "What goes here",
+            &app.start.name,
+            App::start_name,
+            |_: &mut App, _| {},
+        )
+    };
+    let parts = column()
+        .child(part(ui, "Text field", field("gallery-name", "Name")))
+        .child(part(
+            ui,
+            "In a menu",
+            menu_part(field("gallery-in-menu", "")),
+        ))
+        .child(part(
+            ui,
+            "On or off",
+            col()
+                .child(check_row(ui, "Worktree", "Work in a copy", true))
+                .child(check_row(ui, "Remote control", "", false)),
+        ))
+        .child(part(
+            ui,
+            "A list with a search",
+            listing(
+                ui,
+                "Continue an earlier session",
+                field_end(search_field(
+                    ui,
+                    "gallery-earlier",
+                    "Search",
+                    &app.start.query,
+                    App::start_query,
+                )),
+                [earlier_row(ui, "Load the sidebar", "~/code/lumen", "26h")],
+            ),
+        ));
+    let page = col().w(400.0).h(300.0).child(start_page(
+        ui,
+        "What should Claude work on?",
+        "It starts in ~/code/lumen",
+        [],
+    ));
+    let open = dialog(
+        ui,
+        "Choose a folder",
+        [
+            dialog_text(ui, "~/code"),
+            dialog_list(ui, "gallery-list", [folder_row(ui, "lumen")]),
+        ],
+        [button(ui, "Cancel", false), button(ui, "Use it", true)],
+        |_: &mut App| {},
+    );
+    let beside = col().w(520.0).h(560.0).child(open);
+    screen(ui).child(
+        panes([parts, column().child(page), beside])
+            .padding(space::S5)
+            .gap(space::S6),
+    )
 }

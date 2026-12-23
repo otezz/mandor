@@ -72,8 +72,23 @@ pub fn box_foot(ui: &Ui) -> El {
         .center_y()
 }
 
+/// Several `picker`s; in the narrow layout they take as many lines as they need.
+pub fn picker_row(ui: &Ui, pickers: impl IntoIterator<Item = El>) -> El {
+    let line = row().min_w(0.0).gap(2.0).children(pickers);
+    if ui.narrow {
+        line.w_full().px(space::S2).flex_wrap()
+    } else {
+        line.shrink()
+    }
+}
+
 /// Shows a choice, and opens the menu to change it.
 pub fn picker(ui: &Ui, what: &str, value: &str, open: bool) -> El {
+    picker_with(ui, None, what, value, open)
+}
+
+/// A `picker` with something before its words, to tell it from others.
+pub fn picker_with(ui: &Ui, lead: Option<El>, what: &str, value: &str, open: bool) -> El {
     let button = row()
         .h(ui.pick(30.0, 40.0))
         .px(space::S2)
@@ -88,6 +103,7 @@ pub fn picker(ui: &Ui, what: &str, value: &str, open: bool) -> El {
         .label(format!("{what}: {value}"))
         .help(what)
         .expanded(open)
+        .children(lead)
         .child(
             text(value)
                 .font(ui.body())
@@ -474,6 +490,15 @@ pub fn menu<S: 'static>(
         menu = menu.child(row().px(space::S2).pt(6.0).pb(2.0).child(heading));
     }
     menu.children(items)
+}
+
+/// Something other than a choice in a `menu`.
+pub fn menu_part(content: El) -> El {
+    col()
+        .w_full()
+        .min_w(280.0)
+        .padding(space::S2)
+        .child(content)
 }
 
 /// One choice in a `menu`.

@@ -7,7 +7,7 @@ use rune::Tx;
 use rune::edit::TextEdit;
 use serde_json::{Value, json};
 
-use super::compose::{Added, Suggest};
+use super::compose::Suggest;
 use super::{App, Link, Msg};
 use crate::api::Api;
 use crate::chat::{AskKind, ChatModel, Signal};
@@ -29,6 +29,8 @@ pub struct Chats {
     recent: Vec<SessionRef>,
     pub draft: Draft,
     pub(super) drafts: HashMap<SessionRef, Draft>,
+    /// What was written for a session that isn't started.
+    pub(super) new_draft: Option<Draft>,
     /// A queued message being taken back to edit, with its pictures.
     editing: Option<(String, Vec<Attachment>)>,
     /// How far back in the sent messages the box is.
@@ -51,6 +53,12 @@ pub enum Menu {
     Mode,
     Model,
     Effort,
+    /// Those of the new session page.
+    Place,
+    Folder,
+    Group,
+    NewModel,
+    Options,
 }
 
 impl Menu {
@@ -60,6 +68,11 @@ impl Menu {
             Self::Mode => "pick-mode",
             Self::Model => "pick-model",
             Self::Effort => "pick-effort",
+            Self::Place => "pick-place",
+            Self::Folder => "pick-folder",
+            Self::Group => "pick-group",
+            Self::NewModel => "pick-new-model",
+            Self::Options => "pick-options",
         }
     }
 }
@@ -73,8 +86,6 @@ pub enum ChatMsg {
     Failed(String),
     /// A message that didn't go out goes back into the box.
     NotSent(Draft, String),
-    /// Pictures and files the user added to the message.
-    Added(Added),
     /// A queued message's pictures, before it is taken back.
     Editing(String, Vec<Attachment>),
 }
@@ -103,7 +114,7 @@ fn read(api: &Api, at: &SessionRef, cwd: &str, now_ms: u64) -> Result<Loaded> {
     })
 }
 
-fn attachments(images: &[Attachment]) -> Vec<Value> {
+pub(super) fn attachments(images: &[Attachment]) -> Vec<Value> {
     let image = |i: &Attachment| {
         json!({
             "media_type": i.media_type,
@@ -120,7 +131,7 @@ impl Link {
     }
 
     /// Runs `work` off the window's thread.
-    fn work(&self, work: impl FnOnce(&Link, &Api) + Send + 'static) {
+    pub(super) fn work(&self, work: impl FnOnce(&Link, &Api) + Send + 'static) {
         let Some(api) = self.api.clone() else { return };
         let link = self.clone();
         std::thread::spawn(move || work(&link, &api));
@@ -158,7 +169,7 @@ impl App {
 
     /// Puts this in the message box, which keeps the keyboard if it had it, and returns what
     /// was in there.
-    fn put_draft(&mut self, mut draft: Draft) -> Draft {
+    pub(super) fn put_draft(&mut self, mut draft: Draft) -> Draft {
         draft.text.focused = self.chats.draft.text.focused;
         std::mem::replace(&mut self.chats.draft, draft)
     }
@@ -167,13 +178,16 @@ impl App {
         self.menu = None;
         self.chats.recalled = 0;
         let old = self.put_draft(Draft::default());
-        if let Some(from) = from.filter(|_| !old.is_empty()) {
-            self.chats.drafts.insert(from, old);
+        match from {
+            _ if old.is_empty() => {}
+            Some(from) => drop(self.chats.drafts.insert(from, old)),
+            None => self.chats.new_draft = Some(old),
         }
-        if let Some(at) = &self.current {
-            let kept = self.chats.drafts.remove(at).unwrap_or_default();
-            self.put_draft(kept);
-        }
+        let kept = match &self.current {
+            Some(at) => self.chats.drafts.remove(at),
+            None => self.chats.new_draft.take(),
+        };
+        self.put_draft(kept.unwrap_or_default());
     }
 
     pub(super) fn show_chat(&mut self) {
@@ -345,10 +359,8 @@ impl App {
         let now = self.now_ms();
         let on_screen = self.on_screen(&at);
         let Some(c) = self.chats.open.get_mut(&at) else {
-            match msg {
-                ChatMsg::NotSent(draft, _) => drop(self.chats.drafts.insert(at, draft)),
-                ChatMsg::Added(added) => self.added(&at, added),
-                _ => {}
+            if let ChatMsg::NotSent(draft, _) = msg {
+                self.chats.drafts.insert(at, draft);
             }
             return false;
         };
@@ -381,13 +393,6 @@ impl App {
                     self.chats.drafts.insert(at, draft);
                 }
             }
-            ChatMsg::Added(added) => {
-                c.model.now_ms = now;
-                for why in &added.failed {
-                    c.model.say(why, true);
-                }
-                self.added(&at, added);
-            }
             ChatMsg::Editing(uuid, images) => {
                 self.chats.editing = Some((uuid.clone(), images));
                 let request = json!({ "subtype": "cancel_async_message", "message_uuid": uuid });
@@ -395,6 +400,16 @@ impl App {
             }
         }
         on_screen
+    }
+
+    pub(super) fn say_failed(&mut self, at: &SessionRef, whys: &[String]) {
+        let now = self.now_ms();
+        if let Some(c) = self.chats.open.get_mut(at) {
+            c.model.now_ms = now;
+            for why in whys {
+                c.model.say(why, true);
+            }
+        }
     }
 
     fn control(&self, at: &SessionRef, request: Value) {
@@ -613,7 +628,7 @@ impl App {
             Some(Menu::Mode) => self.set_mode(value),
             Some(Menu::Model) => self.set_model(value),
             Some(Menu::Effort) => self.set_effort(value),
-            None => {}
+            _ => {}
         }
     }
 

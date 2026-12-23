@@ -176,10 +176,10 @@ fn create(app: &AppHandle, profile: Option<&str>, o: NewSession) -> Result<Sessi
     let worktree = o
         .worktree
         .unwrap_or_else(|| group_extra.is_some_and(|x| extra_flag(x, "worktree")));
-    let model = non_empty(o.model).or_else(|| {
-        group_extra
-            .map(|x| extra_str(x, "model").to_string())
-            .filter(|m| !m.is_empty())
+    let model = non_empty(match o.model {
+        // An empty one asks for claude's own default, over the group's.
+        Some(m) => Some(m),
+        None => group_extra.map(|x| extra_str(x, "model").to_string()),
     });
     let remote = o.remote_control.unwrap_or(snap.settings.remote_by_default);
     let group_id = group.map(|g| g.id.clone());

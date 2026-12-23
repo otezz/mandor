@@ -100,6 +100,7 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 
 - `cwd` must be an existing folder on the Mandor machine (`browse_dir` lists folders).
 - `groupId` defaults to the group whose folder holds `cwd`. A group's name prefix, worktree and model settings apply as in the window.
+- `model`: `""` asks for claude's own default, also in a group that has a model.
 - `kind`: `chat` or `terminal`; defaults to the "chat by default" setting.
 - `prompt`: the first message.
 - `yolo`: skip all permission prompts.

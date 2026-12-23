@@ -7,6 +7,7 @@ pub mod icons;
 mod button;
 mod chat;
 mod composer;
+mod dialog;
 mod field;
 mod layout;
 mod row;
@@ -21,13 +22,14 @@ pub use chat::{
 pub use composer::{
     above_box, ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row, box_foot,
     button, choice, choice_list, divider, dock, drop_note, file_chip, jump_button, link_button,
-    menu, menu_item, message_box, message_field, path_line, picker, remove_button, send_button,
-    spacer, suggestion, suggestion_list,
+    menu, menu_item, menu_part, message_box, message_field, path_line, picker, picker_row,
+    picker_with, remove_button, send_button, spacer, suggestion, suggestion_list,
 };
-pub use field::search_field;
+pub use dialog::{check_row, dialog, dialog_list, dialog_text, folder_row, text_field};
+pub use field::{field_end, search_field};
 pub use layout::{
-    focus_ring, footer_bar, header_bar, main_panel, nav_list, note, panes, row_list, screen,
-    sidebar_panel, tab_bar, title, title_bar,
+    focus_ring, footer_bar, header_bar, listing, main_panel, nav_list, note, panes, row_list,
+    screen, sidebar_panel, start_page, tab_bar, title, title_bar,
 };
-pub use row::{empty_line, group_header, label_header, place_header, session_row};
+pub use row::{earlier_row, empty_line, group_header, label_header, place_header, session_row};
 pub use status::{state_mark, tile, unseen_dot, usage, usage_ring, working_mark};

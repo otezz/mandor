@@ -12,6 +12,7 @@ pub mod demo;
 pub mod gallery;
 pub mod pictures;
 pub mod sessions;
+pub mod start;
 pub mod style;
 pub mod term;
 pub mod theme;

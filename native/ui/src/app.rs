@@ -2,6 +2,7 @@
 
 mod chats;
 mod compose;
+mod start;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -19,11 +20,14 @@ use crate::sessions::{
     Filter, GroupRow, Item, ListView, Machine, Place, ProfileList, Section, SessionRef, find,
     items, set_lists, set_machines,
 };
+use crate::start::Start;
 use crate::style::Ui;
 use crate::theme::{DEFAULT_THEME, Theme, builtin};
 
 pub use chats::{COMPOSER, Menu, TRANSCRIPT, short_path};
 use chats::{ChatMsg, Chats};
+use compose::Added;
+use start::StartMsg;
 
 /// Ages are in minutes.
 const AGE_TICK: Duration = Duration::from_secs(60);
@@ -36,6 +40,10 @@ pub enum Msg {
     Machines(Result<Value>),
     Store(Result<Value>),
     Chat(SessionRef, ChatMsg),
+    /// Pictures and files for a message.
+    Added(Option<SessionRef>, Added),
+    /// For the new session page, by its visit.
+    Start(u64, StartMsg),
 }
 
 /// Runs calls off the window's thread and brings their answers back to `App::poll`.
@@ -128,6 +136,7 @@ pub struct App {
     pub sidebar_open: bool,
     pub shown: Shown,
     pub chats: Chats,
+    pub start: Start,
     pub menu: Option<Menu>,
     /// Files are held over the conversation.
     pub dropping: bool,
@@ -168,6 +177,7 @@ impl App {
             sidebar_open: true,
             shown: Shown::List,
             chats: Chats::default(),
+            start: Start::default(),
             menu: None,
             dropping: false,
             pictures: None,
@@ -220,6 +230,9 @@ impl App {
                 self.load(None);
                 self.load_store();
                 self.load_machines();
+                if self.current.is_none() && self.start.cwd.is_empty() {
+                    self.set_start(Place::default(), None);
+                }
                 self.reconnect_chats();
                 self.report_viewing();
                 false
@@ -246,6 +259,11 @@ impl App {
                 true
             }
             Msg::Chat(at, msg) => self.chat_msg(at, msg),
+            Msg::Added(at, added) => {
+                self.added(at, added);
+                true
+            }
+            Msg::Start(visit, msg) => self.start_msg(visit, msg),
             Msg::Machines(Ok(list)) => self.set_machines(list),
             Msg::Store(Ok(store)) => self.apply_settings(&store["settings"]),
             // An older Mandor doesn't tell clients about its machines.
@@ -428,13 +446,6 @@ impl App {
         self.shown = Shown::Session;
         self.show_chat();
         self.see_current();
-        self.report_viewing();
-    }
-
-    pub fn show_new_session(&mut self) {
-        let from = self.current.take();
-        self.swap_draft(from);
-        self.shown = Shown::Session;
         self.report_viewing();
     }
 

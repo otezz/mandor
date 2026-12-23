@@ -1,6 +1,6 @@
 use rune::{ChromeInsets, Cx, El, ScrollSpec, col, el, row, text};
 
-use crate::style::{SIDEBAR_W, TITLEBAR_H, Ui, radius, space};
+use crate::style::{COLUMN_W, SIDEBAR_W, TITLEBAR_H, Ui, radius, space};
 
 /// Marks what the keyboard is on, the same way everywhere.
 pub fn focus_ring<S>(ui: &Ui, cx: &mut Cx<S>) {
@@ -149,6 +149,50 @@ fn scroller(key: &'static str) -> El {
 
 pub(super) fn hairline(ui: &Ui) -> El {
     el().w_full().h(1.0).fill(ui.c.line)
+}
+
+/// The empty panel of a session to be: a heading, then what follows in the reading column.
+pub fn start_page(ui: &Ui, heading: &str, detail: &str, more: impl IntoIterator<Item = El>) -> El {
+    let column = col()
+        .w_full()
+        .max_w(COLUMN_W)
+        .gap(space::S5)
+        .child(
+            col()
+                .w_full()
+                .items_center()
+                .gap(space::S1)
+                .child(text(heading).font(ui.heading()).color(ui.c.text))
+                .child(text(detail).font(ui.body()).color(ui.c.quiet)),
+        )
+        .children(more);
+    scroller("start-page").child(
+        col()
+            .w_full()
+            .items_center()
+            .px(ui.pick(space::S5, space::S4))
+            .pt(ui.pick(120.0, space::S6))
+            .pb(space::S5)
+            .child(column),
+    )
+}
+
+/// A list under a small heading, with something at the heading's end.
+pub fn listing(ui: &Ui, heading: &str, end: El, rows: impl IntoIterator<Item = El>) -> El {
+    col()
+        .w_full()
+        .gap(space::S1)
+        .child(
+            row()
+                .w_full()
+                .gap(space::S3)
+                .px(space::S2)
+                .center_y()
+                .justify_between()
+                .child(text(heading).font(ui.small_strong()).color(ui.c.quiet))
+                .child(end),
+        )
+        .children(rows)
 }
 
 /// A heading and a line under it, in the middle of an empty panel.

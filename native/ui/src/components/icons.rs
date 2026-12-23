@@ -2,6 +2,8 @@
 
 use rune::{Color, El, Icon, icon as draw};
 
+use crate::style::Ui;
+
 macro_rules! icons {
     ($($name:ident = $body:literal;)*) => {
         $(pub static $name: Icon = Icon {
@@ -48,6 +50,11 @@ icons! {
 
 pub fn icon(i: &'static Icon, color: Color) -> El {
     draw(i, 16.0).color(color)
+}
+
+/// A small one beside words of the same colour.
+pub fn quiet_icon(ui: &Ui, i: &'static Icon) -> El {
+    small_icon(i, ui.c.quiet)
 }
 
 pub fn small_icon(i: &'static Icon, color: Color) -> El {

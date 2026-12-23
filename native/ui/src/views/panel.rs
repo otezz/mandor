@@ -5,7 +5,7 @@ use crate::components::icons::BACK;
 use crate::components::{drop_note, header_bar, icon_button, main_panel, note, tile, title};
 use crate::sessions::{find, tile_for};
 use crate::style::Ui;
-use crate::views::chat;
+use crate::views::{chat, start};
 
 pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
     let mut head = header_bar(ui);
@@ -30,14 +30,13 @@ pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
                 chat::view(app, ui)
             }
         }
-        None => vec![note(
-            ui,
-            "What should Claude work on?",
-            "Starting a session from here isn't built yet.",
-        )],
+        None => {
+            head = head.child(title(ui, "", "New session"));
+            start::view(app, ui)
+        }
     };
     let panel = main_panel(ui, beside_sidebar).child(head).children(body);
-    if app.conversation().is_none() {
+    if open.is_some() && app.conversation().is_none() {
         return panel;
     }
     panel

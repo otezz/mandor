@@ -3,12 +3,14 @@
 mod chat;
 mod panel;
 mod sidebar;
+mod start;
 
-use rune::{Cx, El};
+use rune::{Cx, El, Tx};
 
 use crate::app::{App, Shown};
 use crate::components::icons::{PANEL, PEN};
 use crate::components::{focus_ring, icon_button, panes, screen, title_bar};
+use crate::sessions::Place;
 use crate::style::Ui;
 
 pub fn root(app: &App, cx: &mut Cx<App>) -> El {
@@ -27,6 +29,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         .child(panes(sidebar.into_iter().chain(panel)))
         .children(chat::suggestions(app, &ui))
         .children(chat::open_menu(app, &ui))
+        .children(start::overlays(app, &ui))
 }
 
 /// What stays in reach whether or not the sidebar is there.
@@ -41,7 +44,9 @@ fn window_buttons(app: &App, ui: &Ui) -> Vec<El> {
         .on_press(|a: &mut App| a.sidebar_open = !a.sidebar_open);
     let new = icon_button(ui, &PEN, "New session")
         .key("title-new-session")
-        .on_press(|a: &mut App| a.show_new_session());
+        .on_press(|a: &mut App, tx: &mut Tx| {
+            a.new_session(Place::default(), None, tx);
+        });
     [Some(toggle), (!open).then_some(new)]
         .into_iter()
         .flatten()

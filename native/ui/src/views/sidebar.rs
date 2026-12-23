@@ -6,7 +6,7 @@ use crate::components::{
     empty_line, footer_bar, group_header, icon_button, label_header, nav_button, nav_list,
     place_header, row_list, search_field, session_row, sidebar_panel, tab, tab_bar,
 };
-use crate::sessions::{Filter, Item, SessionRef, active_count, needs_you};
+use crate::sessions::{Filter, Item, Place, SessionRef, active_count, needs_you};
 use crate::style::Ui;
 
 pub fn view(app: &App, ui: &Ui) -> El {
@@ -23,7 +23,7 @@ fn nav(app: &App, ui: &Ui) -> El {
         .child(
             nav_button(ui, &PEN, "New session")
                 .key("new-session")
-                .on_press(|a: &mut App| a.show_new_session()),
+                .on_press(|a: &mut App, tx: &mut Tx| a.new_session(Place::default(), None, tx)),
         )
         .child(search_field(
             ui,

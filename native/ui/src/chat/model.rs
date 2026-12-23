@@ -719,7 +719,9 @@ impl ChatModel {
         if body["mcpServers"].is_array() {
             self.info.set_servers(&body["mcpServers"]);
         }
-        if let Some(model) = body["model"].as_str() {
+        // The settings name the model before the first turn does.
+        let model = body["model"].as_str().or(body["applied"]["model"].as_str());
+        if let Some(model) = model {
             self.info.set_model(model);
         }
         if let Some(effort) = body["applied"]["effort"].as_str() {

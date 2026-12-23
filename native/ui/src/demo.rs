@@ -2,10 +2,11 @@
 
 use serde_json::{Value, json};
 
-use crate::app::App;
+use crate::app::{App, Shown};
 use crate::chat::ChatModel;
 use crate::conversation::{Conversation, Location};
 use crate::sessions::{Group, Heading, Place, Section, Session, SessionList, SessionRef};
+use crate::start::{Earlier, Folder};
 
 const NOW: u64 = 1_800_000_000_000;
 const MINUTE: u64 = 60_000;
@@ -35,6 +36,7 @@ fn groups(names: &[&str]) -> Vec<Group> {
         id: (*name).into(),
         name: (*name).into(),
         collapsed: false,
+        ..Group::default()
     };
     names.iter().map(group).collect()
 }
@@ -158,6 +160,38 @@ pub fn long(times: usize) -> App {
         .flatten()
         .collect();
     app.put_conversation(here("stream"), conversation("stream", &events));
+    app
+}
+
+pub fn folder() -> Folder {
+    let entry = |name: &str| json!({ "name": name, "path": format!("/home/me/code/{name}") });
+    let entries = ["harbor", "lumen", "quill"].map(entry);
+    let folder = json!({ "path": "/home/me/code", "parent": "/home/me", "entries": entries });
+    serde_json::from_value(folder).unwrap()
+}
+
+/// The page a new session starts from.
+pub fn new_session() -> App {
+    let mut app = app();
+    app.current = None;
+    app.shown = Shown::Session;
+    let earlier = |id: &str, name: &str, hours: u64| Earlier {
+        id: id.into(),
+        cwd: "/home/me/code/lumen".into(),
+        name: name.into(),
+        mtime: NOW / 1000 - hours * 3600,
+        ..Earlier::default()
+    };
+    let list = app.sections[0].list.clone();
+    let start = &mut app.start;
+    let recent = ["/home/me/code/lumen", "/home/me/code/harbor"];
+    start.set_store(&json!({ "recentDirs": recent }), &list);
+    start.set_group(list.groups.first());
+    start.earlier = Some(vec![
+        earlier("e1", "Load the sidebar in one request", 26),
+        earlier("e2", "Why is the first paint slow?", 75),
+        earlier("e3", "Write the release notes", 200),
+    ]);
     app
 }
 

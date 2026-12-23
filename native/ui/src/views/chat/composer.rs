@@ -20,9 +20,7 @@ pub fn view(app: &App, ui: &Ui) -> El {
     if let Some(ask) = ask {
         inside = inside.child(asked(ui, c, ask)).child(divider(ui));
     }
-    if !draft.images.is_empty() || !draft.files.is_empty() {
-        inside = inside.child(attached(app, ui));
-    }
+    inside = inside.children(attached(app, ui));
     let hint = match ask.map(|a| &a.kind) {
         Some(AskKind::Questions(_)) => "Or write your own answer",
         Some(_) => "Or tell Claude what to do instead",
@@ -117,9 +115,11 @@ fn foot(app: &App, ui: &Ui, c: &Conversation) -> El {
     foot.child(spacer()).child(add).child(send)
 }
 
-fn attached(app: &App, ui: &Ui) -> El {
+/// The pictures and files that go along.
+pub fn attached(app: &App, ui: &Ui) -> Option<El> {
+    let draft = &app.chats.draft;
     let pictures = app.chats.draft_images();
-    let files = app.chats.draft.files.iter().enumerate().map(|(i, path)| {
+    let files = draft.files.iter().enumerate().map(|(i, path)| {
         let remove = remove_button(ui, "Remove file")
             .key(format!("remove-file-{i}"))
             .on_press(move |a: &mut App| a.remove_file(i));
@@ -132,7 +132,8 @@ fn attached(app: &App, ui: &Ui) -> El {
         let pixels = image.as_ref().map(rune::Image::pixels);
         attachment(ui, thumbnail(ui, pixels, &PICTURE), remove)
     });
-    attachment_row(pictures.chain(files))
+    let any = !draft.images.is_empty() || !draft.files.is_empty();
+    any.then(|| attachment_row(pictures.chain(files)))
 }
 
 fn asked(ui: &Ui, c: &Conversation, ask: &Ask) -> El {
@@ -249,6 +250,7 @@ pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
             let one = |(v, l): &(String, String)| item(v, l, "", *v == info.effort);
             ("Effort", efforts.iter().map(one).collect())
         }
+        _ => return None,
     };
     let close = |a: &mut App| a.menu = None;
     Some(menu(
