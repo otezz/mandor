@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::f32::consts::FRAC_PI_2;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use rune::{
@@ -8,7 +9,8 @@ use rune::{
 };
 use rune_kit::{Case, Highlight, Markdown};
 
-use super::icons::{BRAIN, CHAT, CHEVRON_RIGHT, icon, small_icon};
+use super::button::icon_button;
+use super::icons::{BRAIN, CHAT, CHEVRON_RIGHT, COPY, icon, small_icon};
 use super::status::working_mark;
 use crate::chat::diff::{Diff, Op};
 use crate::find::ranges;
@@ -16,6 +18,9 @@ use crate::style::{COLUMN_W, Ui, radius, space};
 
 /// Nothing gets taller than this in a tool's row; it scrolls instead.
 const RESULT_H: f32 = 320.0;
+/// Has the text it is given copied.
+pub type Copier<S> = fn(&mut S, &str, &mut Tx);
+
 /// Laying out more lines than anyone reads would only cost time.
 const MOST_LINES: usize = 400;
 
@@ -175,8 +180,29 @@ pub fn picture_viewer<S: 'static>(ui: &Ui, picture: &Pixels, close: fn(&mut S)) 
         .on_press(close)
 }
 
-fn markdown<S: 'static>(source: &Arc<str>, streaming: bool) -> Markdown {
+/// Code with a button in its corner that copies all of it. With a mouse it shows when the
+/// pointer is over the code.
+fn copyable<S: 'static>(ui: &Ui, shown: El, code: &str, copy: Copier<S>) -> El {
+    let code: Rc<str> = code.into();
+    let button = icon_button(ui, &COPY, "Copy code")
+        .key("copy-code")
+        .pin(None, Some(space::S2), Some(space::S2), None)
+        .fill(ui.c.raised)
+        .border(1.0, ui.c.line)
+        .hover_fill(ui.c.control)
+        .group_opacity(ui.pick(0.0, 1.0), 1.0)
+        .on_press(move |s: &mut S, tx: &mut Tx| copy(s, &code, tx));
+    col().w_full().hover_group().child(shown).child(button)
+}
+
+fn markdown<S: 'static>(ui: &Ui, source: &Arc<str>, streaming: bool, copy: Copier<S>) -> Markdown {
+    let look = *ui;
     Markdown::from_shared(source.clone())
+        .code_frame(move |card, code| {
+            copyable(&look, card, code.source, copy).key(format!("code-{}", code.index))
+        })
+        // What the frame looks like, so that code that is done isn't drawn again and again.
+        .code_frame_key(format!("{look:?}"))
         .selectable(true)
         .streaming(streaming)
         .scroll_wide(true)
@@ -195,8 +221,9 @@ pub fn prose<S: 'static>(
     seek: Seek,
     pictures: impl Fn(&str) -> Option<Image> + 'static,
     open: fn(&mut S, &str),
+    copy: Copier<S>,
 ) -> El {
-    let prose = markdown::<S>(source, streaming)
+    let prose = markdown::<S>(ui, source, streaming, copy)
         .images(pictures)
         .image_frame(move |picture, frame| {
             let source = frame.src.to_owned();
@@ -207,8 +234,8 @@ pub fn prose<S: 'static>(
 }
 
 /// Markdown in a card or a panel, at the size of the text around it.
-pub fn small_prose<S: 'static>(ui: &Ui, source: &Arc<str>, seek: Seek) -> El {
-    let marked = seek.mark(ui, source, markdown::<S>(source, false));
+pub fn small_prose<S: 'static>(ui: &Ui, source: &Arc<str>, seek: Seek, copy: Copier<S>) -> El {
+    let marked = seek.mark(ui, source, markdown::<S>(ui, source, false, copy));
     col().w_full().child(marked.render(&ui.small_prose()))
 }
 
@@ -353,14 +380,17 @@ pub fn tool_row(ui: &Ui, t: &ToolLine) -> El {
     }
 }
 
-fn block(ui: &Ui, inside: El) -> El {
-    let frame = col()
+fn framed(ui: &Ui, inside: El) -> El {
+    col()
         .w_full()
         .max_h(RESULT_H)
         .radius(radius::CARD)
         .fill(ui.code_fill())
         .clip_rounded(radius::CARD)
-        .child(inside);
+        .child(inside.min_h(0.0).shrink())
+}
+
+fn block(frame: El) -> El {
     col().w_full().pt(space::S1).pb(space::S2).child(frame)
 }
 
@@ -372,12 +402,13 @@ fn too_long(ui: &Ui, left: usize) -> El {
 }
 
 /// Code, a command or what a tool printed, as it is.
-pub fn code_block(ui: &Ui, code: &str) -> El {
+pub fn code_block<S: 'static>(ui: &Ui, code: &str, copy: Copier<S>) -> El {
     let code = code.trim_end();
     let end = code.match_indices('\n').nth(MOST_LINES - 1);
     let shown = end.map_or(code, |(i, _)| &code[..i]);
     let mut inside = col().key("code").w_full().py(space::S3).scroll_xy().child(
         text(shown)
+            .key("lines")
             .font(ui.code())
             .color(ui.c.text)
             .nowrap()
@@ -388,7 +419,7 @@ pub fn code_block(ui: &Ui, code: &str) -> El {
     if left > 0 {
         inside = inside.child(too_long(ui, left));
     }
-    block(ui, inside)
+    block(copyable(ui, framed(ui, inside), code, copy))
 }
 
 /// The lines a change took out and put in.
@@ -425,7 +456,7 @@ pub fn diff_block(ui: &Ui, diff: &Diff) -> El {
     if diff.lines.len() > MOST_LINES {
         lines = lines.child(too_long(ui, diff.lines.len() - MOST_LINES));
     }
-    block(
+    block(framed(
         ui,
         col()
             .key("diff")
@@ -433,7 +464,7 @@ pub fn diff_block(ui: &Ui, diff: &Diff) -> El {
             .py(space::S2)
             .scroll_xy()
             .child(lines),
-    )
+    ))
 }
 
 /// A message from another session; `body` when it is unfolded.
@@ -549,4 +580,36 @@ pub fn todo_list<'a>(ui: &Ui, todos: impl IntoIterator<Item = (&'a str, &'a str)
 /// Takes no room.
 pub fn nothing() -> El {
     el()
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Cx, Env, Runtime, WheelEvent};
+
+    use super::*;
+    use crate::theme::{DEFAULT_THEME, builtin};
+
+    #[test]
+    fn long_code_scrolls_under_its_button() {
+        fn view(_: &(), _: &mut Cx<()>) -> El {
+            let ui = Ui::new(&builtin()[DEFAULT_THEME], 800.0);
+            let code = "a line\n".repeat(100);
+            col()
+                .w_full()
+                .child(code_block::<()>(&ui, &code, |_, _, _| {}))
+                .child(el().key("after").size(10.0, 10.0))
+        }
+        let mut rt = Runtime::new((), view, (800.0, 600.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let after = rt.find("after").unwrap().1;
+        assert!(after > RESULT_H && after < RESULT_H + 40.0, "{after}");
+        let before = rt.find("lines").unwrap().1;
+        rt.pointer_move(200.0, 150.0);
+        rt.wheel_event(WheelEvent::new(0.0, -200.0).at(200.0, 150.0));
+        for i in 1..30 {
+            rt.frame(f64::from(i) * 0.02);
+        }
+        let now = rt.find("lines").unwrap().1;
+        assert!(now < before - 100.0, "{before} {now}");
+    }
 }

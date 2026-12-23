@@ -23,11 +23,11 @@ pub use chat::{
     transcript_row, under_reply,
 };
 pub use composer::{
-    above_box, ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row, box_foot,
-    button, choice, choice_list, divider, dock, drop_note, file_chip, jump_button, link_button,
-    menu, menu_at, menu_danger, menu_divider, menu_item, menu_off, menu_part, message_box,
-    message_field, path_line, picker, picker_row, picker_with, remove_button, resting_field,
-    send_button, spacer, suggestion, suggestion_list,
+    BoxFor, above_box, ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row,
+    box_foot, button, choice, choice_list, divider, dock, drop_note, file_chip, jump_button,
+    link_button, menu, menu_at, menu_danger, menu_divider, menu_item, menu_off, menu_part,
+    message_box, message_field, path_line, picker, picker_row, picker_with, remove_button,
+    resting_field, send_button, shell_mark, spacer, suggestion, suggestion_list,
 };
 pub use dialog::{
     asking_dialog, check_row, dialog, dialog_list, dialog_text, end_buttons, field_pair,

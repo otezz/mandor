@@ -311,6 +311,12 @@ pub struct Draft {
 }
 
 impl Draft {
+    /// The command after a `!`, for the shell instead of claude.
+    pub fn shell_command(&self) -> Option<&str> {
+        let text = self.text.text.trim_start();
+        text.strip_prefix('!').map(str::trim)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.text.text.trim().is_empty() && self.images.is_empty() && self.files.is_empty()
     }

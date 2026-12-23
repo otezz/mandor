@@ -343,6 +343,11 @@ impl App {
         changed
     }
 
+    pub fn copy(&mut self, text: &str, tx: &mut Tx) {
+        tx.copy(text);
+        self.say("Copied".into());
+    }
+
     /// Shows a passing word.
     fn say(&mut self, words: String) {
         self.said = Some((words, None));

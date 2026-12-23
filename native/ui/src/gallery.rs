@@ -295,12 +295,18 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
         tool(&TERMINAL, "Bash", "cargo test", None, Some("Failed"), None),
         tool(&PEN, "Edit", "src/lib.rs", Some((2, 1)), None, Some(true)),
         diff_block(ui, &change),
-        code_block(ui, "What a tool printed\n  as it is"),
+        code_block(ui, "What a tool printed\n  as it is", App::copy),
         todo_list(ui, [("Done", "The first thing"), ("Now", "The second")]),
     ];
     let peer = |open: bool| {
-        let body =
-            open.then(|| small_prose::<App>(ui, &"All of the message.".into(), Seek::default()));
+        let body = open.then(|| {
+            small_prose::<App>(
+                ui,
+                &"All of the message.".into(),
+                Seek::default(),
+                App::copy,
+            )
+        });
         peer_card(ui, peer_head(ui, "api", "How it starts", open), body)
     };
     let waits = bubble_foot(ui, "Waits for this turn").child(link_button(ui, "Edit"));
@@ -323,6 +329,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 Seek::default(),
                 |_| None,
                 App::view_picture,
+                App::copy,
             ),
         ))
         .child(one(
@@ -357,6 +364,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
         message_field(
             ui,
             "gallery-message",
+            BoxFor::Message,
             hint,
             &app.chats.draft.text,
             App::draft_text,
@@ -402,7 +410,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
             "Message box",
             dock(ui)
                 .child(
-                    message_box(ui, "box", false, false)
+                    message_box(ui, "box", false, BoxFor::Message)
                         .child(attachment_row([
                             taken,
                             file_chip(ui, "/tmp/notes.txt", remove_button(ui, "Remove file")),
@@ -414,10 +422,16 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
         ))
         .child(one(
             "Asking",
-            message_box(ui, "box-asking", false, true)
+            message_box(ui, "box-asking", false, BoxFor::Answer)
                 .child(ask)
                 .child(divider(ui))
                 .child(foot(true, true)),
+        ))
+        .child(one(
+            "A shell command",
+            message_box(ui, "box-shell", true, BoxFor::Shell)
+                .child(resting_field(ui, "", "!git status"))
+                .child(box_foot(ui).child(shell_mark(ui)).child(spacer())),
         ))
         .child(one("Jump to the latest, and files held over", {
             let floating = dock(ui).child(above_box(ui, jump_button(ui)));
@@ -480,6 +494,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                     seek,
                     |_| None,
                     App::view_picture,
+                    App::copy,
                 ),
             ])
         }))

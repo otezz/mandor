@@ -54,6 +54,41 @@ fn a_draft_stays_with_its_session() {
 }
 
 #[test]
+fn a_command_for_the_shell_is_marked() {
+    let mut rt = window(demo::app());
+    assert!(rt.find("shell").is_none() && rt.find("pick-mode").is_some());
+    click(&mut rt, COMPOSER);
+    press(&mut rt, Key::Text("!".into()));
+    assert!(rt.find("shell").is_some() && rt.find("pick-mode").is_none());
+    press(&mut rt, Key::Text("ls".into()));
+    assert_eq!(rt.state.chats.draft.shell_command(), Some("ls"));
+    press(&mut rt, Key::Enter);
+    assert_eq!(typed(&rt), "!ls", "nothing is lost without a server");
+}
+
+#[test]
+fn an_answer_to_claude_is_no_command() {
+    let mut rt = window(demo::app());
+    rt.state.open(demo::here("titles"));
+    rt.frame(0.02);
+    rt.frame(0.02);
+    click(&mut rt, COMPOSER);
+    press(&mut rt, Key::Text("!no".into()));
+    assert!(rt.find("shell").is_none());
+}
+
+#[test]
+fn code_is_copied_with_its_button() {
+    let mut rt = window(demo::app());
+    let board = rune::clipboard::memory();
+    rt.use_clipboard(&board);
+    click(&mut rt, "copy-code");
+    let copied = board.text().expect("something was copied");
+    assert!(copied.starts_with("const QUIET_MS"), "{copied:?}");
+    assert_eq!(rt.state.said(), Some("Copied"));
+}
+
+#[test]
 fn up_goes_through_what_was_sent() {
     let mut rt = window(demo::app());
     click(&mut rt, COMPOSER);

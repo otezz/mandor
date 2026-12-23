@@ -1,7 +1,9 @@
 use rune::edit::TextEdit;
 use rune::{Align, Color, El, Icon, Side, Tx, auto_grow, col, el, row, text, text_input};
 
-use super::icons::{CHECK, CHEVRON_DOWN, CLOSE, DOWN, FILE, FOLDER, STOP, UP, icon, small_icon};
+use super::icons::{
+    CHECK, CHEVRON_DOWN, CLOSE, DOWN, FILE, FOLDER, STOP, TERMINAL, UP, icon, small_icon,
+};
 use super::layout::hairline;
 use crate::style::{COLUMN_W, Ui, radius, space};
 
@@ -15,12 +17,23 @@ pub fn dock(ui: &Ui) -> El {
         .items_center()
 }
 
-/// The message box itself; `asking` when claude waits for an answer.
-pub fn message_box(ui: &Ui, key: impl Into<String>, focused: bool, asking: bool) -> El {
-    let edge = match (asking, focused) {
-        (true, _) => ui.c.needs,
-        (false, true) => ui.c.text.alpha(0.3),
-        (false, false) => ui.c.line,
+/// What the message box is for right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxFor {
+    Message,
+    /// Claude waits for an answer.
+    Answer,
+    /// What is written runs in the shell.
+    Shell,
+}
+
+/// The message box itself.
+pub fn message_box(ui: &Ui, key: impl Into<String>, focused: bool, what: BoxFor) -> El {
+    let edge = match (what, focused) {
+        (BoxFor::Answer, _) => ui.c.needs,
+        (BoxFor::Shell, _) => ui.c.done,
+        (BoxFor::Message, true) => ui.c.text.alpha(0.3),
+        (BoxFor::Message, false) => ui.c.line,
     };
     col()
         .key(key.into())
@@ -33,9 +46,11 @@ pub fn message_box(ui: &Ui, key: impl Into<String>, focused: bool, asking: bool)
 }
 
 /// Where the message is written. It grows with what is in it. `keys` sees each key first.
+#[allow(clippy::too_many_arguments)]
 pub fn message_field<S: 'static>(
     ui: &Ui,
     key: &'static str,
+    what: BoxFor,
     hint: &str,
     value: &TextEdit,
     field: fn(&mut S) -> &mut TextEdit,
@@ -43,7 +58,11 @@ pub fn message_field<S: 'static>(
     keys: impl Fn(&mut S, &rune::KeyEvent, &mut Tx) -> bool + 'static,
     paste: impl Fn(&mut S, &rune::ClipboardContent) -> bool + 'static,
 ) -> El {
-    let input = text_input(value, ui.reading())
+    let font = match what {
+        BoxFor::Shell => ui.code(),
+        _ => ui.reading(),
+    };
+    let input = text_input(value, font)
         .key(key)
         .w_full()
         .color(ui.c.text)
@@ -86,6 +105,30 @@ pub fn box_foot(ui: &Ui) -> El {
         .gap(2.0)
         .min_h(ui.pick(40.0, 48.0))
         .center_y()
+}
+
+/// Says that what is written is a command for the shell, not a message.
+pub fn shell_mark(ui: &Ui) -> El {
+    let about = "Runs right away, Claude sees the output";
+    row()
+        .key("shell")
+        .role("status")
+        .label("Shell command")
+        .min_w(0.0)
+        .shrink()
+        .px(space::S2)
+        .gap(space::S2)
+        .center_y()
+        .child(icon(&TERMINAL, ui.c.done))
+        .child(text("Shell command").font(ui.body()).color(ui.c.done))
+        .child(
+            text(about)
+                .font(ui.small())
+                .color(ui.c.faint)
+                .min_w(0.0)
+                .shrink()
+                .truncate(),
+        )
 }
 
 /// Several `picker`s; in the narrow layout they take as many lines as they need.

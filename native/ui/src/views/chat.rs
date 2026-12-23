@@ -137,7 +137,7 @@ fn now(ui: &Ui, c: &Conversation) -> El {
             let reply = text.clone();
             let copy = icon_button(ui, &COPY, "Copy reply")
                 .key("copy-reply")
-                .on_press(move |_: &mut App, tx: &mut rune::Tx| tx.copy(&*reply));
+                .on_press(move |a: &mut App, tx: &mut rune::Tx| a.copy(&reply, tx));
             transcript_row(ui, under_reply(copy))
         }
         _ => nothing(),

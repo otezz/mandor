@@ -67,7 +67,9 @@ First version:
 - [x] Message box, permission requests, questions, plan approval
 - [x] New session (also incognito) on a page of its own in place of the session, with the choices
       of the web UI's dialog; resuming an earlier one in a dialog
-- [x] Right click on text and text fields: copy, cut, paste, links, copy a whole message
+- [x] Right click on text and text fields: copy, cut, paste, links, copy a whole message; code blocks
+      have a copy button
+- [x] A `!` command for the shell is marked as one in the message box
 - [x] Terminal view, and switching a session between the two views
 
 Then what the web interface has besides:

@@ -124,7 +124,7 @@ fn the_gallery_shows_every_component() {
     let missing: Vec<_> = names
         .iter()
         .filter(|n| {
-            let uses = ["(", "::<", " {"].map(|after| format!("{n}{after}"));
+            let uses = ["(", "::", " {"].map(|after| format!("{n}{after}"));
             !uses.iter().any(|used| gallery.contains(used))
         })
         .collect();

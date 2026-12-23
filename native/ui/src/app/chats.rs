@@ -535,6 +535,10 @@ impl App {
             self.put_draft(Draft::default());
             return self.answer_instead(text);
         }
+        let command = self.chats.draft.shell_command().map(str::to_owned);
+        if command.as_deref() == Some("") {
+            return;
+        }
         if self.own_command(&text) {
             self.put_draft(Draft::default());
             return;
@@ -557,7 +561,6 @@ impl App {
         }
         self.chats.recalled = 0;
         tx.scroll_to_bottom(transcript_key(&at));
-        let command = text.strip_prefix('!').map(|c| c.trim().to_owned());
         self.link.work(move |link, api| {
             let machine = at.place.machine.as_ref();
             let run = |command: &str, args: Value| api.invoke_on(machine, command, args);
@@ -565,7 +568,7 @@ impl App {
                 true => Ok(Value::Null),
                 false => run("session_resume", with_profile(&at, json!({ "id": at.id }))),
             };
-            let send = || match command.filter(|c| !c.is_empty()) {
+            let send = || match command {
                 Some(command) => run("chat_bash", json!({ "id": at.id, "command": command })),
                 None => {
                     let images = attachments(&draft.images);

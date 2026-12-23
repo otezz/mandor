@@ -28,7 +28,12 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
         false => app.chats.draft_of(at).unwrap_or(&nothing_written),
     };
     let focused = current && draft.text.focused;
-    let mut inside = message_box(ui, box_key(at), focused, ask.is_some());
+    let what = match ask {
+        Some(_) => BoxFor::Answer,
+        None if draft.shell_command().is_some() => BoxFor::Shell,
+        None => BoxFor::Message,
+    };
+    let mut inside = message_box(ui, box_key(at), focused, what);
     if let Some(ask) = ask {
         inside = inside.child(asked(ui, c, ask)).child(divider(ui));
     }
@@ -38,12 +43,14 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
         Some(_) => "Or tell Claude what to do instead",
         None if c.model.busy => "Add a message for the next turn",
         None if !c.model.suggestion.is_empty() => &c.model.suggestion,
-        None => "Message Claude",
+        None if ui.narrow => "Message Claude",
+        None => "Message Claude (/ for commands, ! to run a shell command)",
     };
     let field = match current {
         true => message_field(
             ui,
             COMPOSER,
+            what,
             hint,
             &draft.text,
             App::draft_text,
@@ -53,7 +60,7 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
         ),
         false => resting_field(ui, hint, &draft.text.text),
     };
-    let foot = foot(app, ui, c, draft, current);
+    let foot = foot(app, ui, c, draft, what, current);
     let inside = inside.child(field).child(foot);
     let mut dock = dock(ui).child(inside);
     if !c.at_bottom {
@@ -100,10 +107,12 @@ fn key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-fn foot(app: &App, ui: &Ui, c: &Conversation, draft: &Draft, current: bool) -> El {
+fn foot(app: &App, ui: &Ui, c: &Conversation, draft: &Draft, what: BoxFor, current: bool) -> El {
     let info = &c.model.info;
     let mut foot = box_foot(ui);
-    if c.running {
+    if what == BoxFor::Shell {
+        foot = foot.child(shell_mark(ui));
+    } else if c.running {
         let pick = |menu: Menu, what: &str, value: &str| {
             let shown = picker(ui, what, value, current && app.menu == Some(menu));
             match current {
@@ -123,7 +132,8 @@ fn foot(app: &App, ui: &Ui, c: &Conversation, draft: &Draft, current: bool) -> E
             foot = foot.child(pick(Menu::Effort, "Effort", &effort));
         }
     }
-    let empty = draft.is_empty();
+    let no_command = what == BoxFor::Shell && draft.shell_command() == Some("");
+    let empty = draft.is_empty() || no_command;
     let stop = c.model.busy && empty;
     let send = send_button(ui, stop, stop || !empty).key("send");
     let send = match (stop, empty) {
@@ -186,7 +196,7 @@ fn asked(ui: &Ui, c: &Conversation, ask: &Ask) -> El {
         AskKind::Plan(plan) => ask_panel(ui, &ask.title, &count, &ask.about)
             .child(ask_detail(
                 ui,
-                small_prose::<App>(ui, plan, Seek::default()),
+                small_prose(ui, plan, Seek::default(), App::copy),
             ))
             .child(
                 ask_actions()

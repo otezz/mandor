@@ -103,13 +103,14 @@ impl App {
     }
 
     /// Copies a whole entry of the conversation on screen.
-    pub fn copy_entry(&self, id: u64, tx: &mut Tx) {
+    pub fn copy_entry(&mut self, id: u64, tx: &mut Tx) {
         let mut entries = self
             .conversation()
             .into_iter()
             .flat_map(|c| &c.model.entries);
-        if let Some(text) = entries.find(|e| e.id == id).and_then(|e| e.kind.said()) {
-            tx.copy(text);
+        let text = entries.find(|e| e.id == id).and_then(|e| e.kind.said());
+        if let Some(text) = text.map(str::to_owned) {
+            self.copy(&text, tx);
         }
     }
 

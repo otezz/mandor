@@ -89,7 +89,7 @@ fn kind(
             let folds = [(&*row, false)];
             let body = open.then(|| {
                 m.in_prose(body, "body", &folds, |seek| {
-                    small_prose::<App>(ui, &body.as_str().into(), seek)
+                    small_prose::<App>(ui, &body.as_str().into(), seek, App::copy)
                 })
             });
             peer_card(ui, toggles(head, row), body)
@@ -97,7 +97,15 @@ fn kind(
         Kind::Reply { text, streaming } => m.in_prose(text, "reply", &[], |seek| {
             let shelf = c.pictures.clone();
             let pictures = move |source: &str| shelf.get(source);
-            prose(ui, text, *streaming, seek, pictures, App::view_picture)
+            prose(
+                ui,
+                text,
+                *streaming,
+                seek,
+                pictures,
+                App::view_picture,
+                App::copy,
+            )
         }),
         Kind::Thought(t) => {
             let row = format!("thought-{id}");
@@ -111,7 +119,7 @@ fn kind(
             stack(parts)
         }
         Kind::Work(steps) => work(ui, c, id, steps, m),
-        Kind::Output(out) => m.on(ui, code_block(ui, out), "output", &[]),
+        Kind::Output(out) => m.on(ui, code_block(ui, out, App::copy), "output", &[]),
         Kind::Note { text, error } => m.on(ui, event_line(ui, text, *error), "note", &[]),
     }
 }
@@ -215,7 +223,7 @@ fn tool_detail(ui: &Ui, c: &Conversation, call: &Call) -> Vec<El> {
     match &call.detail {
         Detail::None => {}
         Detail::Diff(d) => parts.push(diff_block(ui, d)),
-        Detail::Text(t) => parts.push(code_block(ui, t)),
+        Detail::Text(t) => parts.push(code_block(ui, t, App::copy)),
         Detail::Todos(todos) => {
             let done = |s: &TodoState| match s {
                 TodoState::Done => "Done",
@@ -229,7 +237,7 @@ fn tool_detail(ui: &Ui, c: &Conversation, call: &Call) -> Vec<El> {
         }
     }
     if !call.sub.is_empty() {
-        parts.push(code_block(ui, &call.sub.join("\n")));
+        parts.push(code_block(ui, &call.sub.join("\n"), App::copy));
     }
     if let Some(image) = c.pictures.get(&call.id) {
         let id = call.id.clone();
@@ -243,7 +251,11 @@ fn tool_detail(ui: &Ui, c: &Conversation, call: &Call) -> Vec<El> {
     let said = matches!(call.detail, Detail::Diff(_) | Detail::Todos(_));
     let worth = !said || call.state == CallState::Failed;
     if worth && !call.result.trim().is_empty() {
-        parts.push(code_block(ui, text::trim_blank_lines(&call.result)));
+        parts.push(code_block(
+            ui,
+            text::trim_blank_lines(&call.result),
+            App::copy,
+        ));
     }
     parts
 }
