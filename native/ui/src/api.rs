@@ -1,7 +1,7 @@
 //! Client for a running Mandor's remote API (docs/api.md): `invoke` over HTTP and
 //! one WebSocket for events and terminal input.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -293,6 +293,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn finds_the_mandor_on_this_computer_unless_told_otherwise() {
+        let data = std::env::temp_dir().join(format!("mandor-access-{}", std::process::id()));
+        let file = data.join("mandor/store/remote.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let write = |enabled: bool| {
+            let remote = json!({ "enabled": enabled, "port": 7777, "token": "own" });
+            std::fs::write(&file, remote.to_string()).unwrap();
+        };
+        let with = |set: &[(&str, &str)]| {
+            let set: Vec<_> = set
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            let home = data.to_string_lossy().into_owned();
+            access(move |name| match name {
+                "XDG_DATA_HOME" => Some(home.clone()),
+                _ => Some(set.iter().find(|(k, _)| k == name)?.1.clone()),
+            })
+        };
+        let is = |url: &str, token: &str| Some((url.to_owned(), token.to_owned()));
+        write(true);
+        if !cfg!(target_os = "macos") {
+            assert_eq!(with(&[]).ok(), is("http://127.0.0.1:7777", "own"));
+        }
+        let other = ("MANDOR_URL", "https://other");
+        assert!(with(&[other]).is_err(), "the own token stays here");
+        let token = ("MANDOR_TOKEN", "t");
+        assert_eq!(with(&[other, token]).ok(), is("https://other", "t"));
+        assert_eq!(with(&[token]).ok(), is("http://127.0.0.1:7420", "t"));
+        let named = ("MANDOR_TOKEN_FILE", file.to_str().unwrap());
+        assert_eq!(with(&[named]).ok(), is("http://127.0.0.1:7420", "own"));
+        write(false);
+        assert!(with(&[]).is_err());
+        std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
     fn a_file_stays_where_it_is_on_this_computer() {
         let api = |url: &str| Api::new(url.into(), String::new(), true);
         let place = |url: &str| api(url).place_file(None, Path::new("/a/b.rs")).ok();
@@ -304,17 +341,44 @@ mod tests {
     }
 }
 
-/// The token from `MANDOR_TOKEN`, or from the `token` field of the JSON file at
-/// `MANDOR_TOKEN_FILE` (a peer's remote.json). Never logged.
-pub fn token_from_env() -> Result<String> {
-    if let Ok(t) = std::env::var("MANDOR_TOKEN") {
-        return Ok(t);
+/// Where Mandor keeps how it is reached, on this computer (`store_dir` in the backend).
+fn own_remote_file(var: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let home = || var("HOME").map(PathBuf::from);
+    let data = if cfg!(target_os = "macos") {
+        home()?.join("Library/Application Support")
+    } else {
+        match var("XDG_DATA_HOME") {
+            Some(data) => data.into(),
+            None => home()?.join(".local/share"),
+        }
+    };
+    Some(data.join("mandor/store/remote.json"))
+}
+
+/// The address and token of the Mandor to talk to: the one on this computer, unless
+/// `MANDOR_URL`, `MANDOR_TOKEN` or `MANDOR_TOKEN_FILE` say otherwise. Never logged.
+pub fn access(var: impl Fn(&str) -> Option<String>) -> Result<(String, String)> {
+    let usual = || "http://127.0.0.1:7420".to_owned();
+    let url = var("MANDOR_URL");
+    if let Some(token) = var("MANDOR_TOKEN") {
+        return Ok((url.unwrap_or_else(usual), token));
     }
-    let path = std::env::var("MANDOR_TOKEN_FILE")
-        .context("set MANDOR_TOKEN or MANDOR_TOKEN_FILE (a remote.json with a token field)")?;
-    let v: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
-    v["token"]
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| anyhow!("no token in {path}"))
+    let named = var("MANDOR_TOKEN_FILE").map(PathBuf::from);
+    let read = |path: &Path| -> Result<Value> {
+        let file = std::fs::read(path).with_context(|| format!("can't read {}", path.display()))?;
+        Ok(serde_json::from_slice(&file)?)
+    };
+    let word = |remote: &Value| remote["token"].as_str().unwrap_or_default().to_owned();
+    if let Some(path) = named {
+        return Ok((url.unwrap_or_else(usual), word(&read(&path)?)));
+    }
+    if url.is_some() {
+        // This computer's token is no business of another address.
+        return Err(anyhow!("set MANDOR_TOKEN or MANDOR_TOKEN_FILE too"));
+    }
+    let remote = own_remote_file(var).and_then(|path| read(&path).ok());
+    let remote = remote.filter(|r| r["enabled"] == true);
+    let remote = remote.context("Turn on Remote access in Mandor, then start this again")?;
+    let port = remote["port"].as_u64().unwrap_or(7420);
+    Ok((format!("http://127.0.0.1:{port}"), word(&remote)))
 }

@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use mandor_ui::api::{Api, token_from_env};
+use mandor_ui::api::{Api, access};
 use mandor_ui::app::{App, From, Menu, Target};
 use mandor_ui::find::Find;
 use mandor_ui::settings::Section;
@@ -143,10 +143,9 @@ fn own_folder() -> Option<PathBuf> {
 }
 
 fn load() -> App {
-    let url = std::env::var("MANDOR_URL").unwrap_or("http://127.0.0.1:7420".into());
     let readonly = std::env::var("MANDOR_READONLY").is_ok_and(|v| v == "1");
-    let mut app = match token_from_env() {
-        Ok(token) => App::new(Some(Api::new(url, token, readonly))),
+    let mut app = match access(|name| std::env::var(name).ok()) {
+        Ok((url, token)) => App::new(Some(Api::new(url, token, readonly))),
         Err(e) => {
             let mut app = App::new(None);
             app.trouble = Some(format!("{e:#}"));

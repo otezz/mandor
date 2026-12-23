@@ -12,13 +12,20 @@ is the one agreed in `design/README.md` and `design/mockup.html`.
 
 ```bash
 cargo build --release --manifest-path native/Cargo.toml
-MANDOR_TOKEN_FILE=<remote.json> native/target/release/mandor-native
+native/target/release/mandor-native
+```
+
+It finds the Mandor on this computer by itself, once Remote access is on there. As an app
+for Fedora, with a launcher entry of its own beside Mandor's:
+
+```bash
+native/linux/package-rpm.sh     # prints where the .rpm is
 ```
 
 | Variable | Meaning |
 | --- | --- |
-| `MANDOR_URL` | The Mandor to talk to, `http://127.0.0.1:7420` by default |
-| `MANDOR_TOKEN`, `MANDOR_TOKEN_FILE` | Its access token, or its `remote.json` |
+| `MANDOR_URL` | Another Mandor to talk to; needs its token too |
+| `MANDOR_TOKEN`, `MANDOR_TOKEN_FILE` | An access token, or a `remote.json` with one |
 | `MANDOR_READONLY=1` | Refuse every call that changes something |
 | `MANDOR_THEME` | A theme id, over the saved setting |
 

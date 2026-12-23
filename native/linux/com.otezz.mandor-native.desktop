@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Mandor Native
+Comment=Mandor's sessions in a native window
+Exec=mandor-native
+Icon=mandor-native
+StartupWMClass=com.otezz.mandor-native
+Terminal=false
+Categories=Development;
