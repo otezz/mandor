@@ -26,6 +26,7 @@ pub fn view(app: &App, ui: &Ui) -> Vec<El> {
         .key(TERMINAL)
         .label("Terminal")
         .focusable(true)
+        .focus_on_press()
         .no_focus_ring()
         .on_layout_tx(|a: &mut App, [_, _, w, h], _: &mut Tx| a.place_terminal(w, h))
         .on_focus_change(|a: &mut App, focused, _| a.terminals.focused = focused)

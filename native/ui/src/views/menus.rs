@@ -3,7 +3,7 @@
 use rune::{El, Tx};
 use serde_json::json;
 
-use crate::app::{App, Context, Dialog, From, NAME, Target, Worktree, short_path};
+use crate::app::{App, Approval, Context, Dialog, From, NAME, Target, Worktree, short_path};
 use crate::components::*;
 use crate::sessions::{Place, SessionRef};
 use crate::style::Ui;
@@ -12,10 +12,30 @@ use crate::views::settings::{confirm_dialog, group_dialog};
 use crate::views::start::browser;
 
 pub fn overlays(app: &App, ui: &Ui) -> Option<El> {
+    if let Some(asked) = app.approvals.first() {
+        return Some(approval(ui, asked));
+    }
     match &app.dialog {
         Some(dialog) => Some(open_dialog(app, ui, dialog)),
         None => open_menu(app, ui, app.context.as_ref()?),
     }
+}
+
+fn approval(ui: &Ui, a: &Approval) -> El {
+    let rows = a.items.iter().map(|item| dialog_text(ui, item));
+    let content = [dialog_text(ui, &a.text)].into_iter().chain(rows);
+    let answer = |approved: bool| move |app: &mut App| app.answer_approval(approved);
+    let buttons = [
+        button(ui, &a.ok_label, false)
+            .key("approval-ok")
+            .on_press(answer(true)),
+        button(ui, &a.deny_label, true)
+            // So a stray Enter approves nothing.
+            .autofocus()
+            .key("approval-deny")
+            .on_press(answer(false)),
+    ];
+    asking_dialog(ui, &a.title, content, buttons, answer(false))
 }
 
 /// An item that closes the menu, then does something.
@@ -206,7 +226,7 @@ fn open_dialog(app: &App, ui: &Ui, open: &Dialog) -> El {
             worktree,
             remove,
         } => closing(app, ui, at, worktree.as_ref(), *remove),
-        Dialog::Confirm(what) => confirm_dialog(ui, what),
+        Dialog::Confirm(what) => confirm_dialog(app, ui, what),
         Dialog::Group(g) => group_dialog(ui, g),
         Dialog::DefaultFolder(folder) => browser(
             ui,

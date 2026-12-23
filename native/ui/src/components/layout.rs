@@ -2,9 +2,13 @@ use rune::{ChromeInsets, Cx, El, ScrollSpec, col, el, row, text};
 
 use crate::style::{COLUMN_W, SIDEBAR_W, TITLEBAR_H, Ui, radius, space};
 
-/// Marks what the keyboard is on, the same way everywhere.
-pub fn focus_ring<S>(ui: &Ui, cx: &mut Cx<S>) {
+/// Lets the keyboard reach every control, and marks the one it is on, the same way everywhere.
+pub fn keyboard<S>(ui: &Ui, cx: &mut Cx<S>) {
     cx.focus_ring(2.0, 1.0, ui.c.done);
+    cx.web_focus();
+    cx.press_on_return();
+    cx.keyboard_focus_only();
+    cx.tab_into_view();
 }
 
 /// The window's background, holding everything else.

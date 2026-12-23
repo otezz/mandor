@@ -40,7 +40,7 @@ pub fn view(app: &App, ui: &Ui, page: &Page, beside_sidebar: bool) -> El {
         Section::Notifications => notifications(app, ui),
         Section::Groups => groups(app, ui),
         Section::Profiles => profiles(ui, page),
-        Section::About => about(ui, page),
+        Section::About => about(app, ui, page),
     };
     main_panel(ui, beside_sidebar)
         .child(head)
@@ -437,13 +437,13 @@ fn profiles(ui: &Ui, page: &Page) -> Vec<El> {
     rows
 }
 
-fn about(ui: &Ui, page: &Page) -> Vec<El> {
+fn about(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
     let ask = |key: &str, label: &str, what: Confirm| {
         act(ui, key, label, move |a| {
             a.dialog = Some(Dialog::Confirm(what.clone()));
         })
     };
-    let newer = match page.update {
+    let newer = match app.update {
         true => ". A newer one is installed: restart to use it.",
         false => "",
     };
@@ -573,32 +573,52 @@ pub fn group_dialog(ui: &Ui, g: &GroupEdit) -> El {
     dialog(ui, "Edit group", content, buttons, close)
 }
 
-pub fn confirm_dialog(ui: &Ui, what: &Confirm) -> El {
+/// What stopping Mandor stops.
+fn stops(app: &App) -> String {
+    let own = app.sections.iter().filter(|s| s.place.machine.is_none());
+    let live = own.flat_map(|s| &s.list.sessions).filter(|s| s.live);
+    let working: Vec<bool> = live.map(|s| s.status == "working").collect();
+    let sessions = match working.len() {
+        0 => return "No session is running.".into(),
+        1 => "1 running session stops".to_owned(),
+        n => format!("{n} running sessions stop"),
+    };
+    match working.iter().filter(|w| **w).count() {
+        0 => format!("{sessions}."),
+        n => format!("{sessions}, {n} in the middle of work."),
+    }
+}
+
+pub fn confirm_dialog(app: &App, ui: &Ui, what: &Confirm) -> El {
     let (heading, words, ok) = match what {
         Confirm::DeleteProfile(p) => (
             format!("Delete {}?", p.name),
-            "Its login, settings and conversations are deleted for good.",
+            "Its login, settings and conversations are deleted for good.".into(),
             "Delete",
         ),
         Confirm::Restart => (
             "Restart Mandor?".into(),
-            "Every running session stops. This window connects again by itself.",
+            format!("{} This window connects again by itself.", stops(app)),
             "Restart",
         ),
         Confirm::Quit => (
             "Quit Mandor?".into(),
-            "Every running session stops, and this window has nothing to show until Mandor runs again.",
+            format!(
+                "{} This window has nothing to show until Mandor runs again.",
+                stops(app)
+            ),
             "Quit",
         ),
     };
     let close = |a: &mut App| a.dialog = None;
     let buttons = [
         button(ui, "Cancel", true)
+            .autofocus()
             .key("dialog-cancel")
             .on_press(close),
         button(ui, ok, false)
             .key("dialog-ok")
             .on_press(App::confirm),
     ];
-    dialog(ui, &heading, [dialog_text(ui, words)], buttons, close)
+    dialog(ui, &heading, [dialog_text(ui, &words)], buttons, close)
 }

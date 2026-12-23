@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::app::{App, Dialog, Shown, Worktree};
+use crate::app::{App, Approval, Dialog, Shown, Worktree};
 use crate::chat::ChatModel;
 use crate::conversation::{Conversation, Location};
 use crate::sessions::{Group, Heading, Place, Section, Session, SessionList, SessionRef};
@@ -462,5 +462,22 @@ pub fn settings(section: settings::Section) -> App {
     }];
     page.version = "0.11.0".into();
     page.host = "desk".into();
+    app
+}
+
+/// Another session wants to close two of them.
+pub fn approval() -> App {
+    let mut app = app();
+    app.approvals = vec![Approval {
+        id: 1,
+        title: "Close 2 sessions?".into(),
+        text: "\u{201c}Migrate config loader\u{201d} wants to close:".into(),
+        items: vec![
+            "Fix footnote numbering in exports".into(),
+            "Rename the export menu items".into(),
+        ],
+        ok_label: "Close sessions".into(),
+        deny_label: "Keep them".into(),
+    }];
     app
 }

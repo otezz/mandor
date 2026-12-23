@@ -73,15 +73,17 @@ Then what the web interface has besides:
       suggestions, prompt suggestion, send now and withdraw for queued messages
 - [x] Background tasks, `/mcp`, `/usage`, context and cost
 - [ ] Image viewer
-- [ ] Approval requests from sessions
-- [x] Dialog: close (with its worktree)
-- [ ] Dialogs: quit, restart after an update
-- [ ] Notifications and the bell sound
+- [x] Approval requests from sessions
+- [x] Dialogs: close (with its worktree), quit, restart after an update
+- [x] Notifications: Mandor sends them and rings the bell, and holds them back while this window
+      has the focus
 - [x] Settings: general, appearance (theme, custom themes), sessions, notifications, groups,
       profiles, claude executable. Machines, remote access and launch at login stay in Mandor's
       own window: they hold tokens, or belong to the computer Mandor runs on
 - [ ] Take over a terminal's size
-- [ ] Zoom and the other keyboard shortcuts
+- [x] Zoom and the other keyboard shortcuts: Ctrl (Cmd on the Mac) with `+`, `-`, `0`, `,` for
+      settings, `N` for a new session, `B` for the sidebar; F2 renames; Tab and the arrows reach
+      every control
 - [ ] Tray, launch at login, single instance
 
 The terminal view is a rarely used fallback, so it stays as it is and only gets fixes: no find,

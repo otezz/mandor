@@ -108,7 +108,6 @@ pub struct Page {
     pub profiles: Vec<Profile>,
     pub version: String,
     pub host: String,
-    pub update: bool,
 }
 
 impl Page {

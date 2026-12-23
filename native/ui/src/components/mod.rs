@@ -28,10 +28,12 @@ pub use composer::{
     path_line, picker, picker_row, picker_with, remove_button, send_button, spacer, suggestion,
     suggestion_list,
 };
-pub use dialog::{check_row, dialog, dialog_list, dialog_text, folder_row, text_field};
+pub use dialog::{
+    asking_dialog, check_row, dialog, dialog_list, dialog_text, folder_row, text_field,
+};
 pub use field::{field_end, search_field};
 pub use layout::{
-    floating, focus_ring, footer_bar, header_bar, listing, main_panel, nav_list, note, panes,
+    floating, footer_bar, header_bar, keyboard, listing, main_panel, nav_list, note, panes,
     row_list, screen, sidebar_panel, start_page, tab_bar, title, title_bar, toast,
 };
 pub use row::{

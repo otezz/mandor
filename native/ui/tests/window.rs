@@ -1,0 +1,130 @@
+//! Approvals, shortcuts and zoom, driven without a window.
+
+use mandor_ui::app::{App, COMPOSER, Dialog};
+use mandor_ui::settings::Section;
+use mandor_ui::{demo, views};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+const CTRL: Mods = Mods::CTRL.union(Mods::CMD);
+
+fn window(app: App) -> Runtime<App> {
+    let mut rt = Runtime::new(app, views::root, (1240.0, 900.0), Env::new(true, 1.0));
+    rt.hooks.on_key_capture = Some(App::shortcut);
+    rt.frame(0.0);
+    rt.frame(0.02);
+    rt
+}
+
+fn press(rt: &mut Runtime<App>, key: Key, mods: Mods) {
+    let mut ev = KeyEvent::from(key);
+    ev.mods = mods;
+    rt.key(ev);
+    rt.frame(0.02);
+    rt.frame(0.02);
+}
+
+#[test]
+fn an_approval_is_over_everything_and_answered_once() {
+    let mut app = demo::approval();
+    app.dialog = Some(demo::close());
+    let mut rt = window(app);
+    assert!(rt.find("dialog-cancel").is_none());
+    press(&mut rt, Key::Command(','), CTRL);
+    assert!(rt.state.settings.is_none(), "it waits");
+    rt.click("approval-deny");
+    rt.frame(0.02);
+    assert!(rt.state.approvals.is_empty());
+    assert!(rt.find("dialog-cancel").is_some(), "the dialog under it");
+}
+
+#[test]
+fn a_press_beside_an_approval_answers_nothing() {
+    let mut rt = window(demo::approval());
+    rt.pointer_move(5.0, 890.0);
+    rt.pointer_down(5.0, 890.0);
+    rt.pointer_up(5.0, 890.0);
+    rt.frame(0.02);
+    assert_eq!(rt.state.approvals.len(), 1);
+}
+
+#[test]
+fn shortcuts_open_and_close() {
+    let mut rt = window(demo::app());
+    press(&mut rt, Key::Command(','), CTRL);
+    assert!(rt.state.settings.is_some());
+    press(&mut rt, Key::Escape, Mods::NONE);
+    assert!(rt.state.settings.is_none());
+    press(&mut rt, Key::Function(2), Mods::NONE);
+    assert!(matches!(rt.state.dialog, Some(Dialog::Rename(..))));
+    rt.state.dialog = None;
+    press(&mut rt, Key::Command('b'), CTRL);
+    assert!(!rt.state.sidebar_open);
+}
+
+#[test]
+fn escape_closes_a_menu_of_the_settings_first() {
+    let mut rt = window(demo::settings(Section::Appearance));
+    rt.click("pick-theme");
+    rt.frame(0.02);
+    press(&mut rt, Key::Escape, Mods::NONE);
+    assert_eq!(rt.state.menu, None);
+    assert!(rt.state.settings.is_some());
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_terminal_keeps_its_own_control_keys() {
+    let mut rt = window(demo::terminal());
+    press(&mut rt, Key::Command('b'), CTRL);
+    assert!(rt.state.sidebar_open);
+    press(&mut rt, Key::Command('='), CTRL);
+    assert_eq!(rt.state.zoom, 1.1, "zoom is ours");
+}
+
+#[test]
+fn zoom_makes_everything_larger() {
+    let mut rt = window(demo::app());
+    let before = rt.find("settings").unwrap();
+    press(&mut rt, Key::Command('='), CTRL);
+    assert_eq!(rt.state.zoom, 1.1);
+    assert_ne!(rt.find("settings").unwrap(), before);
+    press(&mut rt, Key::Command('0'), CTRL);
+    assert_eq!(rt.state.zoom, 1.0);
+}
+
+fn focused(rt: &Runtime<App>) -> Option<String> {
+    let all = rt.elements().into_iter();
+    all.filter(|e| e.focused).find_map(|e| e.key)
+}
+
+#[test]
+fn enter_on_an_approval_denies_it_and_gives_the_keyboard_back() {
+    let mut rt = window(demo::app());
+    rt.click(COMPOSER);
+    rt.frame(0.02);
+    let before = focused(&rt);
+    assert!(before.is_some());
+    rt.state.approvals = demo::approval().approvals;
+    rt.invalidate();
+    rt.frame(0.02);
+    rt.frame(0.02);
+    assert_eq!(focused(&rt).as_deref(), Some("approval-deny"));
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert!(rt.state.approvals.is_empty());
+    assert_eq!(focused(&rt), before);
+}
+
+#[test]
+fn the_keyboard_reaches_buttons_and_menus() {
+    let mut rt = window(demo::settings(Section::Appearance));
+    rt.click("pick-theme");
+    rt.frame(0.02);
+    rt.frame(0.02);
+    press(&mut rt, Key::Down, Mods::NONE);
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(rt.state.menu, None);
+    assert_eq!(rt.state.theme_id(), "neutral-light");
+    press(&mut rt, Key::Escape, Mods::NONE);
+    press(&mut rt, Key::Tab, Mods::NONE);
+    assert!(focused(&rt).is_some());
+}

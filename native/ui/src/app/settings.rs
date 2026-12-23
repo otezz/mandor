@@ -16,7 +16,6 @@ pub enum SettingsMsg {
     About {
         version: String,
         host: String,
-        update: bool,
     },
     Failed(String),
     /// What was being added is there now.
@@ -57,6 +56,7 @@ impl App {
         self.context = None;
         self.settings = Some(Page::new(&self.prefs));
         self.shown = Shown::Session;
+        self.look_for_update();
         self.link.work(|link, api| {
             let programs = |command| read::<Vec<Program>>(api.invoke(command, json!({})));
             let post = |msg| link.post(Msg::Settings(msg));
@@ -65,11 +65,9 @@ impl App {
             )));
             let info = api.invoke("app_info", json!({})).unwrap_or_default();
             let word = |key: &str| info[key].as_str().unwrap_or("").to_owned();
-            let update = api.invoke("update_available", json!({}));
             post(SettingsMsg::About {
                 version: word("version"),
                 host: word("host"),
-                update: update.is_ok_and(|u| u == true),
             });
             post(SettingsMsg::Programs(
                 programs("detect_editors"),
@@ -109,11 +107,7 @@ impl App {
                 (page.editors, page.terminals) = (editors, terminals);
             }
             SettingsMsg::Profiles(profiles) => page.profiles = profiles,
-            SettingsMsg::About {
-                version,
-                host,
-                update,
-            } => (page.version, page.host, page.update) = (version, host, update),
+            SettingsMsg::About { version, host } => (page.version, page.host) = (version, host),
             SettingsMsg::Failed(why) => page.trouble = why,
             SettingsMsg::Added => page.stop_adding(),
             SettingsMsg::Folder(_) => {}

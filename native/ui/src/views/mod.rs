@@ -10,15 +10,16 @@ mod terminal;
 
 use rune::{Cx, El, Tx};
 
-use crate::app::{App, Shown};
+use crate::app::{App, Confirm, Dialog, Shown};
 use crate::components::icons::{PANEL, PEN};
-use crate::components::{focus_ring, icon_button, panes, screen, title_bar, toast};
+use crate::components::{icon_button, keyboard, link_button, panes, screen, title_bar, toast};
 use crate::sessions::Place;
 use crate::style::Ui;
 
 pub fn root(app: &App, cx: &mut Cx<App>) -> El {
+    cx.zoom(app.zoom);
     let ui = app.ui(cx.window_size().0);
-    focus_ring(&ui, cx);
+    keyboard(&ui, cx);
     cx.caption_color(ui.c.quiet);
     let (list, main) = if ui.narrow {
         (app.shown == Shown::List, app.shown == Shown::Session)
@@ -56,7 +57,12 @@ fn window_buttons(app: &App, ui: &Ui) -> Vec<El> {
         .on_press(|a: &mut App, tx: &mut Tx| {
             a.new_session(Place::default(), None, tx);
         });
-    [Some(toggle), (!open).then_some(new)]
+    let update = app.update.then(|| {
+        link_button(ui, "Restart to update")
+            .key("update")
+            .on_press(|a: &mut App| a.dialog = Some(Dialog::Confirm(Confirm::Restart)))
+    });
+    [Some(toggle), (!open).then_some(new), update]
         .into_iter()
         .flatten()
         .collect()

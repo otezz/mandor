@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 const RECENT_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -236,7 +236,7 @@ pub fn set_lists(sections: &mut Vec<Section>, machine: Option<&String>, lists: V
     sections.splice(at..at, new);
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Filter {
     #[default]
     All,

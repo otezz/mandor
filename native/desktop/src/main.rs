@@ -3,6 +3,8 @@
 //! MANDOR_URL (default http://127.0.0.1:7420), MANDOR_TOKEN or MANDOR_TOKEN_FILE,
 //! MANDOR_READONLY=1 (never write), MANDOR_THEME (over the saved one).
 
+use std::path::PathBuf;
+
 use mandor_ui::api::{Api, token_from_env};
 use mandor_ui::app::{App, From, Menu, Target};
 use mandor_ui::settings::Section;
@@ -39,6 +41,12 @@ const SCENES: &[Scene] = &[
     ("close", |a| {
         replace(a, demo::app());
         a.dialog = Some(demo::close());
+    }),
+    ("approval", |a| replace(a, demo::approval())),
+    ("zoomed", |a| {
+        replace(a, demo::app());
+        a.zoom = 1.5;
+        a.update = true;
     }),
     ("usage", |a| {
         replace(a, demo::servers());
@@ -98,6 +106,18 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     app.gallery.unwrap_or(views::root)(app, cx)
 }
 
+/// Where this program keeps what is its own.
+fn own_folder() -> Option<PathBuf> {
+    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    if cfg!(target_os = "macos") {
+        return Some(home()?.join("Library/Application Support/mandor-native"));
+    }
+    let set = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
+    let state = set.filter(|p| p.is_absolute());
+    let state = state.or_else(|| Some(home()?.join(".local/state")));
+    Some(state?.join("mandor-native"))
+}
+
 fn load() -> App {
     let url = std::env::var("MANDOR_URL").unwrap_or("http://127.0.0.1:7420".into());
     let readonly = std::env::var("MANDOR_READONLY").is_ok_and(|v| v == "1");
@@ -109,6 +129,9 @@ fn load() -> App {
             app
         }
     };
+    if let Some(folder) = own_folder() {
+        app.remember_in(folder.join("window.json"));
+    }
     app.fixed_theme = std::env::var("MANDOR_THEME").ok();
     app
 }
@@ -126,6 +149,8 @@ fn main() {
     // The same everywhere, over a desktop that would draw its own frame too.
     .titlebar(Titlebar::new(style::TITLEBAR_H).own_frame(true))
     .on_ime(App::ime)
+    .on_focus(App::focus_changed)
+    .on_key_capture(App::shortcut)
     .app_id("com.otezz.mandor-native")
     .run();
 }

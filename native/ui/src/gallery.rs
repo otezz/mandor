@@ -65,7 +65,7 @@ fn group(name: &str, tile: Option<usize>, collapsed: bool) -> GroupRow {
 
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let ui = &app.ui(cx.window_size().0);
-    focus_ring(ui, cx);
+    keyboard(ui, cx);
     let list = || col().w(SIDEBAR_W);
     let rows = |grouped| {
         let states =
@@ -211,7 +211,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
 /// The terminal's components, and what floats over a screen.
 pub fn terminal(app: &App, cx: &mut Cx<App>) -> El {
     let ui = &app.ui(cx.window_size().0);
-    focus_ring(ui, cx);
+    keyboard(ui, cx);
     let Some(t) = app.terminal() else {
         return screen(ui);
     };
@@ -258,7 +258,7 @@ pub fn terminal(app: &App, cx: &mut Cx<App>) -> El {
 /// The conversation's components.
 pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
     let ui = &app.ui(cx.window_size().0);
-    focus_ring(ui, cx);
+    keyboard(ui, cx);
     let wide = || col().w(480.0);
     let one = |name: &str, el: El| part(ui, name, wide().child(el));
     let tool = |icon, name, arg, changes, trouble: Option<&str>, open| {
@@ -463,7 +463,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
 /// Dialogs, and what is used in them.
 pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
     let ui = &app.ui(cx.window_size().0);
-    focus_ring(ui, cx);
+    keyboard(ui, cx);
     let column = || col().w(400.0).gap(space::S5);
     let field = |key, name: &str| {
         text_field(
@@ -512,6 +512,13 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         "It starts in ~/code/lumen",
         [],
     ));
+    let asks = col().w(520.0).h(260.0).child(asking_dialog(
+        ui,
+        "Close a session?",
+        [dialog_text(ui, "Another session wants to close it.")],
+        [button(ui, "Close it", false), button(ui, "Keep it", true)],
+        |_: &mut App| {},
+    ));
     let open = dialog(
         ui,
         "Choose a folder",
@@ -522,7 +529,7 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         [button(ui, "Cancel", false), button(ui, "Use it", true)],
         |_: &mut App| {},
     );
-    let beside = col().w(520.0).h(560.0).child(open);
+    let beside = col().w(520.0).h(480.0).child(open);
     let items = [
         menu_item(ui, "Move to group", "lumen", false),
         menu_item(ui, "Mute notifications", "", true),
@@ -542,7 +549,7 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
             [link_button(ui, "Reconnect")],
         ),
     ]);
-    let under = menu_at(ui, (480.0, 360.0), "", items, |_: &mut App| {});
+    let under = menu_at(ui, (24.0, 760.0), "", items, |_: &mut App| {});
     let settings = col().w(400.0).h(420.0).child(settings_page(
         ui,
         [
@@ -575,9 +582,13 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
     ));
     screen(ui)
         .child(
-            panes([parts, column().child(page).child(settings), beside])
-                .padding(space::S5)
-                .gap(space::S6),
+            panes([
+                parts,
+                column().child(page).child(settings),
+                stack([asks, beside]),
+            ])
+            .padding(space::S5)
+            .gap(space::S6),
         )
         .child(under)
         .child(menu_at(

@@ -521,7 +521,10 @@ fn menu_list<S: 'static>(
         let heading = text(heading).font(ui.small()).color(ui.c.quiet);
         menu = menu.child(row().px(space::S2).pt(6.0).pb(2.0).child(heading));
     }
-    menu.children(items)
+    // Arrow keys move on from the item that has the keyboard.
+    let mut items = items.into_iter();
+    let first = items.next().map(El::autofocus);
+    menu.children(first.into_iter().chain(items))
 }
 
 /// Something other than a choice in a `menu`.
@@ -571,6 +574,7 @@ fn menu_line(ui: &Ui, label: &str, about: &str, color: Color) -> El {
         .radius(radius::SMALL)
         .hover_fill(ui.c.control)
         .role("menuitem")
+        .focusable(true)
         .label(label)
         .child(words)
 }

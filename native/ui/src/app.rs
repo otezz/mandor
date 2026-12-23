@@ -1,5 +1,6 @@
 //! The window's state, and how it stays in step with the Mandor it talks to.
 
+mod approvals;
 mod arrange;
 mod chats;
 mod compose;
@@ -8,8 +9,10 @@ mod menus;
 mod settings;
 mod start;
 mod terminals;
+mod window;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -30,6 +33,7 @@ use crate::start::{Folder, Start};
 use crate::style::Ui;
 use crate::theme::{DEFAULT_THEME, Theme, builtin};
 
+pub use approvals::Approval;
 pub use arrange::Dragged;
 pub use chats::{COMPOSER, Menu, TRANSCRIPT, short_path};
 use chats::{ChatMsg, Chats};
@@ -41,6 +45,7 @@ pub use settings::{Confirm, GroupEdit};
 use start::StartMsg;
 pub use terminals::TERMINAL;
 use terminals::{TerminalMsg, Terminals};
+use window::Look;
 
 /// Ages are in minutes.
 const AGE_TICK: Duration = Duration::from_secs(60);
@@ -55,6 +60,10 @@ pub enum Msg {
     Machines(Result<Value>),
     Store(Result<Value>),
     Settings(SettingsMsg),
+    /// Still waiting for an answer.
+    Approvals(Value),
+    /// Whether a newer Mandor is installed than the one running.
+    Update(bool),
     Chat(SessionRef, ChatMsg),
     Terminal(SessionRef, TerminalMsg),
     /// A passing word for the user.
@@ -168,6 +177,15 @@ pub struct App {
     pub prefs: Prefs,
     /// The settings page, in place of a session.
     pub settings: Option<Page>,
+    /// The oldest is on screen.
+    pub approvals: Vec<Approval>,
+    /// A newer Mandor is installed than the one running.
+    pub update: bool,
+    /// The user is in this window.
+    focused: bool,
+    pub zoom: f32,
+    /// Where the look of the window is kept, and as what.
+    kept: Option<(PathBuf, Look)>,
     /// Where what is dragged would land.
     pub landing: Option<(Target, Edge)>,
     /// Files are held over the conversation.
@@ -222,6 +240,11 @@ impl App {
             dialog: None,
             prefs: Prefs::default(),
             settings: None,
+            approvals: Vec::new(),
+            update: false,
+            focused: true,
+            zoom: 1.0,
+            kept: None,
             landing: None,
             dropping: false,
             pictures: None,
@@ -268,6 +291,7 @@ impl App {
             }
             tx.wake_after(Duration::from_secs_f64(self.next_tick - clock));
         }
+        self.keep_look();
         self.open_pages(tx);
         if let Some(left) = self.watch_login(clock) {
             tx.wake_after(Duration::from_secs_f64(left));
@@ -312,6 +336,8 @@ impl App {
                 self.reconnect_terminals();
                 self.reconnect_chats();
                 self.report_viewing();
+                self.load_approvals();
+                self.look_for_update();
                 false
             }
             Msg::Server(ev) => self.on_event(None, &ev.name, &ev.payload),
@@ -346,6 +372,12 @@ impl App {
             Msg::GroupFolder(place, id, folder) => {
                 self.dialog = Some(Dialog::GroupFolder(place, id, folder));
                 true
+            }
+            Msg::Approvals(list) => self.add_approvals(&list),
+            Msg::Update(there) => {
+                let changed = there != self.update;
+                self.update = there;
+                changed
             }
             Msg::Settings(SettingsMsg::Added) => {
                 self.reload_profiles();
@@ -407,6 +439,8 @@ impl App {
                 }
                 false
             }
+            "approval-request" if machine.is_none() => self.add_approvals(&json!([p])),
+            "approval-closed" if machine.is_none() => self.drop_approval(p["id"].as_u64()),
             "machine-link" => self.set_link(p),
             "machine-event" if machine.is_none() => {
                 let (Some(from), Some(event)) = (p["machine"].as_str(), p["event"].as_str()) else {
@@ -572,7 +606,7 @@ impl App {
 
     /// The session on screen has been seen, so its "finished" mark goes, everywhere.
     fn see_current(&mut self) {
-        let Some(at) = self.current.clone() else {
+        let Some(at) = self.current.clone().filter(|_| self.focused) else {
             return;
         };
         let unseen = find(&self.sections, &at).is_some_and(|(_, s)| s.status == "needs-attention");
@@ -592,7 +626,7 @@ impl App {
         let ids: Vec<&str> = here.map(|at| at.id.as_str()).collect();
         self.link.change(
             "set_viewing",
-            json!({ "clientId": api.client_id(), "ids": ids }),
+            json!({ "clientId": api.client_id(), "ids": ids, "focused": self.focused }),
         );
     }
 

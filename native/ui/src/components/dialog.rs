@@ -13,6 +13,28 @@ pub fn dialog<S: 'static>(
     buttons: impl IntoIterator<Item = El>,
     close: impl Fn(&mut S) + 'static,
 ) -> El {
+    over_all(ui, heading, content, buttons, true, close)
+}
+
+/// A dialog that came up by itself: a press beside it, meant for what was there, does nothing.
+pub fn asking_dialog<S: 'static>(
+    ui: &Ui,
+    heading: &str,
+    content: impl IntoIterator<Item = El>,
+    buttons: impl IntoIterator<Item = El>,
+    close: impl Fn(&mut S) + 'static,
+) -> El {
+    over_all(ui, heading, content, buttons, false, close)
+}
+
+fn over_all<S: 'static>(
+    ui: &Ui,
+    heading: &str,
+    content: impl IntoIterator<Item = El>,
+    buttons: impl IntoIterator<Item = El>,
+    press_beside: bool,
+    close: impl Fn(&mut S) + 'static,
+) -> El {
     let buttons = row()
         .w_full()
         .pt(space::S2)
@@ -41,7 +63,7 @@ pub fn dialog<S: 'static>(
         )
         .children(content)
         .child(buttons)
-        .modal(true, close);
+        .modal(press_beside, close);
     col()
         .key("dialog-back")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
