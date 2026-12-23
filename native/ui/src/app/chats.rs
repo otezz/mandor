@@ -419,7 +419,6 @@ impl App {
     pub(super) fn chat_msg(&mut self, at: SessionRef, msg: ChatMsg) -> bool {
         let now = self.now_ms();
         let on_screen = self.on_screen(&at);
-        let current = self.current.as_ref() == Some(&at);
         let Some(c) = self.chats.open.get_mut(&at) else {
             if let ChatMsg::NotSent(draft, _) = msg {
                 self.draft_for(at).put_before(draft);
