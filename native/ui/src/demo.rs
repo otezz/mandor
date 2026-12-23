@@ -168,6 +168,7 @@ pub fn app() -> App {
                     ),
                 ],
             },
+            left_out: false,
         },
     ];
     for (id, events) in [
@@ -533,6 +534,7 @@ pub fn settings(section: settings::Section) -> App {
         id: "p1".into(),
         name: "Personal".into(),
     }];
+    page.at_login = Some(false);
     page.version = "0.11.0".into();
     page.host = "desk".into();
     page.checked = [(

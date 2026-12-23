@@ -3,17 +3,23 @@
 //! MANDOR_URL (default http://127.0.0.1:7420), MANDOR_TOKEN or MANDOR_TOKEN_FILE,
 //! MANDOR_READONLY=1 (never write), MANDOR_THEME (over the saved one).
 
+mod tray;
+
 use std::path::PathBuf;
+use std::time::Duration;
 
 use mandor_ui::api::{Api, access};
-use mandor_ui::app::{App, Frame, From, Menu, Target};
+use mandor_ui::app::{App, Frame, From, HIDDEN, LOGIN_ID, Menu, Only, Target};
 use mandor_ui::find::Find;
 use mandor_ui::settings::Section;
 use mandor_ui::{demo, gallery, style, views};
-use rune::{AppSpec, Cx, El, Titlebar};
+use rune::{AppHandle, AppSpec, Cx, El, Titlebar};
+
+pub const ID: &str = LOGIN_ID;
 
 /// What the window remembers, in the folder of its own.
 const LOOK: &str = "window.json";
+const SIZE: (f32, f32) = (1240.0, 800.0);
 
 type Scene = (&'static str, fn(&mut App));
 
@@ -182,20 +188,48 @@ fn load() -> App {
     if let Some(folder) = own_folder() {
         app.remember_in(folder.join(LOOK));
     }
+    if let Some(only) = Only::asked_for() {
+        app.limit_to(only);
+    }
     app.fixed_theme = std::env::var("MANDOR_THEME").ok();
     app
 }
 
+/// The window can go to the tray and come back from it.
+fn stay(window: AppHandle<App>) {
+    let shown = window.clone();
+    window.update(move |app, _| app.watch_tray(move |on| tray::show(on, &shown)));
+    // A window that can't be made would leave a program that nobody sees.
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(10));
+        if let Some(why) = window.window_error() {
+            log::error!("{why}");
+            window.quit();
+        }
+    });
+}
+
 fn main() {
     env_logger::init();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let hidden = args.iter().any(|a| a == HIDDEN);
+    args.retain(|a| a != HIDDEN);
+    let only = Only::asked_for();
+    // Not for pictures and tests, nor for a window next to the one there is.
+    let main = args.is_empty() && only.is_none();
+    let elsewhere = std::env::var_os("MANDOR_URL").is_some();
+    if main && !elsewhere && !rune::single_instance(ID) {
+        return;
+    }
     let window = rune::App::new(AppSpec::<App> {
         min_size: Some((360.0, 420.0)),
         scenes: SCENES,
         families: (style::SANS, style::MONO),
         setup: Some(|app, waker| app.start(waker)),
         poll: Some(App::poll),
-        ..AppSpec::new("Mandor", (1240.0, 800.0), load, view)
+        ..AppSpec::new("Mandor", only.as_ref().map_or(SIZE, Only::size), load, view)
     })
+    .args(args)
     // The same everywhere, over a desktop that would draw its own frame too.
     .titlebar(Titlebar::new(style::TITLEBAR_H).own_frame(true))
     .on_ime(App::ime)
@@ -203,12 +237,23 @@ fn main() {
     .on_key_capture(App::shortcut)
     .on_popup_menu(App::open_text_menu)
     .on_placement(App::placed)
+    .on_close_request(App::close_asked)
     .on_close(App::closing)
-    .app_id("com.otezz.mandor-native");
-    let kept = own_folder().and_then(|folder| Frame::kept_in(&folder.join(LOOK)));
-    match kept {
+    .app_id(ID);
+    if !main {
+        return window.run();
+    }
+    let file = own_folder().map(|folder| folder.join(LOOK));
+    let kept = file.as_deref().and_then(Frame::kept_in);
+    let window = match kept {
         Some(place) => window.window_placement(place),
         None => window,
+    };
+    let window = window.keep_running();
+    stay(window.handle());
+    match hidden && file.is_some_and(|f| App::stays_in_tray(&f)) {
+        true => window.windowless(),
+        false => window,
     }
     .run();
 }

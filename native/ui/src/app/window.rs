@@ -4,14 +4,21 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rune::{Key, KeyEvent, SelectionChange, Tx, WindowPlacement};
+use rune::login_item::{self, LoginItemOptions, LoginItemStatus};
+use rune::{CloseResponse, Key, KeyEvent, SelectionChange, Tx, WindowPlacement};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::settings::SettingsMsg;
 use super::{App, Msg};
 use crate::sessions::{Filter, Place, SessionRef, find};
 
 const ZOOMS: [f32; 11] = [0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5];
+
+/// Has the program start without its window, when that stays in the tray.
+pub const HIDDEN: &str = "--hidden";
+/// What the system knows the program by.
+pub const LOGIN_ID: &str = "com.otezz.mandor-native";
 
 /// What the window looks like, kept for the next time.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -25,6 +32,7 @@ pub struct Look {
     /// The groups and places folded in this window only.
     pub collapsed: HashSet<String>,
     pub copy_on_select: bool,
+    pub tray: bool,
     pub frame: Option<Frame>,
 }
 
@@ -77,6 +85,7 @@ impl Default for Look {
             current: None,
             collapsed: HashSet::new(),
             copy_on_select: false,
+            tray: false,
             frame: None,
         }
     }
@@ -104,6 +113,7 @@ impl App {
             current: self.current_before.clone().or(self.current.clone()),
             collapsed: self.collapsed.clone(),
             copy_on_select: self.copy_on_select,
+            tray: self.tray,
             frame: match (self.frame, self.drawn.get()) {
                 (Some(frame), _) => Some(frame),
                 (None, Some(drawn)) => {
@@ -127,6 +137,7 @@ impl App {
         self.current_before = kept.current;
         self.collapsed = kept.collapsed;
         self.copy_on_select = kept.copy_on_select;
+        self.tray = kept.tray;
         let frame = kept.frame;
         self.kept = Some((
             file,
@@ -156,6 +167,7 @@ impl App {
 
     /// Wayland says nothing about a window's place, but its size shows when it is drawn.
     pub fn saw_window(&self, (w, h): (f32, f32), maximized: bool) {
+        self.hidden.set(false);
         self.drawn.set(Some(Frame {
             size: (w.round() as u32, h.round() as u32),
             scale: 1.0,
@@ -176,16 +188,77 @@ impl App {
         drawn.is_some_and(|d| self.ui(d.size.0 as f32 / self.zoom).narrow)
     }
 
+    /// The user closes the window: the program ends with it, unless it stays in the tray.
+    pub fn close_asked(&mut self, tx: &mut Tx) -> CloseResponse {
+        if !self.tray || self.only.is_some() {
+            tx.quit();
+        }
+        CloseResponse::Close
+    }
+
     /// The window goes away.
     pub fn closing(&mut self, _: &mut Tx) {
         self.keep_look();
+        self.hidden.set(true);
+        self.focused = false;
+        self.report_viewing();
+    }
+
+    /// Whether the window kept in `file` stays in the tray when it is closed.
+    pub fn stays_in_tray(file: &Path) -> bool {
+        let kept = std::fs::read(file).ok();
+        let look = kept.and_then(|b| serde_json::from_slice::<Look>(&b).ok());
+        look.is_some_and(|l| l.tray)
+    }
+
+    /// Tells `show` whether there is to be an icon in the tray, now and whenever it changes.
+    pub fn watch_tray(&mut self, show: impl Fn(bool) + 'static) {
+        show(self.tray);
+        self.show_tray = Some(Box::new(show));
+    }
+
+    pub fn keep_in_tray(&mut self, on: bool) {
+        self.tray = on;
+        if let Some(show) = &self.show_tray {
+            show(on);
+        }
+    }
+
+    /// Asks the system whether it starts this window at login, or has it do so first.
+    pub(super) fn at_login(&self, start: Option<bool>) {
+        let link = self.link.clone();
+        std::thread::spawn(move || {
+            let how = LoginItemOptions::new()
+                .app_id(LOGIN_ID)
+                .display_name("Mandor Native")
+                .arg(HIDDEN);
+            if let Some(on) = start
+                && let Err(e) = login_item::set_enabled_with(on, &how)
+            {
+                link.post(Msg::Trouble(format!("That can't be changed: {e}")));
+            }
+            let starts = match login_item::status_with(&how) {
+                LoginItemStatus::Enabled | LoginItemStatus::RequiresApproval => Some(true),
+                LoginItemStatus::Disabled => Some(false),
+                _ => None,
+            };
+            link.post(Msg::Settings(SettingsMsg::AtLogin(starts)));
+        });
+    }
+
+    pub fn start_at_login(&mut self, on: bool) {
+        self.at_login(Some(on));
     }
 
     /// Has the system name the window after its session.
     pub(super) fn name_window(&mut self, tx: &mut Tx) {
         let session = self.current.as_ref().filter(|_| !self.on_page());
         let session = session.and_then(|at| find(&self.sections, at));
-        let title = session.map_or("Mandor".into(), |(_, s)| format!("{} - Mandor", s.title()));
+        let title = match (session, self.only_place()) {
+            (Some((_, s)), _) => format!("{} - Mandor", s.title()),
+            (None, Some(name)) => format!("{name} - Mandor"),
+            (None, None) => "Mandor".into(),
+        };
         if title != self.title {
             tx.set_title(title.as_str());
             self.title = title;
@@ -223,6 +296,9 @@ impl App {
     /// The window came to the front, or went behind another.
     pub fn focus_changed(&mut self, focused: bool, _: &mut Tx) {
         self.focused = focused;
+        if focused {
+            self.hidden.set(false);
+        }
         self.report_viewing();
         if focused {
             self.see_current();
@@ -262,6 +338,7 @@ impl App {
             Key::Escape if self.start.page && self.nothing_over() => self.close_start(),
             // Off the Mac these belong to the program in the terminal.
             Key::Command(_) if self.in_terminal() && !cfg!(target_os = "macos") => return false,
+            Key::Command('n' | 'b') if self.only_session() => return false,
             Key::Command('n') if self.dialog.is_none() => {
                 self.new_session(Place::default(), None, tx);
             }
@@ -341,10 +418,12 @@ mod tests {
         app.current = Some(crate::demo::here("titles"));
         app.toggle_place("studio/");
         app.copy_on_select = true;
+        app.keep_in_tray(true);
         app.saw_window((900.0, 700.0), false);
         app.keep_look();
         let frame = Frame::kept_in(&file).unwrap();
         assert_eq!((frame.content_size, frame.maximized), ((900, 700), false));
+        assert!(App::stays_in_tray(&file));
         let mut next = App::new(None);
         next.remember_in(file.clone());
         assert_eq!(next.look(), app.look());

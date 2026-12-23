@@ -4,7 +4,7 @@ use rune::{El, PopupEntry, Tx};
 use serde_json::json;
 
 use crate::app::{
-    App, Approval, Context, Dialog, From, Joins, NAME, PickFor, Target, Worktree, short_path,
+    App, Approval, Context, Dialog, From, Joins, NAME, Only, PickFor, Target, Worktree, short_path,
 };
 use crate::components::*;
 use crate::sessions::{Place, SessionRef};
@@ -128,6 +128,12 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
         let can = app.can_add_pane(at) && !ui.narrow;
         can.then(|| plain("Add to split view", |a, at, tx| a.add_pane(at, tx)))
     };
+    let own_window = Only::Session(at.clone());
+    let own_window = (!ui.narrow && !app.only_session()).then(|| {
+        item(ui, "Open in a new window", "", false, move |a, _| {
+            a.pop_out(&own_window);
+        })
+    });
     let again = if s.live {
         "Restart session"
     } else {
@@ -157,7 +163,8 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
         .then(|| plain("Enable remote control", |a, at, _| a.enable_remote(at)));
     if s.incognito {
         // Mandor saves nothing of it, so the rest can't be changed or started again.
-        let items = [rename].into_iter().chain(split).chain([menu_divider(ui)]);
+        let items = [rename].into_iter().chain(split).chain(own_window);
+        let items = items.chain([menu_divider(ui)]);
         let items = items.chain(folder).chain([copy]).chain(remote).chain(fit);
         return Some(items.chain([menu_divider(ui), close]).collect());
     }
@@ -175,6 +182,7 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
             }),
     );
     items.extend(split);
+    items.extend(own_window);
     items.push(menu_divider(ui));
     items.extend(folder);
     if let Some(pr) = s.pr.as_ref().filter(|pr| !pr.pr_url.is_empty()) {
@@ -236,7 +244,19 @@ fn group(app: &App, ui: &Ui, place: &Place, id: Option<&str>) -> Option<Vec<El>>
         let new_group = item(ui, "New group", "", false, move |a, tx| {
             a.ask_new_group(to.clone(), Joins::Nothing, tx);
         });
-        return Some(vec![new, new_group]);
+        let section = app.sections.iter().find(|s| s.place == *place)?;
+        let heading = section
+            .heading
+            .as_ref()
+            .filter(|_| !ui.narrow && app.only.is_none());
+        let own_window = heading.map(|h| {
+            let (what, label) = (
+                Only::Place(place.clone()),
+                format!("Open {} in a new window", h.name),
+            );
+            item(ui, &label, "", false, move |a, _| a.pop_out(&what)).key("do-own-window")
+        });
+        return Some([new, new_group].into_iter().chain(own_window).collect());
     };
     let g = app.group(place, id)?;
     let target = Target::Group(to.clone(), Some(id.to_owned()));

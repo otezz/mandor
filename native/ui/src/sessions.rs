@@ -155,6 +155,8 @@ pub struct Section {
     pub place: Place,
     pub heading: Option<Heading>,
     pub list: SessionList,
+    /// The window is about something else.
+    pub left_out: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -201,6 +203,7 @@ pub fn set_machines(sections: &mut Vec<Section>, machines: &[Machine]) {
                     ..Heading::default()
                 }),
                 list: SessionList::default(),
+                left_out: false,
             });
         }
         if let Some(h) = &mut own[0].heading {
@@ -244,6 +247,7 @@ pub fn set_lists(sections: &mut Vec<Section>, machine: Option<&String>, lists: V
             place,
             heading,
             list,
+            left_out: false,
         }
     });
     sections.splice(at..at, new);
@@ -432,7 +436,8 @@ pub fn age_text(at_ms: Option<u64>, now_ms: u64) -> String {
 }
 
 pub fn active_count(sections: &[Section]) -> usize {
-    let sessions = sections.iter().flat_map(|s| &s.list.sessions);
+    let sections = sections.iter().filter(|s| !s.left_out);
+    let sessions = sections.flat_map(|s| &s.list.sessions);
     sessions.filter(|s| s.live).count()
 }
 
@@ -473,7 +478,8 @@ pub fn attention(sections: &[Section], current: Option<&SessionRef>) -> Vec<Atte
         let sec: &Section = sec;
         sec.list.sessions.iter().filter_map(move |s| one(sec, s))
     };
-    let mut found: Vec<Attention> = sections.iter().flat_map(all).collect();
+    let sections = sections.iter().filter(|s| !s.left_out);
+    let mut found: Vec<Attention> = sections.flat_map(all).collect();
     found.sort_by_key(|a| !a.asks);
     found
 }
@@ -607,6 +613,7 @@ impl Rows<'_> {
         let since = self.view.now_ms.saturating_sub(RECENT_MS);
         let mut hits: Vec<(&Section, &Session)> = sections
             .iter()
+            .filter(|sec| !sec.left_out)
             .flat_map(|sec| sec.list.sessions.iter().map(move |s| (sec, s)))
             .filter(|(_, s)| s.last_active_at.is_some_and(|at| at >= since) && self.matches(s))
             .collect();
@@ -638,7 +645,7 @@ pub fn items(sections: &[Section], view: &ListView) -> Vec<Item> {
     if view.filter == Filter::Recent {
         rows.recent(sections, &mut out);
     } else {
-        for section in sections {
+        for section in sections.iter().filter(|s| !s.left_out) {
             let narrowed = view.filter == Filter::Active || !query.is_empty();
             if let Some(place) = rows.place(section) {
                 if narrowed && place.count == 0 {
@@ -888,6 +895,7 @@ mod tests {
                 groups: vec![],
                 sessions: vec![session("far", None, true, 0)],
             },
+            left_out: false,
         });
         let all = shown(&s, Filter::All, "", &[]);
         assert_eq!(all[all.len() - 2..], ["== Studio Mac Connected", "far"]);

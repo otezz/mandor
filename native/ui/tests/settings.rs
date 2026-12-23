@@ -176,3 +176,16 @@ fn an_older_mandor_has_no_machines_to_set_up() {
     let dialog = &rt.state.dialog;
     assert!(matches!(dialog, Some(Dialog::Confirm(Confirm::Restart))));
 }
+
+#[test]
+fn the_window_stays_in_the_tray_when_asked_to() {
+    let mut rt = at(Section::General);
+    let shown = std::rc::Rc::new(std::cell::Cell::new(None));
+    let icon = shown.clone();
+    rt.state.watch_tray(move |on| icon.set(Some(on)));
+    assert_eq!(shown.get(), Some(false));
+    click(&mut rt, "set-tray");
+    assert!(rt.state.tray);
+    assert_eq!(shown.get(), Some(true));
+    assert!(rt.find("set-at-login").is_some());
+}

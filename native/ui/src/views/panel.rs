@@ -24,20 +24,20 @@ pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
     let current = app.current.as_ref();
     match current.and_then(|at| Some((at, find(&app.sections, at)?))) {
         Some((at, (section, s))) => {
-            let head = back(ui, header_bar(ui)).children(names(ui, section, s));
+            let head = back(app, ui, header_bar(ui)).children(names(ui, section, s));
             let head = head.children(chat::header(app, ui)).child(menu(ui, at));
             // Its own for each session, so that nothing of one is taken for another's.
             panel.child(session(app, ui, at, s, true, head, whole_panel()))
         }
         None => {
-            let head = back(ui, header_bar(ui));
+            let head = back(app, ui, header_bar(ui));
             panel.child(head).child(start::empty(app, ui))
         }
     }
 }
 
-fn back(ui: &Ui, head: El) -> El {
-    let back = ui.narrow.then(|| {
+fn back(app: &App, ui: &Ui, head: El) -> El {
+    let back = (ui.narrow && !app.only_session()).then(|| {
         icon_button(ui, &BACK, "Back to sessions")
             .key("back")
             .on_press(|a: &mut App| a.shown = Shown::List)

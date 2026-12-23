@@ -10,6 +10,7 @@ mod folders;
 mod mcp;
 mod menus;
 mod naming;
+mod only;
 mod settings;
 mod split;
 mod start;
@@ -53,6 +54,7 @@ pub use folders::{PickFor, Picking};
 pub use mcp::{Act, Servers};
 pub use menus::{Context, Dialog, From, Target, Worktree};
 pub use naming::{Joins, NAME, NAME_HERE};
+pub use only::Only;
 use settings::SettingsMsg;
 pub use settings::{Confirm, GroupEdit};
 pub use split::{pane_key, transcript_key};
@@ -60,8 +62,8 @@ use start::StartMsg;
 pub use start::{EARLIER, START_NAME};
 pub use terminals::TERMINAL;
 use terminals::{TerminalMsg, Terminals};
-pub use window::Frame;
 use window::Look;
+pub use window::{Frame, HIDDEN, LOGIN_ID};
 
 /// Ages are in minutes.
 const AGE_TICK: Duration = Duration::from_secs(60);
@@ -262,6 +264,15 @@ pub struct App {
     said: Option<Said>,
     /// What is selected in a conversation is copied at once.
     pub copy_on_select: bool,
+    /// The window goes to the tray when it is closed.
+    pub tray: bool,
+    show_tray: Option<Box<dyn Fn(bool)>>,
+    /// The window is closed, and in the tray.
+    hidden: Cell<bool>,
+    /// What the window is about, when it doesn't show everything.
+    pub only: Option<Only>,
+    /// That is gone, and the window goes with it.
+    over: bool,
     /// The sessions the bell has rung for and that weren't seen since.
     rung: HashSet<SessionRef>,
     /// The user has put the update off.
@@ -333,6 +344,11 @@ impl App {
             next_second: 0.0,
             said: None,
             copy_on_select: false,
+            tray: false,
+            show_tray: None,
+            hidden: Cell::new(false),
+            only: None,
+            over: false,
             rung: HashSet::new(),
             update_later: false,
             frame: None,
@@ -379,6 +395,9 @@ impl App {
         }
         self.keep_look();
         self.name_window(tx);
+        if self.over {
+            tx.quit();
+        }
         self.open_pages(tx);
         if let Some(left) = self.watch_login(clock) {
             tx.wake_after(Duration::from_secs_f64(left));
@@ -406,7 +425,7 @@ impl App {
     /// While claude works on screen, how long it has is worth a look every second.
     fn count_seconds(&mut self, clock: f64, tx: &mut Tx) -> bool {
         let busy = |at| self.conversation_of(at).is_some_and(|c| c.model.busy);
-        if self.link.api.is_none() || !self.panes().iter().any(busy) {
+        if self.link.api.is_none() || self.hidden.get() || !self.panes().iter().any(busy) {
             return false;
         }
         let due = clock >= self.next_second;
@@ -475,6 +494,7 @@ impl App {
                         if machine.is_none() {
                             self.restore_split();
                         }
+                        self.leave_out();
                         self.restore_current();
                         self.settle_split();
                         self.keep_view();
@@ -586,6 +606,7 @@ impl App {
     fn set_machines(&mut self, list: Value) -> bool {
         let machines: Vec<Machine> = serde_json::from_value(list).unwrap_or_default();
         set_machines(&mut self.sections, &machines);
+        self.leave_out();
         self.machines = Some(machines);
         self.show_streams();
         true
@@ -791,6 +812,7 @@ impl App {
         let shown_on = |machine: Option<&String>| -> Vec<&str> {
             let there = |at: &&SessionRef| at.place.machine.as_ref() == machine;
             let panes = self.panes().iter().filter(there);
+            let panes = panes.filter(|_| !self.hidden.get());
             panes.map(|at| at.id.as_str()).collect()
         };
         for m in self.machine_ids() {

@@ -18,6 +18,8 @@ pub enum SettingsMsg {
         host: String,
     },
     Failed(String),
+    /// Whether the system starts this window at login; `None` where it can't.
+    AtLogin(Option<bool>),
     /// What was being added is there now.
     Added,
     /// What checking the machine with this id found.
@@ -59,6 +61,7 @@ impl App {
         self.settings = Some(Page::new(&self.prefs));
         self.shown = Shown::Session;
         self.look_for_update();
+        self.at_login(None);
         self.link.work(|link, api| {
             let programs = |command| read::<Vec<Program>>(api.invoke(command, json!({})));
             let post = |msg| link.post(Msg::Settings(msg));
@@ -106,6 +109,7 @@ impl App {
             }
             SettingsMsg::Profiles(profiles) => page.profiles = profiles,
             SettingsMsg::About { version, host } => (page.version, page.host) = (version, host),
+            SettingsMsg::AtLogin(starts) => page.at_login = starts,
             SettingsMsg::Failed(why) => {
                 page.trouble = why;
                 page.saving = false;

@@ -279,6 +279,10 @@ impl App {
 
     /// From a session that goes away to the next one that runs, or the empty panel.
     fn leave(&mut self) {
+        if self.only_session() {
+            self.over = true;
+            return;
+        }
         if let Some(next) = self.next_running() {
             self.make_current(next);
             self.show_session();
@@ -312,7 +316,8 @@ impl App {
     /// Stops it for now, and goes on with another one if it was on screen alone.
     pub fn suspend(&mut self, at: &SessionRef) {
         self.on_session(at, "session_suspend");
-        if self.split.is_empty()
+        if !self.only_session()
+            && self.split.is_empty()
             && self.current.as_ref() == Some(at)
             && self.next_running().is_some()
         {

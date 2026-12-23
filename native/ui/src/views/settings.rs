@@ -133,7 +133,26 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
             },
         )
     };
-    vec![
+    let tray = app.tray;
+    let mut own = vec![setting_row(
+        ui,
+        "Keep in the tray",
+        "Closing this window leaves it running, and it still rings. The tray icon or starting it again brings it back.",
+        switch(ui, "Keep in the tray", tray)
+            .key("set-tray")
+            .on_press(move |a: &mut App| a.keep_in_tray(!tray)),
+    )];
+    own.extend(page.at_login.map(|on| {
+        setting_row(
+            ui,
+            "Start at login",
+            "This window only, in the tray when it is kept there.",
+            switch(ui, "Start at login", on)
+                .key("set-at-login")
+                .on_press(move |a: &mut App| a.start_at_login(!on)),
+        )
+    }));
+    let mut rows = vec![
         flag(
             app,
             ui,
@@ -145,8 +164,8 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
             app,
             ui,
             "startHidden",
-            "Start in the tray",
-            "Mandor starts without its own window. Sessions run as usual.",
+            "Start Mandor hidden",
+            "Mandor starts in the tray, without its own window. Sessions run as usual.",
         ),
         setting_row(
             ui,
@@ -177,7 +196,9 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
                 command(Line::Claude),
             ],
         ),
-    ]
+    ];
+    rows.splice(2..2, own);
+    rows
 }
 
 fn appearance(app: &App, ui: &Ui, page: &Page) -> Vec<El> {

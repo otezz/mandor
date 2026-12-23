@@ -70,6 +70,10 @@ fn fetch(api: &Api, chosen: &str, folder: &Path) -> Result<PathBuf> {
 impl App {
     /// `at` just asked for the user. Rings once until it has been seen.
     pub(super) fn ring_for(&mut self, at: SessionRef) {
+        // The window that shows them all rings.
+        if self.only.is_some() {
+            return;
+        }
         let muted = self.session(&at).is_none_or(|(_, s)| s.muted);
         let looking = self.focused && self.on_screen(&at);
         if muted || looking || !self.prefs.on("bellSound") || !self.rung.insert(at) {

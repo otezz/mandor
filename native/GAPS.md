@@ -113,10 +113,11 @@ misses it.
       has `Tx::set_title`.
 - [x] **38. Remember the window's size and place.** Nothing found in our code or
       in Rune; check by hand first.
-- [ ] **39. Tray icon, closing to the tray, one window at a time, launch at
-      login.** Rune has a single-instance module and can keep running without a
-      window; no tray found in it.
-- [ ] **40. A session, machine or profile in a window of its own.**
+- [x] **39. Tray icon, closing to the tray, one window at a time, launch at
+      login.** In the settings, for this window only. GNOME shows a tray icon only
+      with an extension; starting the program again brings the window back too.
+- [x] **40. A session, machine or profile in a window of its own**, from their
+      menus. Each is a program of its own beside the main window.
 - [ ] **41. Settings:** remote access (on or off, port, local network, token,
       address), and colour samples in the theme choice.
 

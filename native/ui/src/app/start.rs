@@ -54,7 +54,7 @@ impl App {
         if self.settings.is_some() {
             self.close_settings();
         }
-        self.set_start(place, group);
+        self.set_start(self.or_only(place), group);
         self.start.page = true;
         self.shown = Shown::Session;
         tx.focus_when_shown(START_NAME, false);
@@ -62,7 +62,7 @@ impl App {
 
     /// Asks which of the earlier sessions at `place` to go on with.
     pub fn resume_session(&mut self, place: Place, tx: &mut Tx) {
-        self.set_start(place, None);
+        self.set_start(self.or_only(place), None);
         self.dialog = Some(Dialog::Earlier);
         tx.focus_when_shown(EARLIER, false);
     }

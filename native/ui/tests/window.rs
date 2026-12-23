@@ -1,6 +1,7 @@
 //! Approvals, shortcuts and zoom, driven without a window.
 
-use mandor_ui::app::{App, COMPOSER};
+use mandor_ui::app::{App, COMPOSER, From, Only, Target};
+use mandor_ui::sessions::Place;
 use mandor_ui::settings::Section;
 use mandor_ui::{demo, views};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
@@ -126,4 +127,42 @@ fn the_keyboard_reaches_buttons_and_menus() {
     press(&mut rt, Key::Escape, Mods::NONE);
     press(&mut rt, Key::Tab, Mods::NONE);
     assert!(focused(&rt).is_some());
+}
+
+#[test]
+fn a_window_for_one_session_has_nothing_around_it() {
+    let mut app = demo::app();
+    app.current = None;
+    app.limit_to(Only::Session(demo::here("titles")));
+    app.open(demo::here("titles"));
+    for width in [1240.0, 420.0] {
+        let mut rt = Runtime::new(app, views::root, (width, 800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+        for key in ["sidebar", "toggle-sidebar", "title-new-session", "back"] {
+            assert!(rt.find(key).is_none(), "{key} at {width}");
+        }
+        assert!(rt.find("session-menu").is_some());
+        app = rt.state;
+    }
+}
+
+#[test]
+fn sessions_and_machines_open_in_a_window_of_their_own() {
+    let offers = |target: Target, key: &str| {
+        let mut app = demo::app();
+        app.open_context(target, From::Point(300.0, 300.0));
+        window(app).find(key).is_some()
+    };
+    let session = Target::Session(demo::here("titles"));
+    assert!(offers(session, "do-Open in a new window"));
+    let place = |machine: Option<&str>| Place {
+        machine: machine.map(str::to_owned),
+        profile: None,
+    };
+    assert!(offers(
+        Target::Group(place(Some("studio")), None),
+        "do-own-window"
+    ));
+    assert!(!offers(Target::Group(place(None), None), "do-own-window"));
 }

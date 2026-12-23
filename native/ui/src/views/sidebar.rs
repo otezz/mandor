@@ -264,6 +264,9 @@ fn attention_item(ui: &Ui, a: Attention) -> El {
 }
 
 pub fn sidebar_shown(app: &App, ui: &Ui) -> bool {
+    if app.only_session() {
+        return false;
+    }
     if ui.narrow {
         app.shown == Shown::List
     } else {

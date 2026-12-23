@@ -124,6 +124,8 @@ pub struct Page {
     pub editors: Vec<Program>,
     pub terminals: Vec<Program>,
     pub profiles: Vec<Profile>,
+    /// Whether the system starts this window at login, where it can.
+    pub at_login: Option<bool>,
     pub version: String,
     pub host: String,
 }

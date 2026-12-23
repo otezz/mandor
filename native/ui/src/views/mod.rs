@@ -12,7 +12,7 @@ pub(crate) use chat::hits;
 
 use rune::{Cx, El, Tx};
 
-use crate::app::{App, Confirm, Dialog, Menu, Shown};
+use crate::app::{App, Confirm, Dialog, Menu};
 use crate::components::icons::{CLOSE, PANEL, PEN};
 use crate::components::{
     attention_bell, banner, icon_button, keyboard, link_button, mini_button, panes, screen,
@@ -31,7 +31,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
     keyboard(&ui, cx);
     cx.caption_color(ui.c.quiet);
     let list = sidebar::sidebar_shown(app, &ui);
-    let main = !ui.narrow || app.shown == Shown::Session;
+    let main = !list || !ui.narrow;
     let any = app.sections.iter().any(|s| !s.list.sessions.is_empty());
     let lost = app.trouble.as_ref().filter(|_| any);
     let sidebar = list.then(|| sidebar::view(app, &ui));
@@ -58,6 +58,9 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
 
 /// What stays in reach whether or not the sidebar is there.
 fn window_buttons(app: &App, ui: &Ui) -> Vec<El> {
+    if app.only_session() {
+        return Vec::new();
+    }
     let found = attention(&app.sections, app.current.as_ref());
     let listed = !found.is_empty() || app.menu == Some(Menu::Attention);
     let bell = (listed && !sidebar::sidebar_shown(app, ui)).then(|| {
