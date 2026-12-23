@@ -28,7 +28,8 @@ pub fn settings_tabs(ui: &Ui, tabs: impl IntoIterator<Item = El>) -> El {
     let line = row().gap(space::S4).children(tabs);
     if ui.narrow {
         let line = line.px(space::S4);
-        return row().key("settings-tabs").w_full().scroll_x().child(line);
+        let tabs = row().key("settings-tabs").w_full();
+        return tabs.scroll_x().scroll_x_wheel(true).child(line);
     }
     line.w_full().px(space::S5).flex_wrap().justify_center()
 }
