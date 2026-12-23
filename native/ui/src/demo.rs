@@ -179,6 +179,7 @@ pub fn app() -> App {
     app.current = Some(here("stream"));
     for s in &mut app.sections[0].list.sessions {
         s.no_suspend = matches!(s.id.as_str(), "stream" | "foot");
+        s.background_tasks = usize::from(s.id == "stream");
     }
     app
 }

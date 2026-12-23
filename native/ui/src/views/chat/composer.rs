@@ -260,8 +260,10 @@ pub fn suggestions(app: &App, ui: &Ui) -> Option<El> {
 /// The menu a picker opened, over everything else.
 pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
     let which = app.menu.filter(|_| !app.on_page())?;
-    if which == Menu::Usage {
-        return super::servers::usage_menu(app, ui);
+    match which {
+        Menu::Usage => return super::servers::usage_menu(app, ui),
+        Menu::Tasks => return super::servers::tasks_menu(app, ui),
+        _ => {}
     }
     let info = &app.conversation()?.model.info;
     let item = |value: &str, label: &str, about: &str, chosen: bool| {

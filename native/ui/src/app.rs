@@ -542,6 +542,9 @@ impl App {
         };
         status.clone_into(&mut s.status);
         s.live = true;
+        if let Some(tasks) = p["backgroundTasks"].as_u64() {
+            s.background_tasks = tasks as usize;
+        }
         s.last_active_at = Some(now);
         // `waiting` can change without the status, and older servers don't send it.
         match p["waiting"].as_bool() {

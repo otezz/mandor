@@ -43,6 +43,10 @@ pub trait SessionRuntime: Send {
     fn ack_attention(&mut self, now: Instant);
     /// Claude is blocked on a prompt (a permission, a question) the user must answer.
     fn waiting(&mut self) -> bool;
+    /// What claude started and left running; a terminal doesn't say.
+    fn background_tasks(&self) -> usize {
+        0
+    }
 }
 
 pub type RuntimeHandle = Arc<Mutex<dyn SessionRuntime>>;
@@ -299,17 +303,22 @@ pub fn ack_attention(app: AppHandle, id: String) {
 
 const STATUS_TICK: Duration = Duration::from_millis(250);
 
-/// The status and waiting flag last published for each live session.
+/// A session's status, whether it waits for the user, and its background tasks.
+type Shown = (Status, bool, usize);
+
+/// What was last published for each live session.
 #[derive(Default)]
-pub struct Published(Mutex<HashMap<String, (Status, bool)>>);
+pub struct Published(Mutex<HashMap<String, Shown>>);
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct SessionStatus {
     id: String,
     status: Status,
     /// Blocked on a prompt the user must answer. Clients that don't own the
     /// session (another machine's sidebar) have no other way to know.
     waiting: bool,
+    background_tasks: usize,
 }
 
 pub fn spawn_status_ticker(app: AppHandle) {
@@ -325,24 +334,25 @@ pub fn publish(app: &AppHandle) {
     let now = Instant::now();
     let mut runtimes = app.state::<crate::pty::PtyState>().runtimes();
     runtimes.extend(app.state::<crate::chat::ChatState>().runtimes());
-    let current: Vec<(String, (Status, bool))> = runtimes
+    let current: Vec<(String, Shown)> = runtimes
         .into_iter()
         .filter_map(|(id, rt)| {
             let mut rt = rt.lock().ok()?;
-            Some((id, (rt.status(now), rt.waiting())))
+            Some((id, (rt.status(now), rt.waiting(), rt.background_tasks())))
         })
         .collect();
     let changes = match app.state::<Published>().0.lock() {
         Ok(mut published) => changed(&mut published, current),
         Err(_) => return,
     };
-    for (id, (status, waiting)) in changes {
+    for (id, (status, waiting, background_tasks)) in changes {
         let _ = app.emit(
             "session-status",
             SessionStatus {
                 id,
                 status,
                 waiting,
+                background_tasks,
             },
         );
     }
@@ -351,9 +361,9 @@ pub fn publish(app: &AppHandle) {
 /// Record `current` as published, returning what is new or changed. Sessions
 /// no longer live are forgotten.
 fn changed(
-    published: &mut HashMap<String, (Status, bool)>,
-    current: Vec<(String, (Status, bool))>,
-) -> Vec<(String, (Status, bool))> {
+    published: &mut HashMap<String, Shown>,
+    current: Vec<(String, Shown)>,
+) -> Vec<(String, Shown)> {
     let live: std::collections::HashSet<&str> = current.iter().map(|(id, _)| id.as_str()).collect();
     published.retain(|id, _| live.contains(id.as_str()));
     current
@@ -557,7 +567,7 @@ mod tests {
         let mut published = HashMap::new();
         let all = |v: &[(&str, Status)]| {
             v.iter()
-                .map(|(i, s)| (i.to_string(), (*s, false)))
+                .map(|(i, s)| (i.to_string(), (*s, false, 0)))
                 .collect::<Vec<_>>()
         };
         let first = changed(
@@ -592,12 +602,18 @@ mod tests {
             changed(
                 &mut published,
                 vec![
-                    ("a".into(), (Status::NeedsAttention, true)),
-                    ("b".into(), (Status::Working, false)),
+                    ("a".into(), (Status::NeedsAttention, true, 0)),
+                    ("b".into(), (Status::Working, false, 0)),
                 ]
             ),
-            vec![("a".to_string(), (Status::NeedsAttention, true))]
+            vec![("a".to_string(), (Status::NeedsAttention, true, 0))]
         );
+        // So does a task that goes on in the background.
+        let now = vec![
+            ("a".to_string(), (Status::NeedsAttention, true, 1)),
+            ("b".to_string(), (Status::Working, false, 0)),
+        ];
+        assert_eq!(changed(&mut published, now.clone()), now[..1]);
     }
 
     #[test]

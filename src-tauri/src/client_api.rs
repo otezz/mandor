@@ -66,10 +66,15 @@ fn list(app: &AppHandle, profile: Option<&str>) -> Value {
                 Some(r) => serde_json::to_value(r).unwrap_or_else(|_| json!({})),
                 None => json!({ "cwd": e.folder }),
             };
-            let waiting = e
+            let (waiting, tasks) = e
                 .live
                 .as_ref()
-                .is_some_and(|rt| rt.lock().is_ok_and(|mut rt| rt.waiting()));
+                .and_then(|rt| {
+                    rt.lock()
+                        .ok()
+                        .map(|mut rt| (rt.waiting(), rt.background_tasks()))
+                })
+                .unwrap_or_default();
             let kind = if app.state::<ChatState>().is_running(&e.id) {
                 Some("chat")
             } else if app.state::<PtyState>().is_running(&e.id) {
@@ -86,6 +91,7 @@ fn list(app: &AppHandle, profile: Option<&str>) -> Value {
             obj.insert("status".into(), json!(e.status));
             obj.insert("live".into(), json!(e.live.is_some()));
             obj.insert("waiting".into(), json!(waiting));
+            obj.insert("backgroundTasks".into(), json!(tasks));
             if app.state::<PtyState>().is_incognito(&e.id) {
                 obj.insert("incognito".into(), json!(true));
             }
@@ -479,6 +485,12 @@ async fn sweep(app: &AppHandle) {
     }
 }
 
+/// Suspending would kill them.
+fn has_background_tasks(e: &crate::mcp::Entry) -> bool {
+    let live = e.live.as_ref();
+    live.is_some_and(|rt| rt.lock().is_ok_and(|rt| rt.background_tasks() > 0))
+}
+
 fn idle_due(app: &AppHandle, profile: Option<&str>) -> Vec<String> {
     let snap = snapshot_now(app, profile);
     let Some(limit) = snap.settings.suspend_idle else {
@@ -489,6 +501,7 @@ fn idle_due(app: &AppHandle, profile: Option<&str>) -> Vec<String> {
         .iter()
         .filter(|e| e.live.is_some() && e.record.is_some())
         .filter(|e| !shown.contains(&e.id) && !record_flag(e, "noSuspend"))
+        .filter(|e| !has_background_tasks(e))
         .filter(|e| idle_for(app, &e.id).is_some_and(|idle| idle >= limit))
         .filter(|e| refusal_of(app, e).is_none())
         .map(|e| e.id.clone())

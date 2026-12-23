@@ -19,8 +19,8 @@ use crate::app::{App, Menu, transcript_key};
 use crate::chat::Kind;
 use crate::components::icons::COPY;
 use crate::components::{
-    icon_button, live_line, note, nothing, picture_viewer, transcript, transcript_row, under_reply,
-    usage,
+    icon_button, live_line, note, nothing, picture_viewer, tasks_button, transcript,
+    transcript_row, under_reply, usage,
 };
 use crate::conversation::{Conversation, Load};
 use crate::sessions::SessionRef;
@@ -35,13 +35,23 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> Vec<El> {
 }
 
 /// What the header says about the session, at its end.
-pub fn header(app: &App, ui: &Ui) -> Option<El> {
-    let info = &app.conversation()?.model.info;
+pub fn header(app: &App, ui: &Ui) -> Vec<El> {
+    let Some(c) = app.conversation() else {
+        return Vec::new();
+    };
+    let info = &c.model.info;
     let tokens = info.tokens.map_or(String::new(), short_count);
     let used = usage(ui, info.context, &tokens)
         .key(Menu::Usage.key())
         .on_press(App::open_usage);
-    Some(used)
+    let listed = app.menu == Some(Menu::Tasks);
+    let tasks = (listed || !info.tasks.is_empty()).then(|| {
+        tasks_button(ui, info.tasks.len())
+            .key(Menu::Tasks.key())
+            .expanded(listed)
+            .on_press(|a: &mut App| a.menu = Some(Menu::Tasks))
+    });
+    tasks.into_iter().chain([used]).collect()
 }
 
 /// 64600 as "64.6K".

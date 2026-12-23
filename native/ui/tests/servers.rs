@@ -35,6 +35,19 @@ fn the_usage_menu_leads_to_the_servers() {
 }
 
 #[test]
+fn background_tasks_are_listed_from_the_header() {
+    let mut rt = window(demo::app());
+    assert!(!has(&rt, "pick-tasks"));
+    assert!(has(&rt, "tasks-mark"), "on its row in the sidebar");
+    rt = window(demo::servers());
+    click(&mut rt, "pick-tasks");
+    assert_eq!(rt.state.menu, Some(Menu::Tasks));
+    rt.key(Key::Escape.into());
+    rt.frame(0.02);
+    assert_eq!(rt.state.menu, None);
+}
+
+#[test]
 fn each_server_offers_what_suits_it() {
     let mut app = demo::servers();
     app.open_servers();

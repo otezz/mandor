@@ -65,6 +65,8 @@ pub enum Menu {
     NewModel,
     /// What the session has used.
     Usage,
+    /// What goes on in the background.
+    Tasks,
     /// Those of the settings page.
     Theme,
     Editor,
@@ -84,6 +86,7 @@ impl Menu {
             Self::Group => "pick-group",
             Self::NewModel => "pick-new-model",
             Self::Usage => "usage",
+            Self::Tasks => "pick-tasks",
             Self::Theme => "pick-theme",
             Self::Editor => "pick-editor",
             Self::Terminal => "pick-terminal",

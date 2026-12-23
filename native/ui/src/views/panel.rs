@@ -75,7 +75,7 @@ fn beside_others(app: &App, ui: &Ui, at: &SessionRef) -> El {
         .on_press(move |a: &mut App, tx: &mut Tx| a.remove_pane(&gone, tx));
     let head = header_bar(ui)
         .children(names(ui, section, s))
-        .children(chat::header(app, ui).filter(|_| current))
+        .children(chat::header(app, ui).into_iter().filter(|_| current))
         .children(current.then(|| menu(ui, at)))
         .child(remove);
     let (pressed, reached) = (at.clone(), at.clone());

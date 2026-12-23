@@ -32,6 +32,8 @@ pub struct Session {
     pub status: String,
     pub live: bool,
     pub waiting: bool,
+    /// What claude started and left running.
+    pub background_tasks: usize,
     pub last_active_at: Option<u64>,
     pub muted: bool,
     pub no_suspend: bool,
@@ -292,6 +294,8 @@ pub struct SessionRow {
     pub tile: Tile,
     /// Mandor doesn't suspend it for idling.
     pub pinned: bool,
+    /// How many tasks go on in the background.
+    pub tasks: usize,
     /// Under a group's header, which already carries the tile.
     pub grouped: bool,
     pub current: bool,
@@ -450,6 +454,7 @@ impl Rows<'_> {
             age: age_text(s.last_active_at, self.view.now_ms),
             tile,
             pinned: s.no_suspend,
+            tasks: if s.live { s.background_tasks } else { 0 },
             grouped,
             current,
             at,

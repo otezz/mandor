@@ -47,7 +47,7 @@ pub use setting::{
     text_area,
 };
 pub use status::{
-    fact, meter, pin_mark, server_row, state_mark, tile, unseen_dot, usage, usage_ring,
-    working_mark,
+    fact, meter, pin_mark, server_row, state_mark, tasks_button, tasks_mark, tile, unseen_dot,
+    usage, usage_ring, working_mark,
 };
 pub use terminal::{terminal_note, terminal_screen};

@@ -1,6 +1,6 @@
 use rune::{Cycle, El, col, el, row, text};
 
-use super::icons::{MOON, PIN, small_icon};
+use super::icons::{MOON, PIN, PULSE, small_icon};
 use crate::sessions::{RowState, Tile};
 use crate::style::{Ui, radius, space};
 
@@ -77,6 +77,44 @@ pub fn pin_mark(ui: &Ui) -> El {
         .key("pin")
         .label("Pinned")
         .child(small_icon(&PIN, ui.c.quiet))
+}
+
+/// On the row of a session with something running in the background.
+pub fn tasks_mark(ui: &Ui, n: usize) -> El {
+    let words = task_words(n);
+    let mark = row()
+        .key("tasks-mark")
+        .gap(2.0)
+        .center_y()
+        .label(words.as_str())
+        .help(words.as_str())
+        .child(small_icon(&PULSE, ui.c.done));
+    if n < 2 {
+        return mark;
+    }
+    mark.child(text(n.to_string()).font(ui.small()).color(ui.c.done))
+}
+
+fn task_words(n: usize) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    format!("{n} background task{s}")
+}
+
+/// The same in a session's header, where a press lists them.
+pub fn tasks_button(ui: &Ui, n: usize) -> El {
+    let words = task_words(n);
+    let line = row()
+        .h(ui.pick(28.0, 44.0))
+        .px(space::S2)
+        .gap(6.0)
+        .center_y()
+        .radius(radius::SMALL)
+        .hover_fill(ui.c.control)
+        .role("button")
+        .label(words.as_str())
+        .child(small_icon(&PULSE, ui.c.done));
+    let shown = if ui.narrow { n.to_string() } else { words };
+    line.child(text(shown).font(ui.small()).color(ui.c.quiet))
 }
 
 /// How much of the context is used, as a ring filling up.

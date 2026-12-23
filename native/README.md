@@ -78,6 +78,7 @@ Then what the web interface has besides:
       control, mute, pin (never suspended for idling), YOLO mode, switch view, suspend, close
 - [x] Group menu: new, rename, delete, folder it collects, new session here
 - [x] Drag to reorder sessions and groups, and between groups
+- [x] Background tasks: in the sidebar, and listed from the session's header (chat view only)
 - [x] Split view (up to four sessions, from the session menu) and tiled groups; what was side by
       side and still runs is so again the next time
 - [x] Find in a conversation (Ctrl+F), also in what is folded away

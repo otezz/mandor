@@ -46,6 +46,7 @@ fn session(state: RowState, title: &str, grouped: bool, current: bool) -> Sessio
             color: 0,
         },
         pinned: matches!(state, RowState::Idle | RowState::Asleep) && grouped,
+        tasks: usize::from(state == RowState::Idle) * 2,
         grouped,
         current,
     }
@@ -669,7 +670,9 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         menu_danger(ui, "Close session"),
     ];
     let facts = stack([
-        fact(ui, "Background tasks", "2"),
+        fact(ui, "Tokens", "64.6K"),
+        tasks_button(ui, 2),
+        tasks_mark(ui, 1),
         meter(ui, "Context", "32%", 32.0),
         meter(ui, "Weekly limit", "94%, starts again in 2d 3h", 94.0),
         server_row(

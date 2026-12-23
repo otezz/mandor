@@ -96,6 +96,10 @@ struct Shared {
     attention: bool,
     // Mid-turn but blocked on a permission answer.
     waiting: bool,
+    background_tasks: usize,
+    // The last event that listed them, with its number: the log may have
+    // dropped it while they still run.
+    tasks_event: Option<(u64, Arc<RawValue>)>,
     // Messages sent mid-turn that claude has not picked up yet: (id, text, uuid).
     queued: VecDeque<(u64, String, String)>,
     next_queued_id: u64,
@@ -575,6 +579,11 @@ fn publish_local(app: &AppHandle, id: &str, shared: &Arc<Mutex<Shared>>, mut ev:
     );
 }
 
+/// claude's report of everything it has running in the background.
+fn is_task_list(ev: &Value) -> bool {
+    ev.get("subtype").and_then(Value::as_str) == Some("background_tasks_changed")
+}
+
 fn push_log(sh: &mut Shared, ev: &mut Value) {
     sh.seq += 1;
     if let Some(obj) = ev.as_object_mut() {
@@ -583,7 +592,11 @@ fn push_log(sh: &mut Shared, ev: &mut Value) {
     }
     trim_settings_reply(sh, ev);
     if let Ok(raw) = to_raw_value(ev) {
-        sh.log.push_back(raw.into());
+        let raw: Arc<RawValue> = raw.into();
+        if is_task_list(ev) {
+            sh.tasks_event = Some((sh.seq, raw.clone()));
+        }
+        sh.log.push_back(raw);
     }
     if sh.log.len() > LOG_CAP {
         sh.log.pop_front();
@@ -715,6 +728,10 @@ impl SessionRuntime for Shared {
 
     fn waiting(&mut self) -> bool {
         self.waiting
+    }
+
+    fn background_tasks(&self) -> usize {
+        self.background_tasks
     }
 }
 
@@ -1045,6 +1062,12 @@ fn observe(sh: &mut Shared, ev: &Value) -> bool {
                 if let Some(cwd) = ev.get("cwd").and_then(Value::as_str) {
                     sh.cwd = Some(cwd.to_string());
                 }
+            }
+            Some("background_tasks_changed") => {
+                // Watchers and the like aren't activity.
+                let shown = |t: &&Value| t.get("ambient") != Some(&Value::Bool(true));
+                let tasks = ev.get("tasks").and_then(Value::as_array);
+                sh.background_tasks = tasks.map_or(0, |t| t.iter().filter(shown).count());
             }
             // Live-only: nothing renders them from a snapshot.
             Some("thinking_tokens" | "commands_changed") => return false,
@@ -1896,9 +1919,12 @@ pub fn chat_snapshot_now(state: &ChatState, id: &str) -> Result<ChatSnapshot, St
 }
 
 fn snapshot(sh: &Shared) -> ChatSnapshot {
+    let first = sh.seq + 1 - sh.log.len() as u64;
+    let dropped = sh.tasks_event.as_ref().filter(|(seq, _)| *seq < first);
+    let dropped = dropped.map(|(_, ev)| ev.clone());
     ChatSnapshot {
         init: sh.init.clone(),
-        events: sh.log.iter().cloned().collect(),
+        events: dropped.into_iter().chain(sh.log.iter().cloned()).collect(),
         busy: sh.busy,
     }
 }
@@ -2741,6 +2767,31 @@ mod tests {
         assert_eq!(waiting_permissions(&asks), ["b"]);
         assert_eq!(parse_matching(sh.log.iter(), &[""]).len(), 10);
         assert_eq!(last_logged_reply(&VecDeque::new()), None);
+    }
+
+    #[test]
+    fn background_tasks_are_counted_and_outlive_the_log() {
+        let list = |tasks: Value| json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks});
+        let mut sh = Shared::default();
+        let tell = |sh: &mut Shared, mut ev: Value| {
+            assert!(observe(sh, &ev));
+            push_log(sh, &mut ev);
+        };
+        tell(
+            &mut sh,
+            list(json!([{"description": "dev server"}, {"description": "watch", "ambient": true}])),
+        );
+        assert_eq!(sh.background_tasks(), 1);
+        assert_eq!(snapshot(&sh).events.len(), 1, "not twice");
+        for _ in 0..LOG_CAP {
+            tell(&mut sh, json!({"type": "x"}));
+        }
+        let events = snapshot(&sh).events;
+        assert_eq!(events.len(), LOG_CAP + 1);
+        assert!(events[0].get().contains("dev server"));
+        tell(&mut sh, list(json!([])));
+        assert_eq!(sh.background_tasks(), 0);
+        assert_eq!(snapshot(&sh).events.len(), LOG_CAP);
     }
 
     #[test]

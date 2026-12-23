@@ -33,12 +33,6 @@ pub fn usage_menu(app: &App, ui: &Ui) -> Option<El> {
         parts.push(dialog_text(ui, "Known after the first reply."));
     }
     let mut items = vec![menu_part(stack(parts))];
-    if !info.tasks.is_empty() {
-        let tasks = info.tasks.iter().map(|t| dialog_text(ui, t));
-        let heading = fact(ui, "Background tasks", &info.tasks.len().to_string());
-        items.push(menu_divider(ui));
-        items.push(menu_part(stack([heading].into_iter().chain(tasks))));
-    }
     items.push(menu_divider(ui));
     let servers = menu_item(ui, "MCP servers", &servers_words(info), false)
         .key("open-servers")
@@ -47,6 +41,25 @@ pub fn usage_menu(app: &App, ui: &Ui) -> Option<El> {
     let close = |a: &mut App| a.menu = None;
     let key = Menu::Usage.key();
     Some(menu(ui, key, rune::Side::Bottom, "", items, close))
+}
+
+/// What claude started and left running.
+pub fn tasks_menu(app: &App, ui: &Ui) -> Option<El> {
+    let tasks = &app.conversation()?.model.info.tasks;
+    let none = tasks.is_empty().then_some("Nothing is running any more.");
+    let lines = tasks.iter().map(String::as_str).chain(none);
+    let lines = lines.map(|t| dialog_text(ui, t));
+    let close = |a: &mut App| a.menu = None;
+    let (key, side) = (Menu::Tasks.key(), rune::Side::Bottom);
+    let content = [menu_part(stack(lines))];
+    Some(menu(
+        ui,
+        key,
+        side,
+        "Running in the background",
+        content,
+        close,
+    ))
 }
 
 fn servers_words(info: &Info) -> String {

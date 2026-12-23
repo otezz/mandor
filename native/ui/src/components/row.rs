@@ -2,7 +2,7 @@ use rune::{El, Icon, col, el, row, text};
 
 use super::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, small_icon};
 use super::layout::hairline;
-use super::status::{pin_mark, state_mark, tile};
+use super::status::{pin_mark, state_mark, tasks_mark, tile};
 use crate::sessions::{Edge, GroupRow, RowState, SessionRow};
 use crate::style::{Ui, radius, space};
 
@@ -53,6 +53,7 @@ pub fn session_row(ui: &Ui, s: &SessionRow) -> El {
             .grow(1.0)
             .truncate_fade(),
     )
+    .children((s.tasks > 0).then(|| tasks_mark(ui, s.tasks)))
     .children(s.pinned.then(|| pin_mark(ui)))
     .child(state_mark(ui, s.state, &s.age))
 }

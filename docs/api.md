@@ -42,7 +42,7 @@ One WebSocket per client. Every server message is text:
 | --- | --- | --- |
 | `store-update` | `{ profileId, value }` | A profile's saved state changed. `value` is the whole store (see Store). `profileId` is `""` for the default profile. |
 | `session-started` | `{ id }` | A session's claude process came up (either kind). |
-| `session-status` | `{ id, status }` | A live session's status changed: `working`, `idle` or `needs-attention`. Also sent once when a session comes up. |
+| `session-status` | `{ id, status, waiting, backgroundTasks }` | A live session's status changed (`working`, `idle` or `needs-attention`), or one of the others did; they are as in `session_list`. Also sent once when a session comes up. |
 | `chat-event` | `{ id, events: [...] }` | New events from a chat session. |
 | `chat-exit` | `{ id }` | A chat session's claude exited. |
 | `pty-output` | `{ id, b64 }` | Terminal output, base64 bytes. Feed to a terminal emulator as bytes. |
@@ -80,7 +80,7 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
   "groups": [{ "id": "...", "name": "...", "dir": "...", "namePrefix": "...", "worktree": false, "model": "..." }],
   "sessions": [{
     "id": "...", "name": "...", "cwd": "...", "kind": "chat", "groupId": "...",
-    "suspended": false, "status": "idle", "live": true, "waiting": false, "idleMs": 61000,
+    "suspended": false, "status": "idle", "live": true, "waiting": false, "backgroundTasks": 0, "idleMs": 61000,
     "lastActiveAt": 1797237825000, "noSuspend": false, "muted": false, "wantRemote": false, "wantYolo": false
   }]
 }
@@ -89,6 +89,7 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 - `groups` are in the sidebar's order. `sessions` are in their saved order, which mixes groups: show each group's sessions (by `groupId`) under it, in that order, and sessions with no known group after the groups.
 - `status`: `working`, `idle`, `needs-attention`, `suspended`, `exited`, `not-running`.
 - `live`: claude is running. `waiting`: it is blocked on a prompt only the user can answer.
+- `backgroundTasks`: how many commands and agents claude left running, in a chat session; a terminal session always says 0. A session with any isn't suspended for idling.
 - `idleMs`: time since the session last did anything, while live; else `null`.
 - `lastActiveAt`: epoch ms of the session's last activity, from `idleMs` while live, else when its transcript was last written; `null` if it has no transcript.
 - `kind` is what runs now when live, else what the record says.
