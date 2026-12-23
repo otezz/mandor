@@ -1,0 +1,634 @@
+//! The session lists as the sidebar shows them: which rows, in which order, in which state.
+//! Nothing here knows about the toolkit.
+
+use std::collections::{BTreeMap, HashSet};
+
+use serde::Deserialize;
+
+const RECENT_MS: u64 = 24 * 60 * 60 * 1000;
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    pub collapsed: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Session {
+    pub id: String,
+    pub name: String,
+    pub cwd: String,
+    pub kind: String,
+    pub group_id: Option<String>,
+    pub status: String,
+    pub live: bool,
+    pub waiting: bool,
+    pub last_active_at: Option<u64>,
+}
+
+impl Session {
+    pub fn title(&self) -> &str {
+        if self.name.is_empty() {
+            self.folder()
+        } else {
+            &self.name
+        }
+    }
+
+    pub fn folder(&self) -> &str {
+        self.cwd.rsplit('/').find(|p| !p.is_empty()).unwrap_or("")
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct SessionList {
+    pub groups: Vec<Group>,
+    pub sessions: Vec<Session>,
+}
+
+impl SessionList {
+    pub fn group_of(&self, s: &Session) -> Option<&Group> {
+        let id = s.group_id.as_deref()?;
+        self.groups.iter().find(|g| g.id == id)
+    }
+}
+
+/// Where a session list lives: this computer's default profile when both are `None`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Place {
+    pub machine: Option<String>,
+    pub profile: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SessionRef {
+    pub place: Place,
+    pub id: String,
+}
+
+/// One session list and the heading it goes under; the default list has no heading.
+#[derive(Clone, Debug, Default)]
+pub struct Section {
+    pub place: Place,
+    pub heading: Option<Heading>,
+    pub list: SessionList,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heading {
+    pub name: String,
+    pub note: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Filter {
+    #[default]
+    All,
+    Active,
+    Recent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowState {
+    Asks,
+    Unseen,
+    Working,
+    Idle,
+    Asleep,
+}
+
+pub fn row_state(s: &Session) -> RowState {
+    match s.status.as_str() {
+        _ if s.waiting => RowState::Asks,
+        "needs-attention" => RowState::Unseen,
+        "working" => RowState::Working,
+        _ if s.live => RowState::Idle,
+        _ => RowState::Asleep,
+    }
+}
+
+/// A project's tile: its letter, and which of the tile colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tile {
+    pub letter: char,
+    pub color: usize,
+}
+
+pub const TILE_COLORS: usize = 8;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionRow {
+    pub at: SessionRef,
+    pub title: String,
+    pub state: RowState,
+    pub age: String,
+    pub tile: Tile,
+    /// Under a group's header, which already carries the tile.
+    pub grouped: bool,
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupRow {
+    /// Names the group among every list's groups; what collapsing is remembered under.
+    pub key: String,
+    pub place: Place,
+    /// `None` for the sessions in no group.
+    pub id: Option<String>,
+    pub name: String,
+    pub tile: Option<Tile>,
+    pub count: usize,
+    pub collapsed: bool,
+    pub asks: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Heading(Heading),
+    Group(GroupRow),
+    Label { name: String, count: usize },
+    Session(SessionRow),
+    Empty(String),
+}
+
+pub struct ListView<'a> {
+    pub filter: Filter,
+    pub query: &'a str,
+    /// Groups collapsed here only: the ungrouped, and other places' groups.
+    pub collapsed: &'a HashSet<String>,
+    pub current: Option<&'a SessionRef>,
+    pub now_ms: u64,
+}
+
+fn hash(text: &str) -> u32 {
+    text.chars()
+        .fold(0u32, |n, c| n.wrapping_mul(31).wrapping_add(c as u32))
+}
+
+/// A colour for each group, from its id: it survives renaming and reordering. Groups share
+/// a colour only when there are more groups than colours.
+fn tile_colors(groups: &[Group]) -> BTreeMap<&str, usize> {
+    let mut ids: Vec<&str> = groups.iter().map(|g| g.id.as_str()).collect();
+    ids.sort_unstable();
+    let mut used = [false; TILE_COLORS];
+    let mut out = BTreeMap::new();
+    for id in ids {
+        if used.iter().all(|u| *u) {
+            used = [false; TILE_COLORS];
+        }
+        let mut i = hash(id) as usize % TILE_COLORS;
+        while used[i] {
+            i = (i + 1) % TILE_COLORS;
+        }
+        used[i] = true;
+        out.insert(id, i);
+    }
+    out
+}
+
+fn letter(name: &str) -> char {
+    let c = name.trim().chars().next().unwrap_or('?');
+    c.to_uppercase().next().unwrap_or(c)
+}
+
+fn session_tile(s: &Session, list: &SessionList, colors: &BTreeMap<&str, usize>) -> Tile {
+    match list.group_of(s) {
+        Some(g) => Tile {
+            letter: letter(&g.name),
+            color: colors.get(g.id.as_str()).copied().unwrap_or(0),
+        },
+        None => Tile {
+            letter: letter(s.folder()),
+            color: hash(s.folder()) as usize % TILE_COLORS,
+        },
+    }
+}
+
+pub fn tile_for(s: &Session, list: &SessionList) -> Tile {
+    session_tile(s, list, &tile_colors(&list.groups))
+}
+
+/// How long ago, as short as it gets: "now", "5m", "7h", "3d", "6w".
+pub fn age_text(at_ms: Option<u64>, now_ms: u64) -> String {
+    let Some(at) = at_ms else {
+        return String::new();
+    };
+    let minutes = now_ms.saturating_sub(at) / 60_000;
+    let (hours, days) = (minutes / 60, minutes / 60 / 24);
+    match () {
+        _ if minutes < 1 => "now".into(),
+        _ if minutes < 60 => format!("{minutes}m"),
+        _ if hours < 24 => format!("{hours}h"),
+        _ if days < 14 => format!("{days}d"),
+        _ => format!("{}w", days / 7),
+    }
+}
+
+pub fn active_count(sections: &[Section]) -> usize {
+    let sessions = sections.iter().flat_map(|s| &s.list.sessions);
+    sessions.filter(|s| s.live).count()
+}
+
+pub fn needs_you(sections: &[Section]) -> String {
+    let sessions = sections.iter().flat_map(|s| &s.list.sessions);
+    match sessions.filter(|s| s.waiting).count() {
+        0 => "Nothing needs you".into(),
+        1 => "1 session needs you".into(),
+        n => format!("{n} sessions need you"),
+    }
+}
+
+pub fn find<'a>(sections: &'a [Section], at: &SessionRef) -> Option<(&'a Section, &'a Session)> {
+    let section = sections.iter().find(|s| s.place == at.place)?;
+    let session = section.list.sessions.iter().find(|s| s.id == at.id)?;
+    Some((section, session))
+}
+
+struct Rows<'a> {
+    view: &'a ListView<'a>,
+    query: String,
+}
+
+impl Rows<'_> {
+    fn matches(&self, s: &Session) -> bool {
+        self.query.is_empty() || s.title().to_lowercase().contains(&self.query)
+    }
+
+    fn row(&self, section: &Section, s: &Session, tile: Tile, grouped: bool) -> SessionRow {
+        let at = SessionRef {
+            place: section.place.clone(),
+            id: s.id.clone(),
+        };
+        let current = self.view.current == Some(&at);
+        // The session on screen is being seen.
+        let state = match row_state(s) {
+            RowState::Unseen if current => RowState::Idle,
+            state => state,
+        };
+        SessionRow {
+            title: s.title().to_owned(),
+            state,
+            age: age_text(s.last_active_at, self.view.now_ms),
+            tile,
+            grouped,
+            current,
+            at,
+        }
+    }
+
+    fn grouped(&self, section: &Section, out: &mut Vec<Item>) {
+        let list = &section.list;
+        let narrowed = self.view.filter == Filter::Active || !self.query.is_empty();
+        let colors = tile_colors(&list.groups);
+        let is_member = |s: &Session, g: Option<&Group>| match g {
+            Some(g) => s.group_id.as_deref() == Some(&g.id),
+            None => list.group_of(s).is_none(),
+        };
+        for g in list.groups.iter().map(Some).chain([None]) {
+            let members: Vec<&Session> = list
+                .sessions
+                .iter()
+                .filter(|s| is_member(s, g) && self.matches(s))
+                .filter(|s| self.view.filter != Filter::Active || s.live)
+                .collect();
+            if members.is_empty() && (narrowed || g.is_none()) {
+                continue;
+            }
+            let headed = !list.groups.is_empty();
+            let key = format!(
+                "{}/{}/{}",
+                section.place.machine.as_deref().unwrap_or(""),
+                section.place.profile.as_deref().unwrap_or(""),
+                g.map_or("", |g| &g.id)
+            );
+            let saved = g.is_some_and(|g| g.collapsed) && section.place == Place::default();
+            let collapsed = headed && (saved || self.view.collapsed.contains(&key));
+            if headed {
+                out.push(Item::Group(GroupRow {
+                    key,
+                    place: section.place.clone(),
+                    id: g.map(|g| g.id.clone()),
+                    name: g.map_or("Ungrouped", |g| &g.name).to_owned(),
+                    tile: g.map(|g| Tile {
+                        letter: letter(&g.name),
+                        color: colors[g.id.as_str()],
+                    }),
+                    count: members.len(),
+                    collapsed,
+                    asks: members.iter().any(|s| s.waiting),
+                }));
+            }
+            if !collapsed {
+                out.extend(members.into_iter().map(|s| {
+                    let tile = session_tile(s, list, &colors);
+                    Item::Session(self.row(section, s, tile, headed))
+                }));
+            }
+        }
+    }
+
+    fn recent(&self, sections: &[Section], out: &mut Vec<Item>) {
+        let since = self.view.now_ms.saturating_sub(RECENT_MS);
+        let mut hits: Vec<(&Section, &Session)> = sections
+            .iter()
+            .flat_map(|sec| sec.list.sessions.iter().map(move |s| (sec, s)))
+            .filter(|(_, s)| s.last_active_at.is_some_and(|at| at >= since) && self.matches(s))
+            .collect();
+        hits.sort_by_key(|(_, s)| std::cmp::Reverse(s.last_active_at));
+        for (name, live) in [("Active", true), ("Inactive", false)] {
+            let rows: Vec<Item> = hits
+                .iter()
+                .filter(|(_, s)| s.live == live)
+                .map(|(sec, s)| Item::Session(self.row(sec, s, tile_for(s, &sec.list), false)))
+                .collect();
+            if !rows.is_empty() {
+                out.push(Item::Label {
+                    name: name.into(),
+                    count: rows.len(),
+                });
+                out.extend(rows);
+            }
+        }
+    }
+}
+
+pub fn items(sections: &[Section], view: &ListView) -> Vec<Item> {
+    let query = view.query.trim();
+    let rows = Rows {
+        view,
+        query: query.to_lowercase(),
+    };
+    let mut out = Vec::new();
+    if view.filter == Filter::Recent {
+        rows.recent(sections, &mut out);
+    } else {
+        for section in sections {
+            let mut body = Vec::new();
+            rows.grouped(section, &mut body);
+            let narrowed = view.filter == Filter::Active || !query.is_empty();
+            if let Some(h) = &section.heading
+                && (!body.is_empty() || !narrowed)
+            {
+                out.push(Item::Heading(h.clone()));
+            }
+            out.append(&mut body);
+        }
+    }
+    if out.is_empty() {
+        out.push(Item::Empty(match view.filter {
+            _ if !query.is_empty() => format!("No session matches \u{201c}{query}\u{201d}"),
+            Filter::All => "No sessions yet".into(),
+            Filter::Active => "Nothing is running".into(),
+            Filter::Recent => "Nothing in the last day".into(),
+        }));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: u64 = 1_800_000_000_000;
+    const HOUR: u64 = 3_600_000;
+
+    fn session(id: &str, group: Option<&str>, live: bool, age_ms: u64) -> Session {
+        Session {
+            id: id.into(),
+            name: format!("Session {id}"),
+            cwd: "/home/me/code/lumen".into(),
+            group_id: group.map(Into::into),
+            status: if live { "idle" } else { "suspended" }.into(),
+            live,
+            last_active_at: Some(NOW - age_ms),
+            ..Session::default()
+        }
+    }
+
+    fn group(id: &str) -> Group {
+        Group {
+            id: id.into(),
+            name: id.into(),
+            collapsed: false,
+        }
+    }
+
+    fn sections() -> Vec<Section> {
+        vec![Section {
+            list: SessionList {
+                groups: vec![group("web"), group("api"), group("empty")],
+                sessions: vec![
+                    session("a", Some("api"), true, 0),
+                    session("b", Some("web"), false, 2 * HOUR),
+                    session("c", None, true, 5 * HOUR),
+                    session("d", Some("web"), true, 30 * HOUR),
+                ],
+            },
+            ..Section::default()
+        }]
+    }
+
+    fn shown(sections: &[Section], filter: Filter, query: &str, shut: &[&str]) -> Vec<String> {
+        let collapsed = shut.iter().map(|s| s.to_string()).collect();
+        let view = ListView {
+            filter,
+            query,
+            collapsed: &collapsed,
+            current: None,
+            now_ms: NOW,
+        };
+        items(sections, &view)
+            .into_iter()
+            .map(|i| match i {
+                Item::Heading(h) => format!("== {} {}", h.name, h.note),
+                Item::Group(g) => format!("# {} {}", g.name, g.count),
+                Item::Label { name, count } => format!("- {name} {count}"),
+                Item::Session(s) => s.at.id,
+                Item::Empty(text) => text,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn all_keeps_group_order_and_empty_groups() {
+        assert_eq!(
+            shown(&sections(), Filter::All, "", &[]),
+            [
+                "# web 2",
+                "b",
+                "d",
+                "# api 1",
+                "a",
+                "# empty 0",
+                "# Ungrouped 1",
+                "c"
+            ]
+        );
+    }
+
+    #[test]
+    fn active_hides_stopped_sessions_and_groups_left_empty() {
+        assert_eq!(
+            shown(&sections(), Filter::Active, "", &[]),
+            ["# web 1", "d", "# api 1", "a", "# Ungrouped 1", "c"]
+        );
+        assert_eq!(active_count(&sections()), 3);
+    }
+
+    #[test]
+    fn recent_is_one_list_newest_first_without_older_sessions() {
+        assert_eq!(
+            shown(&sections(), Filter::Recent, "", &[]),
+            ["- Active 2", "a", "c", "- Inactive 1", "b"]
+        );
+    }
+
+    #[test]
+    fn search_ignores_case_and_says_when_nothing_matches() {
+        assert_eq!(
+            shown(&sections(), Filter::All, " SESSION B ", &[]),
+            ["# web 1", "b"]
+        );
+        assert_eq!(
+            shown(&sections(), Filter::All, "zzz", &[]),
+            ["No session matches \u{201c}zzz\u{201d}"]
+        );
+    }
+
+    #[test]
+    fn collapsed_groups_keep_their_header_and_say_that_one_asks() {
+        let mut s = sections();
+        s[0].list.groups[0].collapsed = true;
+        s[0].list.sessions[1].waiting = true;
+        assert_eq!(
+            shown(&s, Filter::All, "", &["//"]),
+            ["# web 2", "# api 1", "a", "# empty 0", "# Ungrouped 1"]
+        );
+        let none = HashSet::new();
+        let view = ListView {
+            filter: Filter::All,
+            query: "",
+            collapsed: &none,
+            current: None,
+            now_ms: NOW,
+        };
+        let Item::Group(web) = &items(&s, &view)[0] else {
+            panic!("a header first")
+        };
+        assert!(web.asks && web.collapsed);
+    }
+
+    #[test]
+    fn a_list_without_groups_has_no_headers() {
+        let mut s = sections();
+        s[0].list.groups.clear();
+        assert_eq!(shown(&s, Filter::All, "", &["//"]), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn other_machines_come_under_their_heading() {
+        let mut s = sections();
+        s.push(Section {
+            place: Place {
+                machine: Some("m1".into()),
+                profile: None,
+            },
+            heading: Some(Heading {
+                name: "Studio Mac".into(),
+                note: "Connected".into(),
+            }),
+            list: SessionList {
+                groups: vec![],
+                sessions: vec![session("far", None, true, 0)],
+            },
+        });
+        let all = shown(&s, Filter::All, "", &[]);
+        assert_eq!(all[all.len() - 2..], ["== Studio Mac Connected", "far"]);
+        assert!(
+            !shown(&s, Filter::All, "session b", &[])
+                .iter()
+                .any(|r| r.contains("Studio"))
+        );
+    }
+
+    #[test]
+    fn states_put_a_question_before_everything() {
+        let mut s = session("a", None, true, 0);
+        s.status = "working".into();
+        assert_eq!(row_state(&s), RowState::Working);
+        s.waiting = true;
+        assert_eq!(row_state(&s), RowState::Asks);
+        s.waiting = false;
+        s.status = "needs-attention".into();
+        assert_eq!(row_state(&s), RowState::Unseen);
+        s.status = "suspended".into();
+        s.live = false;
+        assert_eq!(row_state(&s), RowState::Asleep);
+    }
+
+    #[test]
+    fn the_session_on_screen_is_not_unseen() {
+        let mut s = sections();
+        s[0].list.sessions[0].status = "needs-attention".into();
+        let at = SessionRef {
+            place: Place::default(),
+            id: "a".into(),
+        };
+        let none = HashSet::new();
+        for (current, want) in [(None, RowState::Unseen), (Some(&at), RowState::Idle)] {
+            let view = ListView {
+                filter: Filter::Active,
+                query: "session a",
+                collapsed: &none,
+                current,
+                now_ms: NOW,
+            };
+            let Item::Session(row) = &items(&s, &view)[1] else {
+                panic!("a session row")
+            };
+            assert_eq!(row.state, want);
+        }
+    }
+
+    #[test]
+    fn ages_are_short() {
+        let age = |ms| age_text(Some(NOW - ms), NOW);
+        assert_eq!(age(59_000), "now");
+        assert_eq!(age(5 * 60_000), "5m");
+        assert_eq!(age(23 * HOUR), "23h");
+        assert_eq!(age(3 * 24 * HOUR), "3d");
+        assert_eq!(age(45 * 24 * HOUR), "6w");
+        assert_eq!(age_text(None, NOW), "");
+        assert_eq!(
+            age_text(Some(NOW + 5_000), NOW),
+            "now",
+            "a clock ahead of ours"
+        );
+    }
+
+    #[test]
+    fn groups_get_different_colours_until_they_run_out() {
+        let groups: Vec<Group> = (0..10).map(|i| group(&format!("g{i}"))).collect();
+        let colors = tile_colors(&groups);
+        let first: HashSet<usize> = tile_colors(&groups[..8]).into_values().collect();
+        assert_eq!(first.len(), TILE_COLORS);
+        assert_eq!(colors.len(), 10);
+        let mut reordered = groups.clone();
+        reordered.reverse();
+        assert_eq!(tile_colors(&reordered), colors);
+    }
+
+    #[test]
+    fn the_footer_counts_who_needs_you() {
+        let mut s = sections();
+        assert_eq!(needs_you(&s), "Nothing needs you");
+        s[0].list.sessions[0].waiting = true;
+        assert_eq!(needs_you(&s), "1 session needs you");
+        s[0].list.sessions[1].waiting = true;
+        assert_eq!(needs_you(&s), "2 sessions need you");
+    }
+}

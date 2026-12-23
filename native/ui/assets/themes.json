@@ -282,17 +282,6 @@
         "#70c0b1",
         "#eaeaea"
       ]
-    },
-    "chrome": {
-      "bg": "#282c34",
-      "bgAlt": "#1a1d22",
-      "titlebar": "#121417",
-      "border": "#464a50",
-      "accentBg": "#464a50",
-      "fg": "#ffffff",
-      "fgDim": "#a9abae",
-      "accent": "#7aa6da",
-      "red": "#d54e53"
     }
   }
 }

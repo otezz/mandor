@@ -154,7 +154,10 @@ impl Api {
             .base
             .replacen("http://", "ws://", 1)
             .replacen("https://", "wss://", 1);
-        let url = format!("{ws_base}/ws?clientId={}", self.inner.client_id);
+        let url = format!(
+            "{ws_base}/ws?clientId={}&streams=shown",
+            self.inner.client_id
+        );
         let mut req = url.into_client_request()?;
         req.headers_mut().insert(
             "Authorization",

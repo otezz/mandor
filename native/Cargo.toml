@@ -1,38 +1,20 @@
-[package]
-name = "mandor-native"
+[workspace]
+members = ["ui", "desktop"]
+resolver = "3"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
-description = "Trial native (GPUI) client for Mandor's remote API"
 license = "MIT"
 publish = false
 
-[features]
-default = ["alacritty"]
-alacritty = ["dep:alacritty_terminal"]
-ghostty = ["dep:ghostty-vt"]
+# Rune moves fast: change this commit on purpose, in its own commit, after
+# running the tests and the README's measurements.
+[workspace.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 
-[dependencies]
-gpui = "=0.3.0"
-gpui-component = { version = "=1.0.0", default-features = false, features = ["gpui-pre"] }
-alacritty_terminal = { version = "=0.26.0", optional = true }
-ghostty-vt = { version = "=0.9.0", optional = true, default-features = false }
-anyhow = "1"
-base64 = "0.22"
-env_logger = "0.11"
-futures = "0.3"
-log = "0.4"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tokio = { version = "1", features = ["rt", "macros", "sync", "net", "time"] }
-tokio-tungstenite = "0.30"
-ureq = { version = "3", features = ["json"] }
-uuid = { version = "1", features = ["v4"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "runtime_shaders"] }
-
-[target.'cfg(not(target_os = "linux"))'.dependencies]
-gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"] }
+[workspace.lints.rust]
+unsafe_code = "forbid"
 
 [profile.release]
 strip = true

@@ -1,0 +1,61 @@
+//! Mandor's native desktop client: a window around `mandor-ui`, talking to a running Mandor.
+//!
+//! MANDOR_URL (default http://127.0.0.1:7420), MANDOR_TOKEN or MANDOR_TOKEN_FILE,
+//! MANDOR_READONLY=1 (never write), MANDOR_THEME (over the saved one).
+
+use mandor_ui::api::{Api, token_from_env};
+use mandor_ui::app::App;
+use mandor_ui::{demo, gallery, style, views};
+use rune::{AppSpec, Cx, El};
+
+type Scene = (&'static str, fn(&mut App));
+
+/// Made-up content, for pictures: `mandor-native --scene sidebar --snap out.png`.
+const SCENES: &[Scene] = &[
+    ("sidebar", |a| replace(a, demo::app())),
+    ("gallery", |a| {
+        replace(a, demo::app());
+        a.gallery = true;
+    }),
+];
+
+fn replace(app: &mut App, mut with: App) {
+    with.fixed_theme = app.fixed_theme.take();
+    *app = with;
+}
+
+fn view(app: &App, cx: &mut Cx<App>) -> El {
+    if app.gallery {
+        return gallery::view(app, cx);
+    }
+    views::root(app, cx)
+}
+
+fn load() -> App {
+    let url = std::env::var("MANDOR_URL").unwrap_or("http://127.0.0.1:7420".into());
+    let readonly = std::env::var("MANDOR_READONLY").is_ok_and(|v| v == "1");
+    let mut app = match token_from_env() {
+        Ok(token) => App::new(Some(Api::new(url, token, readonly))),
+        Err(e) => {
+            let mut app = App::new(None);
+            app.trouble = Some(format!("{e:#}"));
+            app
+        }
+    };
+    app.fixed_theme = std::env::var("MANDOR_THEME").ok();
+    app
+}
+
+fn main() {
+    env_logger::init();
+    rune::App::new(AppSpec::<App> {
+        min_size: Some((360.0, 420.0)),
+        scenes: SCENES,
+        families: (style::SANS, style::MONO),
+        setup: Some(|app, waker| app.start(waker)),
+        poll: Some(App::poll),
+        ..AppSpec::new("Mandor", (1240.0, 800.0), load, view)
+    })
+    .app_id("com.otezz.mandor-native")
+    .run();
+}

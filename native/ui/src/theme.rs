@@ -72,16 +72,18 @@ impl TryFrom<String> for Rgba {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Theme {
+    #[serde(default)]
     pub label: String,
-    pub chrome: Chrome,
+    /// Themes made from a terminal palette have none; it is derived from `term`.
+    chrome: Option<Chrome>,
     #[serde(default)]
     roles: OwnRoles,
     pub term: TermColors,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Chrome {
+struct Chrome {
     bg: Rgba,
     fg: Rgba,
     fg_dim: Rgba,
@@ -152,11 +154,29 @@ fn readable(color: Rgba, backgrounds: &[Rgba], toward: Rgba) -> Rgba {
 
 impl Theme {
     pub fn is_dark(&self) -> bool {
-        self.chrome.bg.is_dark()
+        self.chrome().bg.is_dark()
+    }
+
+    fn chrome(&self) -> Chrome {
+        self.chrome.unwrap_or_else(|| {
+            let (bg, fg) = (self.term.background, self.term.foreground);
+            Chrome {
+                bg,
+                fg,
+                fg_dim: fg.mix(bg, 0.4),
+                accent: self.term.ansi[12],
+                red: self.term.ansi[9],
+                titlebar: if bg.is_dark() {
+                    bg.mix(Rgba::BLACK, 0.55)
+                } else {
+                    bg.mix(Rgba::BLACK, 0.04)
+                },
+            }
+        })
     }
 
     pub fn roles(&self) -> Roles {
-        let (c, own) = (&self.chrome, &self.roles);
+        let (c, own) = (self.chrome(), &self.roles);
         let dark = self.is_dark();
         let (toward, against) = if dark {
             (Rgba::WHITE, Rgba::BLACK)

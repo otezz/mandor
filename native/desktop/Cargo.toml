@@ -1,0 +1,16 @@
+[package]
+name = "mandor-native"
+description = "Mandor's native desktop client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+mandor-ui = { path = "../ui" }
+rune = { workspace = true, features = ["tooling"] }
+anyhow = "1"
+env_logger = "0.11"

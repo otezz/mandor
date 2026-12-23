@@ -1,0 +1,40 @@
+use rune::El;
+
+use crate::app::{App, Shown};
+use crate::components::icons::{BACK, PANEL};
+use crate::components::{header_bar, icon_button, main_panel, note, tile, title};
+use crate::sessions::{find, tile_for};
+use crate::style::Ui;
+
+pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
+    let mut head = header_bar(ui);
+    if ui.narrow {
+        head = head.child(
+            icon_button(ui, &BACK, "Back to sessions")
+                .key("back")
+                .on_press(|a: &mut App| a.shown = Shown::List),
+        );
+    } else if !beside_sidebar {
+        head = head.child(
+            icon_button(ui, &PANEL, "Show sidebar")
+                .key("show-sidebar")
+                .on_press(|a: &mut App| a.sidebar_open = true),
+        );
+    }
+    let open = app.current.as_ref().and_then(|at| find(&app.sections, at));
+    let body = match open {
+        Some((section, s)) => {
+            let group = section.list.group_of(s).map_or("", |g| &g.name);
+            head = head
+                .child(tile(ui, tile_for(s, &section.list)))
+                .child(title(ui, group, s.title()));
+            note(ui, s.title(), "The conversation isn't built yet.")
+        }
+        None => note(
+            ui,
+            "What should Claude work on?",
+            "Starting a session from here isn't built yet.",
+        ),
+    };
+    main_panel(ui, beside_sidebar).child(head).child(body)
+}

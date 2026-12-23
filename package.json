@@ -5,9 +5,9 @@
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev --config src-tauri/tauri.dev.conf.json",
-    "fmt": "prettier --write ui && cargo fmt --manifest-path src-tauri/Cargo.toml",
-    "fmt:check": "prettier --check ui && cargo fmt --check --manifest-path src-tauri/Cargo.toml",
-    "test": "bun test tests && cargo test --manifest-path src-tauri/Cargo.toml",
+    "fmt": "prettier --write ui && cargo fmt --manifest-path src-tauri/Cargo.toml && cargo fmt --all --manifest-path native/Cargo.toml",
+    "fmt:check": "prettier --check ui && cargo fmt --check --manifest-path src-tauri/Cargo.toml && cargo fmt --all --check --manifest-path native/Cargo.toml",
+    "test": "bun test tests && cargo test --manifest-path src-tauri/Cargo.toml && cargo test --manifest-path native/Cargo.toml",
     "prepare": "git config core.hooksPath .githooks"
   },
   "devDependencies": {

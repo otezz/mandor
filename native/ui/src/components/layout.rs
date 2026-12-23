@@ -1,0 +1,151 @@
+use rune::{Cx, El, ScrollSpec, col, el, row, text};
+
+use crate::style::{SIDEBAR_W, Ui, radius, space};
+
+/// Marks what the keyboard is on, the same way everywhere.
+pub fn focus_ring<S>(ui: &Ui, cx: &mut Cx<S>) {
+    cx.focus_ring(2.0, 1.0, ui.c.done);
+}
+
+/// The window's background, holding everything else side by side.
+pub fn screen(ui: &Ui) -> El {
+    row().w_full().h_full().fill(ui.c.canvas)
+}
+
+pub fn sidebar_panel(ui: &Ui) -> El {
+    let panel = col().key("sidebar").h_full().min_h(0.0);
+    if ui.narrow {
+        panel.w_full()
+    } else {
+        panel.w(SIDEBAR_W)
+    }
+}
+
+/// The app's name along the top of the sidebar, with room for buttons at the end.
+pub fn brand_bar(ui: &Ui) -> El {
+    row()
+        .w_full()
+        .h(ui.pick(52.0, 60.0))
+        .pl(space::S4)
+        .pr(space::S3)
+        .center_y()
+        .justify_between()
+        .child(text("Mandor").font(ui.brand()).color(ui.c.text))
+}
+
+/// The sidebar's navigation buttons and search, one under the other.
+pub fn nav_list() -> El {
+    col().w_full().px(space::S2).pb(space::S3).gap(1.0)
+}
+
+/// Holds a set of `tab`s.
+pub fn tab_bar(ui: &Ui) -> El {
+    row()
+        .w_full()
+        .px(space::S4)
+        .pb(ui.pick(space::S1, space::S2))
+        .gap(ui.pick(space::S4, space::S5))
+}
+
+/// The sidebar's rows and their headers, scrolling when they don't fit.
+pub fn row_list(key: &'static str, rows: impl IntoIterator<Item = El>) -> El {
+    let rows = col().w_full().px(space::S2).pb(space::S4).children(rows);
+    scroller(key).child(rows)
+}
+
+/// A quiet line along the bottom of the sidebar, with room for buttons at the end.
+pub fn footer_bar(ui: &Ui, status: &str) -> El {
+    row()
+        .w_full()
+        .pl(space::S4)
+        .pr(space::S3)
+        .pt(space::S2)
+        .pb(space::S3)
+        .gap(space::S2)
+        .center_y()
+        .child(
+            text(status)
+                .key("status")
+                .font(ui.small())
+                .color(ui.c.quiet)
+                .grow(1.0)
+                .truncate_fade(),
+        )
+}
+
+/// The surface the conversation sits on, inset from the window's edges.
+pub fn main_panel(ui: &Ui, beside_sidebar: bool) -> El {
+    let panel = col()
+        .key("main")
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .fill(ui.c.surface);
+    if ui.narrow {
+        return panel;
+    }
+    let left = if beside_sidebar { 0.0 } else { space::S2 };
+    panel
+        .mt(space::S2)
+        .mb(space::S2)
+        .mr(space::S2)
+        .ml(left)
+        .radius(radius::CARD)
+        .border(1.0, ui.c.line)
+        .clip_rounded(radius::CARD)
+}
+
+/// The strip along the top of the main panel.
+pub fn header_bar(ui: &Ui) -> El {
+    row()
+        .w_full()
+        .h(ui.pick(48.0, 56.0))
+        .pl(ui.pick(space::S4, space::S1))
+        .pr(space::S3)
+        .gap(space::S2)
+        .center_y()
+}
+
+/// A project's name and the session's title: "lumen / Fix the reconnect".
+pub fn title(ui: &Ui, project: &str, name: &str) -> El {
+    let mut line = row().grow(1.0).min_w(0.0).gap(space::S2).center_y();
+    if !ui.narrow && !project.is_empty() {
+        let crumb = format!("{project} /");
+        line = line.child(text(crumb).font(ui.body()).color(ui.c.quiet));
+    }
+    line.child(
+        text(name)
+            .font(ui.body_strong())
+            .color(ui.c.text)
+            .grow(1.0)
+            .truncate_fade(),
+    )
+}
+
+/// A column that scrolls when its content doesn't fit.
+fn scroller(key: &'static str) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+}
+
+pub(super) fn hairline(ui: &Ui) -> El {
+    el().w_full().h(1.0).fill(ui.c.line)
+}
+
+/// A heading and a line under it, in the middle of an empty panel.
+pub fn note(ui: &Ui, heading: &str, detail: &str) -> El {
+    col()
+        .w_full()
+        .grow(1.0)
+        .center()
+        .gap(space::S2)
+        .px(space::S5)
+        .child(text(heading).font(ui.heading()).color(ui.c.text))
+        .child(text(detail).font(ui.body()).color(ui.c.quiet))
+}

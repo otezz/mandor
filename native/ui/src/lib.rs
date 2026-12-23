@@ -1,0 +1,16 @@
+//! Mandor's native interface: the views and everything behind them that isn't tied to a
+//! platform. A program supplies the window (`desktop/`).
+//!
+//! Views are built only from `components`, which are the only code that reads `style`.
+
+pub mod api;
+pub mod app;
+pub mod chat_model;
+pub mod components;
+pub mod demo;
+pub mod gallery;
+pub mod sessions;
+pub mod style;
+pub mod term;
+pub mod theme;
+pub mod views;
