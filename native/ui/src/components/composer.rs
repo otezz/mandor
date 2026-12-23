@@ -1,7 +1,7 @@
 use rune::edit::TextEdit;
 use rune::{Align, El, Icon, Side, Tx, auto_grow, col, el, row, text, text_input};
 
-use super::icons::{CHECK, CHEVRON_DOWN, CLOSE, FOLDER, STOP, UP, icon, small_icon};
+use super::icons::{CHECK, CHEVRON_DOWN, CLOSE, DOWN, FILE, FOLDER, STOP, UP, icon, small_icon};
 use super::layout::hairline;
 use crate::style::{COLUMN_W, Ui, radius, space};
 
@@ -40,6 +40,7 @@ pub fn message_field<S: 'static>(
     field: fn(&mut S) -> &mut TextEdit,
     send: impl Fn(&mut S, &mut Tx) + 'static,
     keys: impl Fn(&mut S, &rune::KeyEvent, &mut Tx) -> bool + 'static,
+    paste: impl Fn(&mut S, &rune::ClipboardContent) -> bool + 'static,
 ) -> El {
     let input = text_input(value, ui.reading())
         .key(key)
@@ -49,7 +50,8 @@ pub fn message_field<S: 'static>(
         .label("Message")
         .on_edit(field)
         .on_submit(send)
-        .on_input_key(keys);
+        .on_input_key(keys)
+        .on_input_paste(move |s: &mut S, content, _| paste(s, content));
     col()
         .w_full()
         .min_h(58.0)
@@ -276,6 +278,134 @@ pub fn attachment(ui: &Ui, preview: El, remove: El) -> El {
             .pin(None, Some(space::S1), Some(space::S1), None)
             .fill(ui.c.r#box),
     )
+}
+
+/// A file that goes along, by its name; `path` in full as its tooltip.
+pub fn file_chip(ui: &Ui, path: &str, remove: El) -> El {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    row()
+        .h(28.0)
+        .max_w(240.0)
+        .pl(space::S2)
+        .pr(space::S1)
+        .gap(6.0)
+        .center_y()
+        .radius(radius::SMALL)
+        .fill(ui.c.control)
+        .help(path)
+        .child(small_icon(&FILE, ui.c.quiet))
+        .child(
+            text(name)
+                .font(ui.body())
+                .color(ui.c.text)
+                .min_w(0.0)
+                .shrink()
+                .truncate(),
+        )
+        .child(remove)
+}
+
+/// Goes back to the end of the conversation; it floats above the message box.
+pub fn jump_button(ui: &Ui) -> El {
+    let side = ui.pick(32.0, 40.0);
+    row()
+        .size(side, side)
+        .center()
+        .radius(side / 2.0)
+        .fill(ui.c.raised)
+        .border(1.0, ui.c.line)
+        .shadow(2.0, 8.0, ui.c.shadow)
+        .hover_brightness(1.1)
+        .role("button")
+        .label("Jump to the latest")
+        .help("Jump to the latest")
+        .child(icon(&DOWN, ui.c.text))
+}
+
+/// Places what floats above the message box, in the middle.
+pub fn above_box(ui: &Ui, floating: El) -> El {
+    let up = ui.pick(32.0, 40.0) + space::S3;
+    row()
+        .pin(Some(0.0), Some(-up), Some(0.0), None)
+        .justify_center()
+        .child(floating)
+}
+
+/// Commands for what is typed, on top of the box keyed `anchor`. The text keeps the keyboard.
+pub fn suggestion_list(ui: &Ui, anchor: &str, items: impl IntoIterator<Item = El>) -> El {
+    col()
+        .key("suggestions")
+        .w(ui.pick(480.0, 340.0))
+        .padding(space::S1)
+        .radius(radius::CARD)
+        .fill(ui.c.raised)
+        .border(1.0, ui.c.line)
+        .shadow(10.0, 30.0, ui.c.shadow)
+        .role("listbox")
+        .label("Commands")
+        .anchored_fit(anchor, Side::Top, Align::Start, space::S1)
+        .children(items)
+}
+
+/// One command in a `suggestion_list`.
+pub fn suggestion(ui: &Ui, name: &str, hint: &str, about: &str, chosen: bool) -> El {
+    let mut line = row()
+        .w_full()
+        .min_h(ui.pick(30.0, 44.0))
+        .px(space::S2)
+        .gap(space::S2)
+        .center_y()
+        .radius(radius::SMALL)
+        .hover_fill(ui.c.control)
+        .role("option")
+        .label(name)
+        .a11y_selected(chosen)
+        .preserve_focus_on_press(true)
+        .child(text(format!("/{name}")).font(ui.code()).color(ui.c.text));
+    if !hint.is_empty() {
+        line = line.child(
+            text(hint)
+                .font(ui.small())
+                .color(ui.c.faint)
+                .max_w(140.0)
+                .truncate(),
+        );
+    }
+    line = line.child(
+        text(about)
+            .font(ui.small())
+            .color(ui.c.quiet)
+            .grow(1.0)
+            .min_w(0.0)
+            .truncate(),
+    );
+    if chosen {
+        line.fill(ui.c.control)
+    } else {
+        line
+    }
+}
+
+/// Lies over the conversation while files are held over it.
+pub fn drop_note(ui: &Ui) -> El {
+    col()
+        .key("drop-note")
+        .pin(
+            Some(space::S2),
+            Some(space::S2),
+            Some(space::S2),
+            Some(space::S2),
+        )
+        .center()
+        .radius(radius::CARD)
+        .fill(ui.c.surface.alpha(0.9))
+        .border(1.5, ui.c.done)
+        .inert()
+        .child(
+            text("Drop to add to the message")
+                .font(ui.heading())
+                .color(ui.c.text),
+        )
 }
 
 /// A round button over a picture.

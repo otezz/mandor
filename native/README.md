@@ -68,8 +68,8 @@ Then what the web interface has besides:
 - [ ] Drag to reorder sessions and groups, and between groups
 - [ ] Split view and tiled groups
 - [ ] Find in a conversation and in a terminal
-- [ ] Message box: images and files (paste, drop, copy to another machine), slash command and
-      file suggestions, prompt suggestion, send now and withdraw for queued messages
+- [x] Message box: images and files (paste, drop, pick, copy to another machine), slash command
+      suggestions, prompt suggestion, send now and withdraw for queued messages
 - [ ] Background tasks, `/mcp`, `/usage`, context and cost, image viewer
 - [ ] Approval requests from sessions
 - [ ] Dialogs: close (with its worktree), resume, quit, restart after an update, paste

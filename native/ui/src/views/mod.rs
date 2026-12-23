@@ -25,6 +25,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
     screen(&ui)
         .child(title_bar(&ui, cx.chrome_insets(), window_buttons(app, &ui)))
         .child(panes(sidebar.into_iter().chain(panel)))
+        .children(chat::suggestions(app, &ui))
         .children(chat::open_menu(app, &ui))
 }
 

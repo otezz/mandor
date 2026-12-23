@@ -2,7 +2,7 @@ use rune::El;
 
 use crate::app::{App, Shown};
 use crate::components::icons::BACK;
-use crate::components::{header_bar, icon_button, main_panel, note, tile, title};
+use crate::components::{drop_note, header_bar, icon_button, main_panel, note, tile, title};
 use crate::sessions::{find, tile_for};
 use crate::style::Ui;
 use crate::views::chat;
@@ -36,5 +36,12 @@ pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
             "Starting a session from here isn't built yet.",
         )],
     };
-    main_panel(ui, beside_sidebar).child(head).children(body)
+    let panel = main_panel(ui, beside_sidebar).child(head).children(body);
+    if app.conversation().is_none() {
+        return panel;
+    }
+    panel
+        .on_drop_files(App::drop_files)
+        .on_drop_hover(|a: &mut App, over, _| a.dropping = over)
+        .children(app.dropping.then(|| drop_note(ui)))
 }

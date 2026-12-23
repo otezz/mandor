@@ -276,6 +276,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
             App::draft_text,
             App::send,
             |_, _, _| false,
+            |_, _| false,
         )
     };
     let foot = |stop, enabled| {
@@ -311,7 +312,10 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
             dock(ui)
                 .child(
                     message_box(ui, false, false)
-                        .child(attachment_row([taken]))
+                        .child(attachment_row([
+                            taken,
+                            file_chip(ui, "/tmp/notes.txt", remove_button(ui, "Remove file")),
+                        ]))
                         .child(field("Message Claude"))
                         .child(foot(false, true)),
                 )
@@ -324,6 +328,21 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 .child(divider(ui))
                 .child(foot(true, true)),
         ))
+        .child(one("Jump to the latest, and files held over", {
+            let floating = dock(ui).child(above_box(ui, jump_button(ui)));
+            stack([
+                floating.pt(space::S6),
+                nothing().child(drop_note(ui)).h(60.0),
+            ])
+        }))
+        .child(one("Suggestions", {
+            let items = [
+                suggestion(ui, "review", "[branch]", "Look at the changes", true),
+                suggestion(ui, "compact", "", "Shorten the conversation", false),
+            ];
+            let anchor = row().key("gallery-box").child(link_button(ui, "/re"));
+            stack([anchor.pt(80.0)]).child(suggestion_list(ui, "gallery-box", items))
+        }))
         .child(part(
             ui,
             "Usage",

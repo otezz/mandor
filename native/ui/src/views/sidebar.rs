@@ -1,6 +1,6 @@
 use rune::{El, Tx};
 
-use crate::app::App;
+use crate::app::{App, COMPOSER};
 use crate::components::icons::{GEAR, LAPTOP, PEN, PERSON};
 use crate::components::{
     empty_line, footer_bar, group_header, icon_button, label_header, nav_button, nav_list,
@@ -67,12 +67,15 @@ fn item(ui: &Ui, item: &Item) -> El {
                 .on_press(move |a: &mut App| a.toggle_group(&group))
         }
         Item::Session(s) => {
-            let at = s.at.clone();
+            let (at, narrow) = (s.at.clone(), ui.narrow);
             session_row(ui, s)
                 .key(row_key(&s.at))
                 .on_press(move |a: &mut App, tx: &mut Tx| {
                     tx.instant();
                     a.open(at.clone());
+                    if !narrow {
+                        tx.focus_when_shown(COMPOSER, false);
+                    }
                 })
         }
     }

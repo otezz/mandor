@@ -7,6 +7,7 @@ use rune::Tx;
 use rune::edit::TextEdit;
 use serde_json::{Value, json};
 
+use super::compose::{Added, Suggest};
 use super::{App, Link, Msg};
 use crate::api::Api;
 use crate::chat::{AskKind, ChatModel, Signal};
@@ -27,11 +28,14 @@ pub struct Chats {
     /// The kept sessions, the one last looked at first.
     recent: Vec<SessionRef>,
     pub draft: Draft,
-    drafts: HashMap<SessionRef, Draft>,
+    pub(super) drafts: HashMap<SessionRef, Draft>,
     /// A queued message being taken back to edit, with its pictures.
     editing: Option<(String, Vec<Attachment>)>,
     /// How far back in the sent messages the box is.
     recalled: usize,
+    pub(super) suggest: Suggest,
+    /// When Ctrl+X was pressed.
+    pub(super) chord: Option<f64>,
 }
 
 impl Chats {
@@ -69,6 +73,8 @@ pub enum ChatMsg {
     Failed(String),
     /// A message that didn't go out goes back into the box.
     NotSent(Draft, String),
+    /// Pictures and files the user added to the message.
+    Added(Added),
     /// A queued message's pictures, before it is taken back.
     Editing(String, Vec<Attachment>),
 }
@@ -102,7 +108,7 @@ fn attachments(images: &[Attachment]) -> Vec<Value> {
         json!({
             "media_type": i.media_type,
             "data": &*i.data,
-            "thumb": format!("data:{};base64,{}", i.media_type, i.data),
+            "thumb": &*i.thumb,
         })
     };
     images.iter().map(image).collect()
@@ -150,15 +156,23 @@ impl App {
         self.chats.open.insert(at, c);
     }
 
+    /// Puts this in the message box, which keeps the keyboard if it had it, and returns what
+    /// was in there.
+    fn put_draft(&mut self, mut draft: Draft) -> Draft {
+        draft.text.focused = self.chats.draft.text.focused;
+        std::mem::replace(&mut self.chats.draft, draft)
+    }
+
     pub(super) fn swap_draft(&mut self, from: Option<SessionRef>) {
         self.menu = None;
         self.chats.recalled = 0;
-        let old = std::mem::take(&mut self.chats.draft);
+        let old = self.put_draft(Draft::default());
         if let Some(from) = from.filter(|_| !old.is_empty()) {
             self.chats.drafts.insert(from, old);
         }
         if let Some(at) = &self.current {
-            self.chats.draft = self.chats.drafts.remove(at).unwrap_or_default();
+            let kept = self.chats.drafts.remove(at).unwrap_or_default();
+            self.put_draft(kept);
         }
     }
 
@@ -331,8 +345,10 @@ impl App {
         let now = self.now_ms();
         let on_screen = self.on_screen(&at);
         let Some(c) = self.chats.open.get_mut(&at) else {
-            if let ChatMsg::NotSent(draft, _) = msg {
-                self.chats.drafts.insert(at, draft);
+            match msg {
+                ChatMsg::NotSent(draft, _) => drop(self.chats.drafts.insert(at, draft)),
+                ChatMsg::Added(added) => self.added(&at, added),
+                _ => {}
             }
             return false;
         };
@@ -360,10 +376,17 @@ impl App {
                 c.model.now_ms = now;
                 c.model.say(&why, true);
                 if on_screen && self.chats.draft.is_empty() {
-                    self.chats.draft = draft;
+                    self.put_draft(draft);
                 } else {
                     self.chats.drafts.insert(at, draft);
                 }
+            }
+            ChatMsg::Added(added) => {
+                c.model.now_ms = now;
+                for why in &added.failed {
+                    c.model.say(why, true);
+                }
+                self.added(&at, added);
             }
             ChatMsg::Editing(uuid, images) => {
                 self.chats.editing = Some((uuid.clone(), images));
@@ -434,9 +457,9 @@ impl App {
         let Some(c) = self.chats.open.get_mut(&at) else {
             return;
         };
-        let text = self.chats.draft.text.text.trim().to_owned();
+        let text = self.chats.draft.message();
         if !c.model.asks.is_empty() && self.chats.draft.images.is_empty() {
-            self.chats.draft = Draft::default();
+            self.put_draft(Draft::default());
             return self.answer_instead(text);
         }
         if text == "/clear" || text.starts_with("/clear ") {
@@ -445,10 +468,10 @@ impl App {
                 false,
             );
         }
-        let draft = std::mem::take(&mut self.chats.draft);
+        let running = c.running;
+        let draft = self.put_draft(Draft::default());
         self.chats.recalled = 0;
         tx.scroll_to_bottom(TRANSCRIPT);
-        let running = c.running;
         let command = text.strip_prefix('!').map(|c| c.trim().to_owned());
         self.link.work(move |link, api| {
             let machine = at.place.machine.as_ref();
@@ -475,13 +498,13 @@ impl App {
         self.control_current(json!({ "subtype": "interrupt" }));
     }
 
-    /// Has claude stop and take this queued message now.
-    pub fn send_now(&mut self, uuid: &str) {
-        self.control_current(json!({
-            "subtype": "interrupt",
-            "send_now": true,
-            "message_uuid": uuid,
-        }));
+    /// Has claude stop and take the queued messages now, or only this one.
+    pub fn send_now(&mut self, uuid: Option<&str>) {
+        let mut request = json!({ "subtype": "interrupt", "send_now": true });
+        if let Some(uuid) = uuid {
+            request["message_uuid"] = json!(uuid);
+        }
+        self.control_current(request);
     }
 
     /// Takes a queued message back into the box.

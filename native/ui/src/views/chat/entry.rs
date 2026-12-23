@@ -31,7 +31,7 @@ pub fn queued(app: &App, ui: &Ui, c: &Conversation, q: &Queued) -> El {
             .child(
                 link_button(ui, "Send now")
                     .key("send-now")
-                    .on_press(move |a: &mut App| a.send_now(&now)),
+                    .on_press(move |a: &mut App| a.send_now(Some(&now))),
             )
         }
     };

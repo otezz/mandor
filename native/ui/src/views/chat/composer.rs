@@ -2,10 +2,10 @@
 
 use rune::{El, Key, KeyEvent, Tx};
 
-use crate::app::{App, COMPOSER, Menu};
+use crate::app::{App, COMPOSER, Menu, TRANSCRIPT};
 use crate::chat::tools::Detail;
 use crate::chat::{Ask, AskKind, Question};
-use crate::components::icons::PICTURE;
+use crate::components::icons::{CLIP, PICTURE};
 use crate::components::*;
 use crate::conversation::{Conversation, Reply};
 use crate::style::Ui;
@@ -20,7 +20,7 @@ pub fn view(app: &App, ui: &Ui) -> El {
     if let Some(ask) = ask {
         inside = inside.child(asked(ui, c, ask)).child(divider(ui));
     }
-    if !draft.images.is_empty() {
+    if !draft.images.is_empty() || !draft.files.is_empty() {
         inside = inside.child(attached(app, ui));
     }
     let hint = match ask.map(|a| &a.kind) {
@@ -38,9 +38,16 @@ pub fn view(app: &App, ui: &Ui) -> El {
         App::draft_text,
         App::send,
         key,
+        App::paste,
     );
     let inside = inside.child(field).child(foot(app, ui, c));
     let mut dock = dock(ui).child(inside);
+    if !c.at_bottom {
+        let jump = jump_button(ui)
+            .key("jump")
+            .on_press(|_: &mut App, tx: &mut Tx| tx.scroll_to_bottom(TRANSCRIPT));
+        dock = dock.child(above_box(ui, jump));
+    }
     if !ui.narrow {
         dock = dock.child(path_line(ui, &app.place_path(), &app.place_name()));
     }
@@ -49,6 +56,18 @@ pub fn view(app: &App, ui: &Ui) -> El {
 
 /// Keys the box handles before the text does.
 fn key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if let Key::Text(t) = &ev.key
+        && ev.mods.ctrl
+    {
+        return app.send_now_chord(&t.to_lowercase(), tx.clock());
+    }
+    if (plain(ev, Key::Up) && app.move_suggestion(-1))
+        || (plain(ev, Key::Down) && app.move_suggestion(1))
+        || (plain(ev, Key::Escape) && app.close_suggestions())
+        || ((plain(ev, Key::Tab) || plain(ev, Key::Enter)) && app.take_command(None))
+    {
+        return true;
+    }
     if plain(ev, Key::Escape) && app.is_busy() {
         app.stop();
         return true;
@@ -62,7 +81,6 @@ fn key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if plain(ev, Key::Tab) || plain(ev, Key::Right) {
         return app.take_suggestion();
     }
-    let _ = tx;
     false
 }
 
@@ -93,18 +111,28 @@ fn foot(app: &App, ui: &Ui, c: &Conversation) -> El {
         (_, false) => send.on_press(|a: &mut App, tx: &mut Tx| a.send(tx)),
         _ => send,
     };
-    foot.child(spacer()).child(send)
+    let add = icon_button(ui, &CLIP, "Add pictures or files")
+        .key("add-files")
+        .on_press(|a: &mut App, tx: &mut Tx| a.pick_files(tx));
+    foot.child(spacer()).child(add).child(send)
 }
 
 fn attached(app: &App, ui: &Ui) -> El {
     let pictures = app.chats.draft_images();
-    attachment_row(pictures.iter().enumerate().map(|(i, image)| {
+    let files = app.chats.draft.files.iter().enumerate().map(|(i, path)| {
+        let remove = remove_button(ui, "Remove file")
+            .key(format!("remove-file-{i}"))
+            .on_press(move |a: &mut App| a.remove_file(i));
+        file_chip(ui, path, remove)
+    });
+    let pictures = pictures.iter().enumerate().map(|(i, image)| {
         let remove = remove_button(ui, "Remove picture")
             .key(format!("remove-{i}"))
             .on_press(move |a: &mut App| a.detach(i));
         let pixels = image.as_ref().map(rune::Image::pixels);
         attachment(ui, thumbnail(ui, pixels, &PICTURE), remove)
-    }))
+    });
+    attachment_row(pictures.chain(files))
 }
 
 fn asked(ui: &Ui, c: &Conversation, ask: &Ask) -> El {
@@ -179,6 +207,19 @@ fn question_actions(ui: &Ui, q: &Question, skip: El) -> El {
         actions = actions.child(done.on_press(|a: &mut App| a.answer_picked()));
     }
     actions.child(skip)
+}
+
+/// Commands for what is typed, over the conversation.
+pub fn suggestions(app: &App, ui: &Ui) -> Option<El> {
+    let (found, chosen) = app.suggestions()?;
+    let items = found.iter().enumerate().map(|(i, c)| {
+        suggestion(ui, &c.name, &c.hint, &c.description, i == chosen)
+            .key(format!("command-{}", c.name))
+            .on_press(move |a: &mut App| {
+                a.take_command(Some(i));
+            })
+    });
+    Some(suggestion_list(ui, "box", items))
 }
 
 /// The menu a picker opened, over everything else.

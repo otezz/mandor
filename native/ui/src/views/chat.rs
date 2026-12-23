@@ -3,7 +3,7 @@
 mod composer;
 mod entry;
 
-pub use composer::open_menu;
+pub use composer::{open_menu, suggestions};
 
 use std::borrow::Cow;
 

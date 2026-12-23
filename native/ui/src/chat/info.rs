@@ -268,6 +268,22 @@ impl Info {
     }
 }
 
+/// What is typed of a command at the caret, and where its slash is. A command can be named in
+/// the middle of a message; "/etc/hosts" stops being one at its second slash.
+pub fn slash_word(text: &str, caret: usize) -> Option<(usize, &str)> {
+    let (before, after) = text.split_at_checked(caret)?;
+    if after.starts_with(|c: char| !c.is_whitespace()) {
+        return None;
+    }
+    let slash = before.rfind('/')?;
+    let typed = &before[slash + 1..];
+    let starts = before[..slash]
+        .chars()
+        .next_back()
+        .is_none_or(char::is_whitespace);
+    (starts && !typed.contains(char::is_whitespace)).then_some((slash, typed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +322,22 @@ mod tests {
         i.set_model("claude-sonnet-5-6-20261101");
         assert_eq!(i.model_label(), "Sonnet 5.6");
         assert_eq!(i.mode_label(), "Plan");
+    }
+
+    #[test]
+    fn a_slash_word_is_found_at_the_caret() {
+        assert_eq!(slash_word("/rev", 4), Some((0, "rev")));
+        assert_eq!(slash_word("use /rev now", 8), Some((4, "rev")));
+        assert_eq!(slash_word("/", 1), Some((0, "")));
+        for (text, caret) in [
+            ("/review", 3),
+            ("/etc/hosts", 10),
+            ("/rev ", 5),
+            ("a/b", 3),
+            ("", 0),
+        ] {
+            assert_eq!(slash_word(text, caret), None, "{text}");
+        }
     }
 
     #[test]

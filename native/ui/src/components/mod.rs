@@ -19,9 +19,10 @@ pub use chat::{
     thumbnail, todo_list, tool_row, transcript, transcript_row, under_reply,
 };
 pub use composer::{
-    ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row, box_foot, button,
-    choice, choice_list, divider, dock, link_button, menu, menu_item, message_box, message_field,
-    path_line, picker, remove_button, send_button, spacer,
+    above_box, ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row, box_foot,
+    button, choice, choice_list, divider, dock, drop_note, file_chip, jump_button, link_button,
+    menu, menu_item, message_box, message_field, path_line, picker, remove_button, send_button,
+    spacer, suggestion, suggestion_list,
 };
 pub use field::search_field;
 pub use layout::{

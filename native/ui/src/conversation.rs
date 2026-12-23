@@ -11,6 +11,7 @@ use rune::{Image, ImageCache};
 use serde_json::{Value, json};
 
 use crate::chat::{Ask, AskKind, ChatModel, Kind, Question};
+use crate::pictures::quote_paths;
 
 /// A change bigger than this stays folded until it is asked for.
 const SMALL_DIFF: usize = 14;
@@ -232,6 +233,8 @@ pub struct Attachment {
     pub media_type: String,
     /// In base64.
     pub data: Arc<str>,
+    /// A small one as a data URL, which the conversation keeps.
+    pub thumb: Arc<str>,
     pub image: Option<Image>,
 }
 
@@ -240,6 +243,7 @@ impl Attachment {
         Self {
             media_type: media_type.into(),
             data: data.into(),
+            thumb: format!("data:{media_type};base64,{data}").into(),
             image: None,
         }
     }
@@ -256,18 +260,28 @@ fn decode(cache: &ImageCache, data: &str) -> Option<Image> {
 pub struct Draft {
     pub text: TextEdit,
     pub images: Vec<Attachment>,
+    /// Paths on the session's computer, which go into the text.
+    pub files: Vec<String>,
 }
 
 impl Draft {
     pub fn is_empty(&self) -> bool {
-        self.text.text.trim().is_empty() && self.images.is_empty()
+        self.text.text.trim().is_empty() && self.images.is_empty() && self.files.is_empty()
+    }
+
+    /// The text to send.
+    pub fn message(&self) -> String {
+        let text = self.text.text.trim();
+        let files = quote_paths(&self.files);
+        let both = [text, &files].into_iter().filter(|t| !t.is_empty());
+        both.collect::<Vec<_>>().join("\n")
     }
 
     /// Makes the pictures ready to show.
     pub fn decode(&mut self, cache: Option<&ImageCache>) {
         for i in &mut self.images {
             if i.image.is_none() {
-                i.image = cache.and_then(|cache| decode(cache, &i.data));
+                i.image = cache.and_then(|cache| decode(cache, &i.thumb));
             }
         }
     }

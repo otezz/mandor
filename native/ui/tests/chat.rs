@@ -110,3 +110,69 @@ fn a_queued_message_offers_its_actions() {
     click(&mut rt, "session---config");
     assert!(rt.find("edit").is_some() && rt.find("send-now").is_some());
 }
+
+#[test]
+fn a_command_is_suggested_and_written() {
+    let mut rt = window(demo::app());
+    click(&mut rt, COMPOSER);
+    for c in ["u", "s", "e", " ", "/", "c"] {
+        press(&mut rt, Key::Text(c.into()));
+    }
+    assert!(rt.find("command-compact").is_some());
+    press(&mut rt, Key::Escape);
+    assert!(rt.find("suggestions").is_none());
+    press(&mut rt, Key::Text("o".into()));
+    assert!(rt.find("suggestions").is_some(), "typing on asks again");
+    press(&mut rt, Key::Enter);
+    assert_eq!(typed(&rt), "use /compact ");
+    assert!(rt.find("suggestions").is_none());
+}
+
+#[test]
+fn arrows_choose_among_the_suggestions() {
+    let mut rt = window(demo::app());
+    click(&mut rt, COMPOSER);
+    press(&mut rt, Key::Text("/".into()));
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Tab);
+    assert_eq!(typed(&rt), "/compact ");
+}
+
+#[test]
+fn a_dropped_file_goes_along_and_can_be_taken_off() {
+    let mut rt = window(demo::app());
+    let file = std::env::temp_dir().join("mandor ui test.txt");
+    std::fs::write(&file, "x").unwrap();
+    rt.state
+        .drop_files(&[file.clone()], &mut rune::Tx::default());
+    for _ in 0..100 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rt.state.poll(0.0, &mut rune::Tx::default());
+        if !rt.state.chats.draft.is_empty() {
+            break;
+        }
+    }
+    std::fs::remove_file(&file).unwrap();
+    let quoted = format!("\"{}\"", file.display());
+    assert_eq!(rt.state.chats.draft.message(), quoted);
+    rt.invalidate();
+    rt.frame(0.02);
+    click(&mut rt, "remove-file-0");
+    assert!(rt.state.chats.draft.is_empty());
+}
+
+#[test]
+fn the_box_keeps_the_keyboard() {
+    let mut rt = window(demo::app());
+    click(&mut rt, "session---titles");
+    rt.frame(0.02);
+    press(&mut rt, Key::Text("no".into()));
+    assert_eq!(typed(&rt), "no", "opening a session goes to its box");
+    press(&mut rt, Key::Enter);
+    press(&mut rt, Key::Text("a".into()));
+    assert_eq!(typed(&rt), "noa", "and it stays there");
+    click(&mut rt, "session---config");
+    rt.frame(0.02);
+    press(&mut rt, Key::Text("b".into()));
+    assert_eq!(typed(&rt), "b");
+}

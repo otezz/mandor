@@ -1,6 +1,7 @@
 //! The window's state, and how it stays in step with the Mandor it talks to.
 
 mod chats;
+mod compose;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -128,6 +129,8 @@ pub struct App {
     pub shown: Shown,
     pub chats: Chats,
     pub menu: Option<Menu>,
+    /// Files are held over the conversation.
+    pub dropping: bool,
     /// Decodes pictures off the window's thread.
     pub pictures: Option<ImageCache>,
     /// The other computers set up on this one.
@@ -166,6 +169,7 @@ impl App {
             shown: Shown::List,
             chats: Chats::default(),
             menu: None,
+            dropping: false,
             pictures: None,
             machines: Vec::new(),
             trouble: None,

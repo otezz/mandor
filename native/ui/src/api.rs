@@ -1,6 +1,7 @@
 //! Client for a running Mandor's remote API (docs/api.md): `invoke` over HTTP and
 //! one WebSocket for events and terminal input.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -117,6 +118,61 @@ impl Api {
         }
     }
 
+    /// Where a file of this computer is for a session on `machine`: copied there first unless
+    /// it is this computer. Blocking.
+    pub fn place_file(&self, machine: Option<&String>, path: &Path) -> Result<String> {
+        let here = self.is_here();
+        if machine.is_none() && here {
+            return Ok(path.to_string_lossy().into_owned());
+        }
+        let path = if here {
+            path.to_string_lossy().into_owned()
+        } else {
+            self.upload(path)?
+        };
+        let Some(machine) = machine else {
+            return Ok(path);
+        };
+        let args = json!({ "machine": machine, "path": path });
+        let there = self.invoke("machine_upload", args)?;
+        there
+            .as_str()
+            .map(str::to_owned)
+            .context("the machine didn't say where the file is")
+    }
+
+    /// Whether the Mandor runs on this computer.
+    fn is_here(&self) -> bool {
+        let host = self.inner.base.split("://").last().unwrap_or_default();
+        ["127.0.0.1", "localhost", "[::1]"].iter().any(|h| {
+            host.strip_prefix(h)
+                .is_some_and(|r| r.is_empty() || r.starts_with([':', '/']))
+        })
+    }
+
+    fn upload(&self, path: &Path) -> Result<String> {
+        if self.inner.readonly {
+            return Err(anyhow!("refused, read-only client"));
+        }
+        let bytes = std::fs::read(path)?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let mut res = self
+            .inner
+            .agent
+            .post(format!("{}/api/upload", self.inner.base))
+            .query("name", name)
+            .header("Authorization", &format!("Bearer {}", self.inner.token))
+            .send(&bytes[..])?;
+        let body: Value = res.body_mut().read_json().unwrap_or(Value::Null);
+        match body["path"].as_str() {
+            Some(path) => Ok(path.to_owned()),
+            None => Err(anyhow!(
+                "{}",
+                body["error"].as_str().unwrap_or("upload failed")
+            )),
+        }
+    }
+
     /// Asks for these sessions' events, instead of those asked for before.
     pub fn show<'a>(&self, ids: impl Iterator<Item = &'a str>) {
         let ids: Vec<&str> = ids.collect();
@@ -223,6 +279,22 @@ impl Api {
                 _ = ping.tick() => tx.send(Message::Ping(Vec::new().into())).await?,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_stays_where_it_is_on_this_computer() {
+        let api = |url: &str| Api::new(url.into(), String::new(), true);
+        let place = |url: &str| api(url).place_file(None, Path::new("/a/b.rs")).ok();
+        assert_eq!(place("http://127.0.0.1:7420"), Some("/a/b.rs".into()));
+        assert_eq!(place("http://localhost"), Some("/a/b.rs".into()));
+        // Refused: it would have to be copied.
+        assert_eq!(place("http://localhost.example"), None);
+        assert_eq!(place("https://mandor.example"), None);
     }
 }
 
