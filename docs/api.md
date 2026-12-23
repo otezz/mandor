@@ -93,6 +93,7 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 - `idleMs`: time since the session last did anything, while live; else `null`.
 - `lastActiveAt`: epoch ms of the session's last activity, from `idleMs` while live, else when its transcript was last written; `null` if it has no transcript.
 - `kind` is what runs now when live, else what the record says.
+- `pr`: `{ prNumber, prUrl }`, the last pull request claude opened in the session; not there without one. Mandor looks for it at start and whenever a turn ends.
 - `incognito`: only there, and `true`, for a session that is saved nowhere.
 - Records may carry fields not listed here; ignore what you don't know.
 

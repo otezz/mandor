@@ -30,6 +30,13 @@ pub struct PrInfo {
     pr_url: String,
 }
 
+#[cfg(test)]
+impl PrInfo {
+    pub(crate) fn new(pr_number: u64, pr_url: String) -> Self {
+        Self { pr_number, pr_url }
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
@@ -199,6 +206,11 @@ pub async fn session_pr(
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// The same, wherever the transcript is.
+pub(crate) fn pr_of(id: &str, profile_id: Option<&str>) -> Option<PrInfo> {
+    transcript_head(&find_transcript(id, profile_id)?)?.pr
 }
 
 /// The folder a session is actually working in: the last `cwd` its transcript

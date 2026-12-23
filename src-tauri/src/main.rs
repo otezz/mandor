@@ -11,6 +11,7 @@ mod machines;
 mod mcp;
 mod notifier;
 mod pty;
+mod pull_requests;
 mod push;
 mod runtime;
 mod session_tools;
@@ -1105,6 +1106,7 @@ fn main() {
             mcp::spawn(app.handle().clone());
             client_api::spawn_idle_sweep(app.handle().clone());
             runtime::spawn_status_ticker(app.handle().clone());
+            pull_requests::check_all(app.handle().clone());
             // show_notification uses notify_rust directly, so register the sender
             // app as tauri-plugin-notification does; otherwise the first
             // notification looks up an app named "use_default" and macOS asks

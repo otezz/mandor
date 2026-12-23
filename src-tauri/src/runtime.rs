@@ -341,10 +341,15 @@ pub fn publish(app: &AppHandle) {
             Some((id, (rt.status(now), rt.waiting(), rt.background_tasks())))
         })
         .collect();
-    let changes = match app.state::<Published>().0.lock() {
-        Ok(mut published) => changed(&mut published, current),
+    let (ended, changes) = match app.state::<Published>().0.lock() {
+        Ok(mut published) => (
+            turns_ended(&published, &current),
+            changed(&mut published, current),
+        ),
         Err(_) => return,
     };
+    // One may have opened a pull request.
+    crate::pull_requests::check_soon(app, ended);
     for (id, (status, waiting, background_tasks)) in changes {
         let _ = app.emit(
             "session-status",
@@ -356,6 +361,14 @@ pub fn publish(app: &AppHandle) {
             },
         );
     }
+}
+
+fn turns_ended(published: &HashMap<String, Shown>, current: &[(String, Shown)]) -> Vec<String> {
+    let worked = |id: &String| published.get(id).is_some_and(|s| s.0 == Status::Working);
+    let ended = current
+        .iter()
+        .filter(|(id, now)| now.0 != Status::Working && worked(id));
+    ended.map(|(id, _)| id.clone()).collect()
 }
 
 /// Record `current` as published, returning what is new or changed. Sessions
@@ -614,6 +627,9 @@ mod tests {
             ("b".to_string(), (Status::Working, false, 0)),
         ];
         assert_eq!(changed(&mut published, now.clone()), now[..1]);
+        assert!(turns_ended(&published, &now).is_empty());
+        let then = all(&[("a", Status::Idle), ("b", Status::NeedsAttention)]);
+        assert_eq!(turns_ended(&published, &then), ["b"]);
     }
 
     #[test]

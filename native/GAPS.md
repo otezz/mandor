@@ -58,7 +58,7 @@ misses it.
 
 - [x] **16. Pull request number on the session,** a press opens it. Native: a
       menu item only.
-- [ ] **17. Pull requests are looked up by the web page,** not by Mandor
+- [x] **17. Pull requests are looked up by the web page,** not by Mandor
       (`session_pr` is called from `ui/app.js`). With only the native window
       open, none is found or refreshed. Needs work in `src-tauri/`; do it before
       16.
