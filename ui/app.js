@@ -4,6 +4,15 @@
 // are re-implemented over fetch()/WebSocket with the identical call shape, so
 // every line below this point — the whole app — is unaware which one it's on.
 import { ChatView, imageTypeForPath, quotePaths } from "./chat.js";
+import { icon } from "./icons.js";
+import {
+  ageText,
+  groupHeader,
+  sessionRow,
+  sessionTile,
+  tile,
+  tileColors,
+} from "./rows.js";
 import { mergeSessions } from "./store.js";
 import { LOCAL, MachineSections } from "./machines-view.js";
 import {
@@ -933,6 +942,11 @@ function renderSessionList() {
   // when the edit ends.
   if (listEl.querySelector('[contenteditable="true"]')) return;
   listEl.replaceChildren();
+  updateActiveCount();
+  listEl.classList.toggle(
+    "flat",
+    sessionFilter === "recent" || (!groups.length && !machineSections?.any()),
+  );
   if (sessionFilter === "recent") return renderRecentList();
   const filtering = sessionFilter !== "all" || sessionSearch.trim() !== "";
   const grouped = groups.length > 0;
@@ -1000,6 +1014,7 @@ const RECENT_MS = 24 * 60 * 60 * 1000;
 const RECENT_POLL_MS = 15000;
 let transcriptMtimes = new Map(); // session id -> ms
 let recentTimer = null;
+const AGE_POLL_MS = 60000;
 
 function recentAt(s) {
   return transcriptMtimes.get(s.id) || 0;
@@ -1043,11 +1058,11 @@ function buildRecentSectionHeader(label, count) {
   return header;
 }
 
+// Reads the times behind Recent and the rows' ages.
 let recentGen = 0;
 async function refreshRecent() {
   clearTimeout(recentTimer);
   const gen = ++recentGen;
-  if (sessionFilter !== "recent") return;
   try {
     const mtimes = await invoke("session_mtimes", {
       ids: [...sessions.keys()],
@@ -1061,29 +1076,42 @@ async function refreshRecent() {
     const changed = key(next) !== key(transcriptMtimes);
     transcriptMtimes = next;
     if (changed && sessionFilter === "recent") renderSessionList();
+    else updateAges();
   } catch {}
-  if (gen === recentGen && sessionFilter === "recent")
-    recentTimer = setTimeout(refreshRecent, RECENT_POLL_MS);
+  if (gen === recentGen)
+    recentTimer = setTimeout(
+      refreshRecent,
+      sessionFilter === "recent" ? RECENT_POLL_MS : AGE_POLL_MS,
+    );
+}
+
+function updateAges() {
+  for (const row of listEl.querySelectorAll(".session-row")) {
+    const { id, machine, profile } = row.dataset;
+    const at =
+      machine === undefined
+        ? transcriptMtimes.get(id)
+        : machineSections.session(machine, id, profile || null)?.lastActiveAt;
+    row.querySelector(".s-age").textContent = ageText(at);
+  }
+}
+
+function updateActiveCount() {
+  const own = [...sessions.values()].filter((s) => s.live).length;
+  const others = machineSections?.all().filter((s) => s.live).length ?? 0;
+  document.getElementById("active-count").textContent = own + others;
 }
 
 function buildGroupHeader(g, count) {
-  const header = document.createElement("div");
-  header.className = "group-header";
+  const { header, name } = groupHeader(g.name, {
+    lead: tile(g.name, tileColors(groups).get(g.id)),
+    count:
+      count ?? [...sessions.values()].filter((s) => s.groupId === g.id).length,
+    collapsed: g.collapsed,
+  });
   header.dataset.group = g.id;
   if (g.collapsed && groupAsking(g.id)) header.classList.add("asking");
-
-  const caret = document.createElement("span");
-  caret.className = "group-caret";
-  caret.textContent = g.collapsed ? "▸" : "▾";
-  const name = document.createElement("span");
-  name.className = "group-name";
-  name.textContent = g.name;
   if (g.dir) name.title = `auto-adds sessions under ${g.dir}`;
-  const countEl = document.createElement("span");
-  countEl.className = "group-count";
-  countEl.textContent = String(
-    count ?? [...sessions.values()].filter((s) => s.groupId === g.id).length,
-  );
   const add = document.createElement("button");
   add.type = "button";
   add.className = "group-add";
@@ -1094,7 +1122,7 @@ function buildGroupHeader(g, count) {
     e.stopPropagation();
     openNewSession(g.id);
   });
-  header.append(caret, name, countEl, add);
+  header.append(add);
 
   header.addEventListener("click", () => {
     if (justDragged || name.isContentEditable) return;
@@ -1118,19 +1146,12 @@ function buildGroupHeader(g, count) {
 }
 
 function buildUngroupedHeader(count) {
-  const header = document.createElement("div");
-  header.className = "group-header";
+  const { header } = groupHeader("Ungrouped", {
+    lead: icon("folder", "group-icon"),
+    count,
+    collapsed: ungroupedCollapsed,
+  });
   if (ungroupedCollapsed && groupAsking(null)) header.classList.add("asking");
-  const caret = document.createElement("span");
-  caret.className = "group-caret";
-  caret.textContent = ungroupedCollapsed ? "▸" : "▾";
-  const name = document.createElement("span");
-  name.className = "group-name";
-  name.textContent = "Ungrouped";
-  const c = document.createElement("span");
-  c.className = "group-count";
-  c.textContent = String(count);
-  header.append(caret, name, c);
   header.addEventListener("click", () => {
     ungroupedCollapsed = !ungroupedCollapsed;
     persist();
@@ -1145,98 +1166,41 @@ function buildUngroupedHeader(count) {
 }
 
 function buildRow(s) {
-  const row = document.createElement("div");
-  row.className = "session-row";
+  const hint = s.live || s.exited ? "" : " (click to resume)";
+  const { row, name, suspend, close } = sessionRow(s, {
+    tile: sessionTile(
+      s,
+      groups.find((g) => g.id === s.groupId),
+      tileColors(groups),
+    ),
+    title: `${s.name}\n${s.cwd}${hint}\nsession: ${s.id}`,
+    sub: sessionSubtitle(s),
+    at: recentAt(s),
+    canSuspend: canSuspend(s),
+    exited: s.exited,
+  });
   if (s.id === activeId) row.classList.add("active");
   if (s.exited) row.classList.add("exited");
   else if (!s.live) row.classList.add("cold"); // restored, not yet resumed
-  const bg = s.id !== activeId;
-  if (bg && s.attention) row.classList.add("has-attention");
-  else if (bg && s.working) row.classList.add("working");
-  if (isAsking(s)) row.classList.add("asking");
-  row.dataset.id = s.id;
-
-  const badge = document.createElement("span");
-  badge.className = "s-badge"; // activity/attention dot (working / has-attention)
-  const name = document.createElement("span");
-  name.className = "s-name";
-  name.textContent = s.name + (s.exited ? " (exited)" : "");
-  const cwdLine = !s.live && !s.exited ? `${s.cwd} — click to resume` : s.cwd;
-  name.title = `${s.name}\n${cwdLine}\nsession: ${s.id}`;
-  const close = document.createElement("span");
-  close.className = "s-close";
-  close.textContent = "✕";
-  close.title = "Close session";
-  row.append(badge);
-  if (s.incognito) {
-    const inc = document.createElement("span");
-    inc.className = "s-incognito";
-    inc.textContent = "🕶";
-    inc.title = "Incognito — isolated config dir, nothing saved to disk";
-    row.append(inc);
-  }
-  if (s.wantYolo) {
-    const y = document.createElement("span");
-    y.className = "s-yolo";
-    y.textContent = "⚡";
-    y.title = "YOLO mode — runs tools without asking for permission";
-    row.append(y);
-  }
-  if (s.noSuspend) {
-    const pin = document.createElement("span");
-    pin.className = "s-pinned";
-    pin.textContent = "📌";
-    pin.title = "Exempt from idle auto-suspend";
-    row.append(pin);
-  }
-  if (s.muted) {
-    const m = document.createElement("span");
-    m.className = "s-pinned";
-    m.textContent = "🔕";
-    m.title = "Notifications muted";
-    row.append(m);
-  }
-  if (s.suspended && !s.live && !s.exited) {
-    const z = document.createElement("span");
-    z.className = "s-suspended";
-    z.textContent = "💤";
-    z.title = "Suspended to free memory — click to resume";
-    row.append(z);
-  }
-  const text = document.createElement("span");
-  text.className = "s-text";
-  const sub = document.createElement("span");
-  sub.className = "s-sub";
-  sub.textContent = sessionSubtitle(s);
-  text.append(name, sub);
-  row.append(text);
+  setRowState(row, s);
   if (s.pr && s.pr.prUrl) {
     const pr = document.createElement("span");
     pr.className = "s-pr";
     pr.textContent = `#${s.pr.prNumber}`;
-    pr.title = `Pull request ${s.pr.prUrl} — click to open`;
+    pr.title = `Pull request ${s.pr.prUrl} (click to open)`;
     pr.addEventListener("click", (e) => {
       e.stopPropagation();
       invoke("open_url", { url: s.pr.prUrl }).catch(() => {});
     });
-    row.append(pr);
+    row.querySelector(".s-state").before(pr);
   }
-  // Quick suspend (same as the context menu's), shown on hover like close.
-  if (canSuspend(s)) {
-    const sus = document.createElement("span");
-    sus.className = "s-suspend";
-    sus.textContent = "💤";
-    sus.title = "Suspend (free memory) — resumable later";
-    sus.addEventListener("click", (e) => {
-      e.stopPropagation();
-      suspendSession(s.id);
-    });
-    row.append(sus);
-  }
-  row.append(close);
+  suspend?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    suspendSession(s.id);
+  });
 
-  row.addEventListener("click", (e) => {
-    if (justDragged || e.target === close || name.isContentEditable) return;
+  row.addEventListener("click", () => {
+    if (justDragged || name.isContentEditable) return;
     if (s.suspended && !s.live) {
       requestWake(s.id); // confirm before re-spawning claude
       return;
@@ -1261,6 +1225,13 @@ function buildRow(s) {
   );
   row.addEventListener("mousedown", (e) => dragStart(e, "session", s.id, row));
   return row;
+}
+
+function setRowState(row, s) {
+  const unseen = s.id !== activeId && !!s.attention;
+  row.classList.toggle("has-attention", unseen);
+  row.classList.toggle("working", !!s.working && !unseen);
+  row.classList.toggle("asking", isAsking(s));
 }
 
 // --- drag-to-reorder (pointer-based; Tauri disables HTML5 drag events) ---
@@ -3069,6 +3040,11 @@ function updateAttentionIndicator() {
     [...sessions.values()].some((x) => x.attention) ||
     remote.some((s) => s.status === "needs-attention");
   attentionDropdown.hidden = !any;
+  document.getElementById("sidebar-status").textContent = !asking
+    ? "Nothing needs you"
+    : asking === 1
+      ? "1 session needs you"
+      : `${asking} sessions need you`;
   attentionBtn.classList.toggle("asking", asking > 0);
   attentionBtn.dataset.count = asking;
   attentionBtn.title = asking
@@ -3101,10 +3077,7 @@ function refreshBadge(s) {
   );
   const row = listEl.querySelector(`.session-row[data-id="${s.id}"]`);
   if (!row) return;
-  const bg = s.id !== activeId;
-  row.classList.toggle("has-attention", bg && !!s.attention);
-  row.classList.toggle("working", bg && !!s.working && !s.attention);
-  row.classList.toggle("asking", s.askingShown);
+  setRowState(row, s);
   const sub = row.querySelector(".s-sub");
   if (sub) sub.textContent = sessionSubtitle(s);
 }
@@ -4729,7 +4702,11 @@ listen("session-status", ({ payload }) => {
     s.alerted = true;
   }
   seedStatus(s, payload.status);
-  if (wasWorking && !s.working) refreshSessionPr(s); // a PR may have just been opened
+  if (wasWorking && !s.working) {
+    refreshSessionPr(s); // a PR may have just been opened
+    transcriptMtimes.set(s.id, Date.now());
+    updateAges();
+  }
   refreshBadge(s);
 });
 
