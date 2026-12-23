@@ -217,14 +217,11 @@ impl App {
 
     pub(super) fn added(&mut self, at: SessionRef, added: Added) {
         self.say_failed(&at, &added.failed);
-        let draft = if self.current.as_ref() == Some(&at) {
-            &mut self.chats.draft
-        } else {
-            self.chats.drafts.entry(at).or_default()
-        };
+        let pictures = self.pictures.clone();
+        let draft = self.draft_for(at);
         draft.images.extend(added.images);
         draft.files.extend(added.files);
-        draft.decode(self.pictures.as_deref());
+        draft.decode(pictures.as_deref());
     }
 
     pub fn remove_file(&mut self, i: usize) {

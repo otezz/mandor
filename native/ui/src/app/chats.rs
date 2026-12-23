@@ -205,6 +205,15 @@ impl App {
         std::mem::replace(&mut self.chats.draft, draft)
     }
 
+    /// What is written for a session, in the box or kept for when it is shown.
+    pub(super) fn draft_for(&mut self, at: SessionRef) -> &mut Draft {
+        if self.current.as_ref() == Some(&at) {
+            &mut self.chats.draft
+        } else {
+            self.chats.drafts.entry(at).or_default()
+        }
+    }
+
     pub(super) fn swap_draft(&mut self, from: Option<SessionRef>) {
         self.menu = None;
         self.chats.recalled = 0;
@@ -413,7 +422,7 @@ impl App {
         let current = self.current.as_ref() == Some(&at);
         let Some(c) = self.chats.open.get_mut(&at) else {
             if let ChatMsg::NotSent(draft, _) = msg {
-                self.chats.drafts.insert(at, draft);
+                self.draft_for(at).put_before(draft);
             }
             return false;
         };
@@ -451,11 +460,7 @@ impl App {
             ChatMsg::NotSent(draft, why) => {
                 c.model.now_ms = now;
                 c.model.say(&why, true);
-                if current && self.chats.draft.is_empty() {
-                    self.put_draft(draft);
-                } else {
-                    self.chats.drafts.insert(at, draft);
-                }
+                self.draft_for(at).put_before(draft);
             }
             ChatMsg::Editing(uuid, images) => {
                 self.chats.editing = Some((uuid.clone(), images));
@@ -836,4 +841,34 @@ pub fn short_path(path: &str) -> String {
         }
     }
     path.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo;
+    use rune::TextEdit;
+
+    fn draft(text: &str) -> Draft {
+        Draft {
+            text: TextEdit::new(text),
+            ..Draft::default()
+        }
+    }
+
+    #[test]
+    fn a_message_that_was_not_sent_is_never_lost() {
+        let mut app = demo::app();
+        let at = app.current.clone().unwrap();
+        let not_sent = |text: &str| ChatMsg::NotSent(draft(text), "no".into());
+        app.chat_msg(at.clone(), not_sent("first"));
+        assert_eq!(app.chats.draft.text.text, "first");
+        app.put_draft(draft("newer"));
+        app.chat_msg(at.clone(), not_sent("second"));
+        assert_eq!(app.chats.draft.text.text, "second\n\nnewer");
+        let closed = demo::here("closed");
+        app.chats.drafts.insert(closed.clone(), draft("newer"));
+        app.chat_msg(closed.clone(), not_sent("third"));
+        assert_eq!(app.chats.drafts[&closed].text.text, "third\n\nnewer");
+    }
 }

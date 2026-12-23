@@ -416,6 +416,23 @@ impl Draft {
         both.collect::<Vec<_>>().join("\n")
     }
 
+    /// Puts what was written `earlier` before this.
+    pub fn put_before(&mut self, earlier: Self) {
+        let text = &earlier.text.text;
+        if self.text.text.trim().is_empty() {
+            self.text.set_selection(0, self.text.text.len());
+            self.text.insert(text);
+        } else if !text.trim().is_empty() {
+            let (anchor, focus) = (self.text.anchor, self.text.focus);
+            let before = format!("{text}\n\n");
+            self.text.insert_text_at(0, &before);
+            self.text
+                .set_selection(anchor + before.len(), focus + before.len());
+        }
+        self.images.splice(0..0, earlier.images);
+        self.files.splice(0..0, earlier.files);
+    }
+
     /// Makes the pictures ready to show.
     pub fn decode(&mut self, cache: Option<&ImageCache>) {
         for i in &mut self.images {
@@ -445,6 +462,27 @@ mod tests {
             "permission_suggestions": [{"type": "addRules"}]}});
         c.receive(&[ask], 0);
         c
+    }
+
+    #[test]
+    fn what_was_not_sent_goes_before_what_was_written_since() {
+        let draft = |text: &str, file: &str| Draft {
+            text: TextEdit::new(text),
+            files: vec![file.into()],
+            ..Draft::default()
+        };
+        let mut d = draft("later", "b");
+        d.text.set_caret(2);
+        d.put_before(draft("first", "a"));
+        assert_eq!(d.text.text, "first\n\nlater");
+        assert_eq!(d.text.range(), (9, 9));
+        assert_eq!(d.files, ["a", "b"]);
+        let mut empty = Draft::default();
+        empty.put_before(draft("first", "a"));
+        assert_eq!(empty.text.text, "first");
+        assert_eq!(empty.text.range(), (5, 5));
+        empty.put_before(Draft::default());
+        assert_eq!(empty.text.text, "first");
     }
 
     #[test]

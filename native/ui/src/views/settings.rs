@@ -30,9 +30,13 @@ pub fn view(app: &App, ui: &Ui, page: &Page, beside_sidebar: bool) -> El {
         head.child(title(ui, "", "Settings")).child(close)
     };
     let tabs = SECTIONS.map(|(section, label)| {
+        let key = format!("section-{label}");
         tab(ui, label, None, section == page.section)
-            .key(format!("section-{label}"))
-            .on_press(move |a: &mut App| a.show_section(section))
+            .key(key.clone())
+            .on_press(move |a: &mut App, tx: &mut Tx| {
+                a.show_section(section);
+                tx.scroll_into_view_in("settings-tabs", &*key);
+            })
     });
     let rows = match page.section {
         Section::General => general(app, ui, page),

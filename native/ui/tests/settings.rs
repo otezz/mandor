@@ -229,3 +229,26 @@ fn a_mouse_wheel_reaches_the_last_section_in_a_narrow_window() {
     }
     assert!(about(&rt) < 400.0, "{}", about(&rt));
 }
+
+#[test]
+fn a_section_chosen_at_the_edge_comes_whole_into_view() {
+    let mut rt = window(demo::settings(Section::General), (400.0, 800.0));
+    let elements = rt.elements();
+    let end = |e: &rune::ElementInfo| e.rect[0] + e.rect[2];
+    let tabs = elements.iter().filter(|e| {
+        let key = e.key.as_deref().unwrap_or_default();
+        key.starts_with("section-")
+    });
+    let cut = tabs
+        .clone()
+        .find(|e| end(e) > 400.0)
+        .expect("a tab over the edge");
+    let key = cut.key.clone().unwrap();
+    rt.click(&key);
+    for _ in 0..60 {
+        rt.frame(0.02);
+    }
+    let elements = rt.elements();
+    let now = elements.iter().find(|e| e.key.as_deref() == Some(&*key));
+    assert!(end(now.unwrap()) <= 400.0, "{key}");
+}
