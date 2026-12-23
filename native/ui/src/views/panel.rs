@@ -1,7 +1,7 @@
 use rune::El;
 
 use crate::app::{App, Shown};
-use crate::components::icons::{BACK, PANEL};
+use crate::components::icons::BACK;
 use crate::components::{header_bar, icon_button, main_panel, note, tile, title};
 use crate::sessions::{find, tile_for};
 use crate::style::Ui;
@@ -14,12 +14,6 @@ pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
             icon_button(ui, &BACK, "Back to sessions")
                 .key("back")
                 .on_press(|a: &mut App| a.shown = Shown::List),
-        );
-    } else if !beside_sidebar {
-        head = head.child(
-            icon_button(ui, &PANEL, "Show sidebar")
-                .key("show-sidebar")
-                .on_press(|a: &mut App| a.sidebar_open = true),
         );
     }
     let open = app.current.as_ref().and_then(|at| find(&app.sections, at));

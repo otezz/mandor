@@ -6,7 +6,7 @@
 use mandor_ui::api::{Api, token_from_env};
 use mandor_ui::app::App;
 use mandor_ui::{demo, gallery, style, views};
-use rune::{AppSpec, Cx, El};
+use rune::{AppSpec, Cx, El, Titlebar};
 
 type Scene = (&'static str, fn(&mut App));
 
@@ -29,6 +29,8 @@ const SCENES: &[Scene] = &[
         a.toggle_row("work-4");
         a.toggle_row("thought-2");
     }),
+    // For measuring: far more than anyone scrolls through.
+    ("long", |a| replace(a, demo::long(1000))),
     ("gallery", |a| {
         replace(a, demo::app());
         a.gallery = Some(gallery::view);
@@ -73,6 +75,8 @@ fn main() {
         poll: Some(App::poll),
         ..AppSpec::new("Mandor", (1240.0, 800.0), load, view)
     })
+    // The same everywhere, over a desktop that would draw its own frame too.
+    .titlebar(Titlebar::new(style::TITLEBAR_H).own_frame(true))
     .app_id("com.otezz.mandor-native")
     .run();
 }

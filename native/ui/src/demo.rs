@@ -150,6 +150,17 @@ pub fn here(id: &str) -> SessionRef {
     }
 }
 
+/// One conversation repeated `times` times.
+pub fn long(times: usize) -> App {
+    let mut app = app();
+    let events: Vec<Value> = std::iter::repeat_with(stream)
+        .take(times)
+        .flatten()
+        .collect();
+    app.put_conversation(here("stream"), conversation("stream", &events));
+    app
+}
+
 pub fn question() -> App {
     let option =
         |label: &str, description: &str| json!({ "label": label, "description": description });

@@ -1,10 +1,10 @@
 use rune::{El, Tx};
 
 use crate::app::App;
-use crate::components::icons::{GEAR, LAPTOP, PANEL, PEN, PERSON};
+use crate::components::icons::{GEAR, LAPTOP, PEN, PERSON};
 use crate::components::{
-    brand_bar, empty_line, footer_bar, group_header, icon_button, label_header, nav_button,
-    nav_list, place_header, row_list, search_field, session_row, sidebar_panel, tab, tab_bar,
+    empty_line, footer_bar, group_header, icon_button, label_header, nav_button, nav_list,
+    place_header, row_list, search_field, session_row, sidebar_panel, tab, tab_bar,
 };
 use crate::sessions::{Filter, Item, SessionRef, active_count, needs_you};
 use crate::style::Ui;
@@ -12,22 +12,10 @@ use crate::style::Ui;
 pub fn view(app: &App, ui: &Ui) -> El {
     let rows = app.items();
     sidebar_panel(ui)
-        .child(top(ui))
         .child(nav(app, ui))
         .child(filters(app, ui))
         .child(row_list("sessions", rows.iter().map(|i| item(ui, i))))
         .child(footer(app, ui))
-}
-
-fn top(ui: &Ui) -> El {
-    if ui.narrow {
-        return brand_bar(ui);
-    }
-    brand_bar(ui).child(
-        icon_button(ui, &PANEL, "Hide sidebar")
-            .key("hide-sidebar")
-            .on_press(|a: &mut App| a.sidebar_open = false),
-    )
 }
 
 fn nav(app: &App, ui: &Ui) -> El {

@@ -1,15 +1,36 @@
-use rune::{Cx, El, ScrollSpec, col, el, row, text};
+use rune::{ChromeInsets, Cx, El, ScrollSpec, col, el, row, text};
 
-use crate::style::{SIDEBAR_W, Ui, radius, space};
+use crate::style::{SIDEBAR_W, TITLEBAR_H, Ui, radius, space};
 
 /// Marks what the keyboard is on, the same way everywhere.
 pub fn focus_ring<S>(ui: &Ui, cx: &mut Cx<S>) {
     cx.focus_ring(2.0, 1.0, ui.c.done);
 }
 
-/// The window's background, holding everything else side by side.
+/// The window's background, holding everything else.
 pub fn screen(ui: &Ui) -> El {
-    row().w_full().h_full().fill(ui.c.canvas)
+    col().w_full().h_full().fill(ui.c.canvas)
+}
+
+/// What is side by side under the title bar.
+pub fn panes(panes: impl IntoIterator<Item = El>) -> El {
+    row().w_full().grow(1.0).min_h(0.0).children(panes)
+}
+
+/// The band that stands in for the system's title bar: it moves the window, and its content
+/// stays clear of the window's own buttons, which are `insets` wide.
+pub fn title_bar(ui: &Ui, insets: ChromeInsets, content: impl IntoIterator<Item = El>) -> El {
+    row()
+        .key("title-bar")
+        .w_full()
+        .h(TITLEBAR_H)
+        .pl(insets.leading + ui.pick(10.0, space::S4))
+        .pr(insets.trailing + space::S3)
+        .gap(space::S2)
+        .center_y()
+        .window_drag()
+        .children(content)
+        .child(text("Mandor").font(ui.body_strong()).color(ui.c.quiet))
 }
 
 pub fn sidebar_panel(ui: &Ui) -> El {
@@ -21,21 +42,14 @@ pub fn sidebar_panel(ui: &Ui) -> El {
     }
 }
 
-/// The app's name along the top of the sidebar, with room for buttons at the end.
-pub fn brand_bar(ui: &Ui) -> El {
-    row()
-        .w_full()
-        .h(ui.pick(52.0, 60.0))
-        .pl(space::S4)
-        .pr(space::S3)
-        .center_y()
-        .justify_between()
-        .child(text("Mandor").font(ui.brand()).color(ui.c.text))
-}
-
 /// The sidebar's navigation buttons and search, one under the other.
 pub fn nav_list() -> El {
-    col().w_full().px(space::S2).pb(space::S3).gap(1.0)
+    col()
+        .w_full()
+        .px(space::S2)
+        .pt(space::S1)
+        .pb(space::S3)
+        .gap(1.0)
 }
 
 /// Holds a set of `tab`s.
@@ -86,7 +100,6 @@ pub fn main_panel(ui: &Ui, beside_sidebar: bool) -> El {
     }
     let left = if beside_sidebar { 0.0 } else { space::S2 };
     panel
-        .mt(space::S2)
         .mb(space::S2)
         .mr(space::S2)
         .ml(left)

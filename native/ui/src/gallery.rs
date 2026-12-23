@@ -80,6 +80,15 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         ))
         .child(part(
             ui,
+            "Title bar",
+            list().child(title_bar(
+                ui,
+                cx.chrome_insets(),
+                [icon_button(ui, &PANEL, "Hide sidebar")],
+            )),
+        ))
+        .child(part(
+            ui,
             "Navigation button",
             list().child(nav_button(ui, &PEN, "New session")),
         ))
@@ -148,7 +157,6 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
             "A sidebar",
             sidebar_panel(ui)
                 .h(260.0)
-                .child(brand_bar(ui).child(icon_button(ui, &PANEL, "Hide sidebar")))
                 .child(nav_list().child(nav_button(ui, &PEN, "New session")))
                 .child(row_list(
                     "gallery-rows",
@@ -171,20 +179,18 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                 .child(working_mark(ui))
                 .child(state_mark(ui, RowState::Asks, "")),
         ));
-    screen(ui)
-        .padding(space::S5)
-        .gap(space::S6)
-        .child(controls)
-        .child(headers)
-        .child(
-            main_panel(ui, true)
-                .child(header_bar(ui).child(title(ui, "lumen", "Session title")))
-                .child(note(
-                    ui,
-                    "What should Claude work on?",
-                    "It starts in ~/code/lumen",
-                )),
-        )
+    let body = [
+        controls,
+        headers,
+        main_panel(ui, true)
+            .child(header_bar(ui).child(title(ui, "lumen", "Session title")))
+            .child(note(
+                ui,
+                "What should Claude work on?",
+                "It starts in ~/code/lumen",
+            )),
+    ];
+    screen(ui).child(panes(body).padding(space::S5).gap(space::S6))
 }
 
 /// The conversation's components.
@@ -365,8 +371,5 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
         }));
     screen(ui)
         .fill(ui.c.surface)
-        .padding(space::S5)
-        .gap(space::S6)
-        .child(talk)
-        .child(boxes)
+        .child(panes([talk, boxes]).padding(space::S5).gap(space::S6))
 }

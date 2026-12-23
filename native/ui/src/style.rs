@@ -30,6 +30,8 @@ pub mod radius {
 /// Below this width the window shows the list or the conversation, not both.
 pub const NARROW: f32 = 700.0;
 pub const SIDEBAR_W: f32 = 288.0;
+/// The band along the top of the window, with the window's own buttons in it.
+pub const TITLEBAR_H: f32 = 40.0;
 /// The widest a line of the conversation gets.
 pub const COLUMN_W: f32 = 696.0;
 
@@ -150,10 +152,6 @@ impl Ui {
 
     pub fn body_strong(&self) -> TextStyle {
         Self::sized(self.pick(13.0, 15.0), 1.45, STRONG)
-    }
-
-    pub fn brand(&self) -> TextStyle {
-        Self::sized(self.pick(13.0, 20.0), 1.45, STRONG)
     }
 
     pub fn reading(&self) -> TextStyle {

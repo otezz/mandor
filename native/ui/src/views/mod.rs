@@ -7,22 +7,42 @@ mod sidebar;
 use rune::{Cx, El};
 
 use crate::app::{App, Shown};
-use crate::components::{focus_ring, screen};
+use crate::components::icons::{PANEL, PEN};
+use crate::components::{focus_ring, icon_button, panes, screen, title_bar};
+use crate::style::Ui;
 
 pub fn root(app: &App, cx: &mut Cx<App>) -> El {
     let ui = app.ui(cx.window_size().0);
     focus_ring(&ui, cx);
+    cx.caption_color(ui.c.quiet);
     let (list, main) = if ui.narrow {
         (app.shown == Shown::List, app.shown == Shown::Session)
     } else {
         (app.sidebar_open, true)
     };
-    let mut root = screen(&ui);
-    if list {
-        root = root.child(sidebar::view(app, &ui));
+    let sidebar = list.then(|| sidebar::view(app, &ui));
+    let panel = main.then(|| panel::view(app, &ui, list));
+    screen(&ui)
+        .child(title_bar(&ui, cx.chrome_insets(), window_buttons(app, &ui)))
+        .child(panes(sidebar.into_iter().chain(panel)))
+        .children(chat::open_menu(app, &ui))
+}
+
+/// What stays in reach whether or not the sidebar is there.
+fn window_buttons(app: &App, ui: &Ui) -> Vec<El> {
+    if ui.narrow {
+        return Vec::new();
     }
-    if main {
-        root = root.child(panel::view(app, &ui, list));
-    }
-    root.children(chat::open_menu(app, &ui))
+    let open = app.sidebar_open;
+    let label = if open { "Hide sidebar" } else { "Show sidebar" };
+    let toggle = icon_button(ui, &PANEL, label)
+        .key("toggle-sidebar")
+        .on_press(|a: &mut App| a.sidebar_open = !a.sidebar_open);
+    let new = icon_button(ui, &PEN, "New session")
+        .key("title-new-session")
+        .on_press(|a: &mut App| a.show_new_session());
+    [Some(toggle), (!open).then_some(new)]
+        .into_iter()
+        .flatten()
+        .collect()
 }

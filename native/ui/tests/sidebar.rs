@@ -1,8 +1,9 @@
 //! Drives the sidebar without a window.
 
 use mandor_ui::app::{App, Shown};
+use mandor_ui::style::TITLEBAR_H;
 use mandor_ui::{demo, views};
-use rune::{Env, Key, Runtime};
+use rune::{ChromeInsets, Env, Key, Runtime};
 
 fn window(width: f32) -> Runtime<App> {
     let mut rt = Runtime::new(
@@ -82,9 +83,10 @@ fn searching_filters_and_escape_clears() {
 #[test]
 fn the_sidebar_hides_and_comes_back() {
     let mut rt = window(1240.0);
-    click(&mut rt, "hide-sidebar");
+    click(&mut rt, "toggle-sidebar");
     assert!(!has(&rt, "sidebar"));
-    click(&mut rt, "show-sidebar");
+    assert!(has(&rt, "title-new-session"));
+    click(&mut rt, "toggle-sidebar");
     assert!(has(&rt, "sidebar"));
 }
 
@@ -97,4 +99,17 @@ fn a_narrow_window_shows_the_list_or_the_session() {
     click(&mut rt, "back");
     assert_eq!(rt.state.shown, Shown::List);
     assert!(has(&rt, "sidebar"));
+}
+
+#[test]
+fn the_title_bar_keeps_clear_of_the_window_buttons() {
+    let mut rt = window(1240.0);
+    let left = |rt: &Runtime<App>| rt.find("toggle-sidebar").unwrap().0;
+    let before = left(&rt);
+    rt.set_chrome_insets(ChromeInsets::new(74.0, 0.0, TITLEBAR_H));
+    // It glides there.
+    for _ in 0..60 {
+        rt.frame(0.02);
+    }
+    assert!((left(&rt) - before - 74.0).abs() < 0.5);
 }

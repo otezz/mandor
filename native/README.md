@@ -55,6 +55,7 @@ First version:
 - [x] Themes: colour roles, sizes, built-in and custom themes
 - [x] Sidebar: row states, groups, project tiles, All, Active, Recent, search, "needs you"
 - [x] Sidebar: other machines, other profiles
+- [x] Title bar drawn by the app, with the window's buttons in it
 - [x] Header and conversation
 - [x] Message box, permission requests, questions, plan approval
 - [ ] New session, resume, terminal view
@@ -93,3 +94,13 @@ PC: Linux, NVIDIA, 120 Hz.
 
 On the Mac (Apple silicon, 60 Hz) only the GPUI trial was measured: 60 fps, 111 MB, 0.2%
 idle, first frame 140 to 210 ms. The GPUI trial is in the history before this restructure.
+
+After the conversation was built (release build, Linux PC, `--scene long`, about 6,000 entries):
+
+| | Conversation of 6 entries | Of 6,000 entries |
+| --- | --- | --- |
+| Building a frame while scrolling, p50 / p95 | 0.5 / 1.3 ms | 0.7 / 1.6 ms |
+| Memory (PSS) | 93 MB (real client) | 72 to 104 MB |
+
+Idle CPU is 0% (no ticks in 15 s) with nothing working, and about 0.5% while a session
+works, for the stepped mark in the sidebar.

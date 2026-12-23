@@ -25,8 +25,8 @@ pub use composer::{
 };
 pub use field::search_field;
 pub use layout::{
-    brand_bar, focus_ring, footer_bar, header_bar, main_panel, nav_list, note, row_list, screen,
-    sidebar_panel, tab_bar, title,
+    focus_ring, footer_bar, header_bar, main_panel, nav_list, note, panes, row_list, screen,
+    sidebar_panel, tab_bar, title, title_bar,
 };
 pub use row::{empty_line, group_header, label_header, place_header, session_row};
 pub use status::{state_mark, tile, unseen_dot, usage, usage_ring, working_mark};
