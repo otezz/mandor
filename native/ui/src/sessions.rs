@@ -289,6 +289,8 @@ pub struct SessionRow {
     pub state: RowState,
     pub age: String,
     pub tile: Tile,
+    /// Mandor doesn't suspend it for idling.
+    pub pinned: bool,
     /// Under a group's header, which already carries the tile.
     pub grouped: bool,
     pub current: bool,
@@ -446,6 +448,7 @@ impl Rows<'_> {
             state,
             age: age_text(s.last_active_at, self.view.now_ms),
             tile,
+            pinned: s.no_suspend,
             grouped,
             current,
             at,

@@ -177,6 +177,9 @@ pub fn app() -> App {
         app.put_conversation(here(id), conversation(id, &events));
     }
     app.current = Some(here("stream"));
+    for s in &mut app.sections[0].list.sessions {
+        s.no_suspend = matches!(s.id.as_str(), "stream" | "foot");
+    }
     app
 }
 
@@ -257,28 +260,69 @@ pub fn folder() -> Folder {
     serde_json::from_value(folder).unwrap()
 }
 
-/// The page a new session starts from.
+/// The dialog a new session starts from.
 pub fn new_session() -> App {
     let mut app = app();
-    app.current = None;
-    app.shown = Shown::Session;
-    let earlier = |id: &str, name: &str, hours: u64| Earlier {
+    app.dialog = Some(Dialog::Start);
+    let earlier = |id: &str, folder: &str, name: &str, preview: &str, hours: u64| Earlier {
         id: id.into(),
-        cwd: "/home/me/code/lumen".into(),
+        cwd: format!("/home/me/code/{folder}"),
         name: name.into(),
+        preview: preview.into(),
         mtime: NOW / 1000 - hours * 3600,
-        ..Earlier::default()
     };
     let list = app.sections[0].list.clone();
     let start = &mut app.start;
     let recent = ["/home/me/code/lumen", "/home/me/code/harbor"];
-    start.set_store(&json!({ "recentDirs": recent }), &list);
+    let settings = json!({ "defaultCwd": recent[0] });
+    start.set_store(
+        &json!({ "recentDirs": recent, "settings": settings }),
+        &list,
+    );
     start.set_group(list.groups.first());
+    let (sidebar, paint) = (
+        "The sidebar asks for each list by itself",
+        "Why is the first paint slow?",
+    );
     start.earlier = Some(vec![
-        earlier("e1", "Load the sidebar in one request", 26),
-        earlier("e2", "Why is the first paint slow?", 75),
-        earlier("e3", "Write the release notes", 200),
+        earlier(
+            "e1",
+            "lumen",
+            "Load the sidebar in one request",
+            sidebar,
+            26,
+        ),
+        earlier("e2", "lumen/web", "", paint, 75),
+        earlier(
+            "e3",
+            "lumen",
+            "Write the release notes",
+            "Go through the log",
+            200,
+        ),
+        earlier(
+            "e4",
+            "harbor",
+            "Queue the uploads",
+            "Uploads fail offline",
+            210,
+        ),
     ]);
+    app
+}
+
+/// The dialog to resume an earlier session.
+pub fn resume() -> App {
+    let mut app = new_session();
+    app.dialog = Some(Dialog::Earlier);
+    app
+}
+
+/// No session is open.
+pub fn nothing_open() -> App {
+    let mut app = app();
+    app.current = None;
+    app.shown = Shown::Session;
     app
 }
 

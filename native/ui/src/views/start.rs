@@ -1,77 +1,135 @@
-//! The page a new session starts from, or an earlier one continues.
+//! The dialogs a session starts from, new or resumed, and what is there without any.
 
-use rune::{El, Tx};
+use rune::{El, Side, Tx};
 
-use crate::app::{App, COMPOSER, Menu, short_path};
-use crate::components::icons::{CLIP, FOLDER, quiet_icon};
+use crate::app::{App, Dialog, EARLIER, Menu, START_NAME, short_path};
 use crate::components::*;
-use crate::sessions::{Section, age_text, group_tile};
-use crate::start::{Folder, MODELS, Start};
+use crate::sessions::{Place, Section, age_text};
+use crate::start::{Earlier, Folder, MODELS, Start, folder_name};
 use crate::style::Ui;
-use crate::views::chat;
 
-/// The most earlier sessions listed; a search finds the rest.
-const LISTED: usize = 30;
+/// The most earlier sessions listed; the filter finds the rest.
+const LISTED: usize = 100;
 
-pub fn view(app: &App, ui: &Ui) -> Vec<El> {
-    let s = &app.start;
-    let detail = match s.cwd.as_str() {
-        "" => "Choose the folder it works in".into(),
-        cwd => format!("It starts in {}", short_path(cwd)),
+/// The panel when no session is open.
+pub fn empty(app: &App, ui: &Ui) -> El {
+    let any = app.sections.iter().any(|s| !s.list.sessions.is_empty());
+    let heading = if any {
+        "No session is open"
+    } else {
+        "No sessions yet"
     };
-    let trouble = (!s.trouble.is_empty()).then(|| event_line(ui, &s.trouble, true));
-    let more = trouble.into_iter().chain([earlier(app, ui)]);
-    let page = start_page(ui, "What should Claude work on?", &detail, more);
-    vec![page, message(app, ui)]
+    let buttons = [
+        button(ui, "Resume a session", false)
+            .key("empty-resume")
+            .on_press(|a: &mut App, tx: &mut Tx| a.resume_session(Place::default(), tx)),
+        button(ui, "New session", true)
+            .key("empty-new")
+            .on_press(|a: &mut App, tx: &mut Tx| a.new_session(Place::default(), None, tx)),
+    ];
+    note(ui, heading, "Start a new one, or resume one from before.").child(button_row(buttons))
 }
 
-fn earlier(app: &App, ui: &Ui) -> El {
+pub fn new_dialog(app: &App, ui: &Ui) -> El {
     let s = &app.start;
-    let found = s.found();
-    let now = app.now_ms();
-    let rows = found.iter().take(LISTED).map(|e| {
-        let id = e.id.clone();
-        let age = age_text(Some(e.mtime * 1000), now);
-        earlier_row(ui, e.title(), &short_path(&e.cwd), &age)
-            .key(format!("earlier-{}", e.id))
-            .on_press(move |a: &mut App| a.continue_session(&id))
-    });
-    let empty = match &s.earlier {
-        None => Some("Reading the earlier sessions"),
-        Some(_) if !found.is_empty() => None,
-        Some(_) if s.query.text.trim().is_empty() => Some("No earlier sessions in this folder"),
-        Some(_) => Some("No session matches"),
+    if let Some(folder) = &s.folder {
+        let here = folder.path.clone();
+        return browser(
+            ui,
+            folder,
+            App::browse,
+            move |a| a.set_start_folder(&here),
+            |a| a.start.folder = None,
+        );
+    }
+    let model = select(app, ui, Menu::NewModel, "Model", s.model_label(), "");
+    let fields = [
+        where_field(app, ui),
+        Some(folder_field(app, ui)),
+        (!s.cwd.is_empty()).then(|| resume_here(app, ui)),
+        Some(name_field(app, ui)),
+        Some(field_pair(ui, [group_field(app, ui), model])),
+        Some(options(ui, s)),
+    ];
+    let ready = !s.starting && app.can_write();
+    let create = button(ui, if s.starting { "Creating" } else { "Create" }, true).key("dialog-ok");
+    let create = if ready {
+        create.on_press(|a: &mut App| a.start_session())
+    } else {
+        create
     };
-    let rows: Vec<El> = rows
-        .chain(empty.map(|words| empty_line(ui, words)))
-        .collect();
-    let search = search_field(
+    let content = [Some(dialog_form(
+        "start-form",
+        fields.into_iter().flatten(),
+    ))];
+    let trouble = trouble(ui, s);
+    dialog(
         ui,
-        "search-earlier",
-        "Search all folders",
+        "New session",
+        content.into_iter().chain([trouble]).flatten(),
+        [cancel(ui), create],
+        App::close_start,
+    )
+}
+
+pub fn earlier_dialog(app: &App, ui: &Ui) -> El {
+    let s = &app.start;
+    let filter = search_field(
+        ui,
+        EARLIER,
+        "Filter by folder or message",
         &s.query,
         App::start_query,
     );
-    listing(ui, "Continue an earlier session", field_end(search), rows)
+    let row = |e: &&Earlier| {
+        let title = if e.name.is_empty() {
+            folder_name(&e.cwd)
+        } else {
+            &e.name
+        };
+        earlier(app, ui, e, title, &short_path(&e.cwd), &e.preview)
+    };
+    let found = s.found(true);
+    let rows = found.iter().take(LISTED).map(row);
+    let rows = rows.chain(rest(ui, s, found.len(), "No sessions found"));
+    let content = [
+        where_field(app, ui),
+        Some(filter),
+        Some(dialog_list(ui, "earlier-sessions", rows)),
+        trouble(ui, s),
+    ];
+    let content = content.into_iter().flatten();
+    dialog(
+        ui,
+        "Resume a session",
+        content,
+        [cancel(ui)],
+        App::close_start,
+    )
 }
 
-fn message(app: &App, ui: &Ui) -> El {
-    let draft = &app.chats.draft;
-    let field = message_field(
+fn cancel(ui: &Ui) -> El {
+    button(ui, "Cancel", false)
+        .key("dialog-cancel")
+        .on_press(App::close_start)
+}
+
+fn trouble(ui: &Ui, s: &Start) -> Option<El> {
+    (!s.trouble.is_empty()).then(|| event_line(ui, &s.trouble, true).key("trouble"))
+}
+
+/// A choice from the menu `which`.
+fn select(app: &App, ui: &Ui, which: Menu, name: &str, value: &str, about: &str) -> El {
+    let open = app.menu == Some(which);
+    select_field(
         ui,
-        COMPOSER,
-        "Message Claude",
-        &draft.text,
-        App::draft_text,
-        |a: &mut App, _: &mut Tx| a.start_session(),
-        |_, _, _| false,
-        App::paste,
-    );
-    let inside = message_box(ui, "box", draft.text.focused, false)
-        .children(chat::attached(ui, draft))
-        .child(field)
-        .children(foot(app, ui));
-    dock(ui).child(inside)
+        which.key(),
+        name,
+        value,
+        about,
+        open,
+        move |a: &mut App, _| a.menu = Some(which),
+    )
 }
 
 fn place_name(section: Option<&Section>) -> &str {
@@ -79,121 +137,183 @@ fn place_name(section: Option<&Section>) -> &str {
     heading.map_or("This computer", |h| &h.name)
 }
 
-fn foot(app: &App, ui: &Ui) -> Vec<El> {
+/// The computer or profile, when there are several.
+fn where_field(app: &App, ui: &Ui) -> Option<El> {
+    let own = app.sections.iter().find(|x| x.place == app.start.place);
+    let several = app.sections.len() > 1;
+    several.then(|| select(app, ui, Menu::Place, "Where", place_name(own), ""))
+}
+
+fn folder_field(app: &App, ui: &Ui) -> El {
+    let (name, path) = match app.start.cwd.as_str() {
+        "" => ("Choose a folder", ""),
+        cwd => (folder_name(cwd), cwd),
+    };
+    select(app, ui, Menu::Folder, "Directory", name, path)
+}
+
+fn group_field(app: &App, ui: &Ui) -> El {
+    let group = app.start_list().and_then(|l| app.start.group_in(l));
+    let name = group.map_or("Ungrouped", |g| &g.name);
+    select(app, ui, Menu::Group, "Group", name, "")
+}
+
+fn name_field(app: &App, ui: &Ui) -> El {
     let s = &app.start;
-    let pick = |menu: Menu, lead: Option<El>, what: &str, value: &str| {
-        picker_with(ui, lead, what, value, app.menu == Some(menu))
-            .key(menu.key())
-            .on_press(move |a: &mut App| a.menu = Some(menu))
-    };
-    let mut pickers = Vec::new();
-    if app.sections.len() > 1 {
-        let own = app.sections.iter().find(|x| x.place == s.place);
-        pickers.push(pick(Menu::Place, None, "Where", place_name(own)));
-    }
-    let folder = match s.cwd.rsplit('/').find(|p| !p.is_empty()) {
-        Some(name) => name,
-        None if s.cwd.is_empty() => "Choose a folder",
-        None => "/",
-    };
-    let mark = Some(quiet_icon(ui, &FOLDER));
-    pickers.push(pick(Menu::Folder, mark, "Folder", folder));
-    let groups = app.start_list().filter(|l| !l.groups.is_empty());
-    if let Some(list) = groups {
-        let group = s.group_in(list);
-        let mark = group.map(|g| tile(ui, group_tile(g, list)));
-        let name = group.map_or("No group", |g| &g.name);
-        pickers.push(pick(Menu::Group, mark, "Group", name));
-    }
-    pickers.push(pick(Menu::NewModel, None, "Model", s.model_label()));
-    pickers.push(pick(Menu::Options, None, "Options", &options_label(s)));
-
-    let add = icon_button(ui, &CLIP, "Add pictures or files")
-        .key("add-files")
-        .on_press(|a: &mut App, tx: &mut Tx| a.pick_files(tx));
-    let ready = !s.cwd.is_empty() && !s.starting;
-    let send = send_button(ui, false, ready).key("send");
-    let send = if ready {
-        send.on_press(|a: &mut App| a.start_session())
-    } else {
-        send
-    };
-    let pickers = picker_row(ui, pickers);
-    let (above, beside) = if ui.narrow {
-        (Some(pickers), None)
-    } else {
-        (None, Some(pickers))
-    };
-    let foot = box_foot(ui)
-        .children(beside)
-        .child(spacer())
-        .child(add)
-        .child(send);
-    above.into_iter().chain([foot]).collect()
+    let group = app.start_list().and_then(|l| s.group_in(l));
+    let prefix = group.and_then(|g| g.name_prefix.as_deref()).unwrap_or("");
+    prefixed_field(
+        ui,
+        START_NAME,
+        "Name",
+        prefix,
+        folder_name(&s.cwd),
+        &s.name,
+        App::start_name,
+        |a: &mut App, _: &mut Tx| a.start_session(),
+    )
 }
 
-/// What is out of the ordinary about how the session starts.
-fn options_label(s: &Start) -> String {
-    let on = [
-        (s.worktree, "Worktree"),
-        (s.remote, "Remote control"),
-        (s.yolo, "No permissions"),
-        (s.incognito, "Incognito"),
-    ];
-    let on: Vec<_> = on.iter().filter(|(on, _)| *on).map(|(_, l)| *l).collect();
-    match on[..] {
-        [] => "Options".into(),
-        _ => on.join(", "),
-    }
+/// The earlier sessions of the folder, any of which can be resumed instead.
+fn resume_here(app: &App, ui: &Ui) -> El {
+    let s = &app.start;
+    let filter = s.here().next().map(|_| {
+        field_end(search_field(
+            ui,
+            EARLIER,
+            "Filter",
+            &s.query,
+            App::start_query,
+        ))
+    });
+    let row = |e: &&Earlier| {
+        let below = if e.cwd == s.cwd {
+            String::new()
+        } else {
+            short_path(&e.cwd)
+        };
+        earlier(app, ui, e, e.title(), &below, e.about())
+    };
+    let found = s.found(false);
+    let rows = found.iter().take(LISTED).map(row);
+    let rows = rows.chain(rest(
+        ui,
+        s,
+        found.len(),
+        "No previous sessions in this folder",
+    ));
+    let list = short_list(ui, "earlier-here", rows);
+    listing(
+        ui,
+        "Resume a session here",
+        filter.unwrap_or_else(spacer),
+        [list],
+    )
+    .key("resume-here")
 }
 
-/// The page's menus and the folder browser, over everything else.
-pub fn overlays(app: &App, ui: &Ui) -> Option<El> {
-    if app.current.is_some() || app.settings.is_some() {
+fn earlier(app: &App, ui: &Ui, e: &Earlier, title: &str, place: &str, about: &str) -> El {
+    let id = e.id.clone();
+    let age = age_text(Some(e.mtime * 1000), app.now_ms());
+    earlier_row(ui, title, place, about, &age)
+        .key(format!("earlier-{}", e.id))
+        .on_press(move |a: &mut App| a.continue_session(&id))
+}
+
+/// What follows the listed sessions: why there are none, or that there are more.
+fn rest(ui: &Ui, s: &Start, found: usize, none: &str) -> Option<El> {
+    let words = match &s.earlier {
+        None => "Loading".into(),
+        Some(_) if found > LISTED => format!("{} more: filter to find them", found - LISTED),
+        Some(_) if found > 0 => return None,
+        Some(_) if s.query.text.trim().is_empty() => none.into(),
+        Some(_) => "No matches".into(),
+    };
+    Some(empty_line(ui, &words).key("rest"))
+}
+
+fn options(ui: &Ui, s: &Start) -> El {
+    let worktree = check_row(
+        ui,
+        "Create a git worktree named after the session",
+        "",
+        s.worktree,
+    )
+    .key("option-worktree")
+    .on_press(|a: &mut App| a.start.worktree = !a.start.worktree);
+    let remote = check_row(ui, "Remote control", "Show it in the Claude app", s.remote)
+        .key("option-remote")
+        .on_press(|a: &mut App| a.start.remote = !a.start.remote);
+    let yolo = check_row(
+        ui,
+        "Skip permission requests",
+        "Claude does everything without asking",
+        s.yolo,
+    )
+    .key("option-yolo")
+    .on_press(|a: &mut App| a.start.yolo = !a.start.yolo);
+    // It opens in a terminal that only its own computer shows.
+    let incognito = s.place.machine.is_none().then(|| {
+        check_row(
+            ui,
+            "Incognito",
+            "In the terminal view, with nothing kept on disk",
+            s.incognito,
+        )
+        .key("option-incognito")
+        .on_press(|a: &mut App| a.start.set_incognito(!a.start.incognito))
+    });
+    stack([worktree, remote, yolo].into_iter().chain(incognito)).key("options")
+}
+
+/// The menu open over the dialog.
+pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
+    let which = app.menu?;
+    if !matches!(app.dialog, Some(Dialog::Start | Dialog::Earlier)) {
         return None;
     }
-    if let Some(folder) = &app.start.folder {
-        let here = folder.path.clone();
-        return Some(browser(
-            ui,
-            folder,
-            App::browse,
-            move |a| a.set_start_folder(&here),
-            |a| a.start.folder = None,
-        ));
-    }
-    let which = app.menu?;
     let s = &app.start;
     let pick = |label: &str, about: &str, chosen: bool| {
         menu_item(ui, label, about, chosen).key(format!("item-{label}-{about}"))
     };
-    let (heading, items): (_, Vec<El>) = match which {
+    let items: Vec<El> = match which {
         Menu::Place => {
+            let new = matches!(app.dialog, Some(Dialog::Start));
             let one = |section: &Section| {
                 let place = section.place.clone();
                 pick(place_name(Some(section)), "", place == s.place).on_press(
-                    move |a: &mut App, tx: &mut Tx| a.new_session(place.clone(), None, tx),
+                    move |a: &mut App, tx: &mut Tx| match new {
+                        true => a.new_session(place.clone(), None, tx),
+                        false => a.resume_session(place.clone(), tx),
+                    },
                 )
             };
-            ("Where", app.sections.iter().map(one).collect())
+            app.sections.iter().map(one).collect()
         }
         Menu::Folder => {
             let one = |path: &String| {
                 let to = path.clone();
-                let name = path.rsplit('/').find(|p| !p.is_empty()).unwrap_or("/");
-                pick(name, &short_path(path), *path == s.cwd).on_press(move |a: &mut App| {
-                    a.menu = None;
-                    a.set_start_folder(&to);
-                })
+                pick(folder_name(path), &short_path(path), *path == s.cwd).on_press(
+                    move |a: &mut App| {
+                        a.menu = None;
+                        a.set_start_folder(&to);
+                    },
+                )
             };
-            let from = s.cwd.clone();
-            let browse = menu_item(ui, "Another folder", "", false)
-                .key("browse")
-                .on_press(move |a: &mut App| {
-                    a.menu = None;
-                    a.browse(&from);
-                });
-            ("Folder", s.recent.iter().map(one).chain([browse]).collect())
+            let from = match s.cwd.as_str() {
+                "" => s.recent.first().cloned().unwrap_or_default(),
+                cwd => cwd.to_owned(),
+            };
+            let browse =
+                menu_item(ui, "Browse", "", false)
+                    .key("browse")
+                    .on_press(move |a: &mut App| {
+                        a.menu = None;
+                        a.browse(&from);
+                    });
+            let recent = s.recent.iter().map(one);
+            let apart = (!s.recent.is_empty()).then(|| menu_divider(ui));
+            recent.chain(apart).chain([browse]).collect()
         }
         Menu::Group => {
             let one = |id: &str, name: &str| {
@@ -206,10 +326,7 @@ pub fn overlays(app: &App, ui: &Ui) -> Option<El> {
             };
             let groups = app.start_list().map_or(&[][..], |l| &l.groups);
             let named = groups.iter().map(|g| one(&g.id, &g.name));
-            (
-                "Group",
-                [one("", "No group")].into_iter().chain(named).collect(),
-            )
+            [one("", "Ungrouped")].into_iter().chain(named).collect()
         }
         Menu::NewModel => {
             let one = |(value, label): &(&'static str, &'static str)| {
@@ -219,63 +336,12 @@ pub fn overlays(app: &App, ui: &Ui) -> Option<El> {
                     value.clone_into(&mut a.start.model);
                 })
             };
-            ("Model", MODELS.iter().map(one).collect())
+            MODELS.iter().map(one).collect()
         }
-        Menu::Options => ("", options(ui, s)),
         _ => return None,
     };
     let close = |a: &mut App| a.menu = None;
-    Some(menu(
-        ui,
-        which.key(),
-        rune::Side::Top,
-        heading,
-        items,
-        close,
-    ))
-}
-
-fn options(ui: &Ui, s: &Start) -> Vec<El> {
-    let folder = s.cwd.rsplit('/').find(|p| !p.is_empty()).unwrap_or("");
-    let name = text_field(
-        ui,
-        "start-name",
-        "Name",
-        folder,
-        &s.name,
-        App::start_name,
-        |a: &mut App, _: &mut Tx| a.menu = None,
-    );
-    vec![
-        menu_part(name),
-        check_row(
-            ui,
-            "Worktree",
-            "Work in a copy of the repository",
-            s.worktree,
-        )
-        .key("option-worktree")
-        .on_press(|a: &mut App| a.start.worktree = !a.start.worktree),
-        check_row(ui, "Remote control", "Show it in the Claude app", s.remote)
-            .key("option-remote")
-            .on_press(|a: &mut App| a.start.remote = !a.start.remote),
-        check_row(
-            ui,
-            "No permission requests",
-            "Claude does everything without asking",
-            s.yolo,
-        )
-        .key("option-yolo")
-        .on_press(|a: &mut App| a.start.yolo = !a.start.yolo),
-        check_row(
-            ui,
-            "Incognito",
-            "In the terminal view, with nothing kept on disk",
-            s.incognito,
-        )
-        .key("option-incognito")
-        .on_press(|a: &mut App| a.start.incognito = !a.start.incognito),
-    ]
+    Some(menu(ui, which.key(), Side::Bottom, "", items, close))
 }
 
 /// Looks through folders to pick one: `go` into another, or `take` this one.

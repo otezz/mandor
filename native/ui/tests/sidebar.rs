@@ -40,6 +40,18 @@ fn filters_change_the_rows() {
 }
 
 #[test]
+fn pinned_sessions_show_it_whether_they_run_or_not() {
+    let rt = window(1240.0);
+    let pinned = |i| match i {
+        mandor_ui::sessions::Item::Session(s) if s.pinned => Some(s.at.id),
+        _ => None,
+    };
+    let pinned: Vec<_> = rt.state.items().into_iter().filter_map(pinned).collect();
+    assert_eq!(pinned, ["stream", "foot"]);
+    assert!(has(&rt, "pin"));
+}
+
+#[test]
 fn a_group_folds_and_unfolds() {
     let mut rt = window(1240.0);
     let group = rt.state.items().into_iter().find_map(|i| match i {

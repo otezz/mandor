@@ -30,12 +30,13 @@ pub use composer::{
     suggestion, suggestion_list,
 };
 pub use dialog::{
-    asking_dialog, check_row, dialog, dialog_list, dialog_text, folder_row, text_field,
+    asking_dialog, check_row, dialog, dialog_form, dialog_list, dialog_text, field_pair,
+    folder_row, prefixed_field, select_field, short_list, text_field,
 };
 pub use field::{field_end, find_bar, search_field};
 pub use layout::{
-    floating, footer_bar, header_bar, keyboard, listing, main_panel, nav_list, note, pane, panes,
-    row_list, screen, sidebar_panel, split_panel, start_page, tab_bar, title, title_bar, toast,
+    button_row, floating, footer_bar, header_bar, keyboard, listing, main_panel, nav_list, note,
+    pane, panes, row_list, screen, sidebar_panel, split_panel, tab_bar, title, title_bar, toast,
     whole_panel,
 };
 pub use row::{
@@ -46,6 +47,7 @@ pub use setting::{
     text_area,
 };
 pub use status::{
-    fact, meter, server_row, state_mark, tile, unseen_dot, usage, usage_ring, working_mark,
+    fact, meter, pin_mark, server_row, state_mark, tile, unseen_dot, usage, usage_ring,
+    working_mark,
 };
 pub use terminal::{terminal_note, terminal_screen};

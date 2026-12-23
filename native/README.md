@@ -58,13 +58,13 @@ First version:
 - [x] Title bar drawn by the app, with the window's buttons in it
 - [x] Header and conversation
 - [x] Message box, permission requests, questions, plan approval
-- [x] New session (also incognito), and continuing an earlier one
+- [x] New session (also incognito) and resuming an earlier one, in dialogs like the web UI's
 - [x] Terminal view, and switching a session between the two views
 
 Then what the web interface has besides:
 
 - [x] Session menu: rename, move to group, open in editor or terminal, copy id, remote
-      control, mute, never auto-suspend, YOLO mode, switch view, suspend, close
+      control, mute, pin (never suspended for idling), YOLO mode, switch view, suspend, close
 - [x] Group menu: new, rename, delete, folder it collects, new session here
 - [x] Drag to reorder sessions and groups, and between groups
 - [x] Split view (up to four sessions, from the session menu) and tiled groups; what was side by

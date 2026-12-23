@@ -279,7 +279,7 @@ fn sessions(app: &App, ui: &Ui) -> Vec<El> {
                 ui,
                 Menu::DefaultModel,
                 "Model",
-                model.map_or("Default model", |(_, l)| l),
+                model.map_or("Default", |(_, l)| l),
             ),
         ),
         flag(

@@ -1,7 +1,7 @@
 use rune::{El, PointerPress, Tx};
 
 use crate::app::{App, Dragged, From, Target};
-use crate::components::icons::{GEAR, LAPTOP, PEN, PERSON};
+use crate::components::icons::{CLOCK, GEAR, LAPTOP, PEN, PERSON};
 use crate::components::{
     empty_line, footer_bar, group_header, icon_button, label_header, landing_mark, nav_button,
     nav_list, place_header, row_list, search_field, session_row, sidebar_panel, tab, tab_bar,
@@ -56,6 +56,11 @@ fn nav(app: &App, ui: &Ui) -> El {
             nav_button(ui, &PEN, "New session")
                 .key("new-session")
                 .on_press(|a: &mut App, tx: &mut Tx| a.new_session(Place::default(), None, tx)),
+        )
+        .child(
+            nav_button(ui, &CLOCK, "Resume a session")
+                .key("resume-session")
+                .on_press(|a: &mut App, tx: &mut Tx| a.resume_session(Place::default(), tx)),
         )
         .child(search_field(
             ui,

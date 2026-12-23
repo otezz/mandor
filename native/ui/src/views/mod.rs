@@ -38,10 +38,10 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         .child(panes(sidebar.into_iter().chain(panel)))
         .children(chat::suggestions(app, &ui))
         .children(chat::open_menu(app, &ui))
-        .children(start::overlays(app, &ui))
         .children(settings::open_menu(app, &ui))
         .children(chat::viewer(app, &ui))
         .children(menus::overlays(app, &ui))
+        .children(start::open_menu(app, &ui))
         .children(app.said().map(|words| toast(&ui, words)))
 }
 

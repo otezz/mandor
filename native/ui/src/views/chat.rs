@@ -5,7 +5,7 @@ mod entry;
 mod find;
 mod servers;
 
-pub use composer::{attached, open_menu, suggestions};
+pub use composer::{open_menu, suggestions};
 pub(crate) use find::hits;
 pub use servers::servers_dialog;
 

@@ -1,7 +1,7 @@
 use rune::edit::TextEdit;
 use rune::{El, Tx, col, row, text, text_input};
 
-use super::icons::{CHECK, FOLDER, icon, small_icon};
+use super::icons::{CHECK, CHEVRON_DOWN, FOLDER, icon, small_icon};
 use crate::style::{Ui, radius, space};
 
 /// A window over the rest, with a heading, its content and buttons at the end. Escape and a
@@ -45,7 +45,7 @@ fn over_all<S: 'static>(
         .key("dialog")
         .w_full()
         .max_w(480.0)
-        .max_h_frac(0.86)
+        .max_h_frac(0.94)
         .padding(space::S5)
         .gap(space::S3)
         .radius(radius::COMPOSER)
@@ -83,14 +83,41 @@ pub fn dialog_text(ui: &Ui, words: &str) -> El {
         .wrap()
 }
 
-/// A list in a dialog that scrolls when it is long.
-pub fn dialog_list(ui: &Ui, key: &'static str, rows: impl IntoIterator<Item = El>) -> El {
+/// The fields of a dialog with many: they scroll when the window is low.
+pub fn dialog_form(key: &'static str, fields: impl IntoIterator<Item = El>) -> El {
     col()
         .key(key)
         .w_full()
-        .h(300.0)
-        .min_h(80.0)
+        .min_h(0.0)
         .shrink()
+        .gap(space::S3)
+        .scroll(rune::ScrollSpec::default())
+        .children(fields)
+}
+
+/// Two short fields side by side.
+pub fn field_pair(ui: &Ui, pair: [El; 2]) -> El {
+    let half = |field: El| col().grow(1.0).flex_basis(0.0).min_w(0.0).child(field);
+    row()
+        .w_full()
+        .gap(ui.pick(space::S3, space::S2))
+        .children(pair.map(half))
+}
+
+/// A list that fills a dialog, and scrolls when it is long.
+pub fn dialog_list(ui: &Ui, key: &'static str, rows: impl IntoIterator<Item = El>) -> El {
+    list(ui, key, rows).h(300.0).min_h(80.0).shrink()
+}
+
+/// A list among other fields: as high as its rows, up to a few of them.
+pub fn short_list(ui: &Ui, key: &'static str, rows: impl IntoIterator<Item = El>) -> El {
+    list(ui, key, rows).max_h(ui.pick(112.0, 150.0))
+}
+
+fn list(ui: &Ui, key: &'static str, rows: impl IntoIterator<Item = El>) -> El {
+    col()
+        .key(key)
+        .w_full()
         .padding(space::S1)
         .radius(radius::BUTTON)
         .border(1.0, ui.c.line)
@@ -131,6 +158,21 @@ pub fn text_field<S: 'static>(
     field: fn(&mut S) -> &mut TextEdit,
     submit: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    prefixed_field(ui, key, name, "", hint, value, field, submit)
+}
+
+/// A `text_field` with words before what is written that stay there.
+#[allow(clippy::too_many_arguments)]
+pub fn prefixed_field<S: 'static>(
+    ui: &Ui,
+    key: &'static str,
+    name: &str,
+    prefix: &str,
+    hint: &str,
+    value: &TextEdit,
+    field: fn(&mut S) -> &mut TextEdit,
+    submit: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
     let edge = if value.focused {
         ui.c.text.alpha(0.3)
     } else {
@@ -139,29 +181,81 @@ pub fn text_field<S: 'static>(
     let input = text_input(value, ui.body())
         .key(key)
         .single_line()
-        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
         .color(ui.c.text)
         .placeholder(hint, ui.c.faint)
         .label(name)
         .select_all_on_focus(true)
         .on_edit(field)
         .on_submit(submit);
-    let around = row()
+    let prefix = (!prefix.is_empty()).then(|| {
+        let words = text(prefix).font(ui.body()).color(ui.c.quiet);
+        words.key("prefix").max_w(160.0).truncate()
+    });
+    let around = field_box(ui, edge).children(prefix).child(input);
+    named(ui, key, name, around)
+}
+
+fn field_box(ui: &Ui, edge: rune::Color) -> El {
+    row()
         .w_full()
         .h(ui.pick(32.0, 44.0))
         .px(space::S2)
+        .gap(space::S1)
         .center_y()
         .radius(radius::SMALL)
         .fill(ui.c.surface)
         .border(1.0, edge)
-        .child(input);
+}
+
+/// A field under its name.
+fn named(ui: &Ui, key: &str, name: &str, field: El) -> El {
     let stack = col().key(format!("{key}-field")).w_full().gap(space::S1);
     if name.is_empty() {
-        return stack.child(around);
+        return stack.child(field);
     }
     stack
         .child(text(name).font(ui.small()).color(ui.c.quiet))
-        .child(around)
+        .child(field)
+}
+
+/// Shows a choice under its name; `press` opens the menu to change it. `about` says more
+/// about what is chosen.
+pub fn select_field<S: 'static>(
+    ui: &Ui,
+    key: &'static str,
+    name: &str,
+    value: &str,
+    about: &str,
+    open: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let edge = if open {
+        ui.c.text.alpha(0.3)
+    } else {
+        ui.c.line
+    };
+    let shown = text(value)
+        .font(ui.body())
+        .color(ui.c.text)
+        .grow(1.0)
+        .min_w(0.0)
+        .truncate();
+    let field = field_box(ui, edge)
+        .key(key)
+        .hover_fill(ui.c.control)
+        .role("button")
+        .label(format!("{name}: {value}"))
+        .expanded(open)
+        .on_press(press)
+        .child(shown)
+        .child(small_icon(&CHEVRON_DOWN, ui.c.quiet));
+    let about = (!about.is_empty()).then(|| {
+        let words = text(about).font(ui.small()).color(ui.c.faint);
+        words.key("about").w_full().truncate()
+    });
+    named(ui, key, name, field).children(about)
 }
 
 /// Something that is on or off, with what it means.

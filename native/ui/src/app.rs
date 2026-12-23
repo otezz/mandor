@@ -50,6 +50,7 @@ use settings::SettingsMsg;
 pub use settings::{Confirm, GroupEdit};
 pub use split::{pane_key, transcript_key};
 use start::StartMsg;
+pub use start::{EARLIER, START_NAME};
 pub use terminals::TERMINAL;
 use terminals::{TerminalMsg, Terminals};
 use window::Look;
@@ -80,8 +81,8 @@ pub enum Msg {
     /// A folder looked into, for a group to collect sessions from.
     GroupFolder(Place, String, Folder),
     /// Pictures and files for a message.
-    Added(Option<SessionRef>, Added),
-    /// For the new session page, by its visit.
+    Added(SessionRef, Added),
+    /// For the dialog that starts a session, by its visit.
     Start(u64, StartMsg),
 }
 
@@ -226,6 +227,8 @@ pub struct App {
     said: Option<(String, Option<f64>)>,
     /// For the clipboard, at the next poll.
     to_copy: Option<String>,
+    /// The session on screen takes the keyboard at the next poll.
+    focus_soon: bool,
     /// A web page to open, at the next poll.
     to_open: Option<String>,
 }
@@ -278,6 +281,7 @@ impl App {
             next_tick: 0.0,
             said: None,
             to_copy: None,
+            focus_soon: false,
             to_open: None,
         }
     }
@@ -321,6 +325,9 @@ impl App {
         if let Some(text) = self.to_copy.take() {
             tx.copy(text);
         }
+        if std::mem::take(&mut self.focus_soon) {
+            self.focus_main(tx);
+        }
         if let Some((_, until)) = &mut self.said {
             let left = *until.get_or_insert(clock + SAID) - clock;
             if left > 0.0 {
@@ -352,9 +359,6 @@ impl App {
                 self.load(None);
                 self.load_store();
                 self.load_machines();
-                if self.current.is_none() && self.start.cwd.is_empty() {
-                    self.set_start(Place::default(), None);
-                }
                 self.reconnect_terminals();
                 self.reconnect_chats();
                 self.report_viewing();

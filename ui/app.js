@@ -1186,7 +1186,7 @@ function buildRow(s) {
     const pin = document.createElement("span");
     pin.className = "s-pinned";
     pin.textContent = "📌";
-    pin.title = "Exempt from idle auto-suspend";
+    pin.title = "Pinned: not suspended for idling";
     row.append(pin);
   }
   if (s.muted) {
@@ -2072,7 +2072,7 @@ function openContextMenu(e, kind, id) {
     });
     if (!s.incognito) {
       items.push({
-        label: "Never auto-suspend",
+        label: "Pin session",
         current: !!s.noSuspend,
         run: () => toggleNoSuspend(id),
       });
@@ -2202,7 +2202,7 @@ function openContextMenu(e, kind, id) {
     });
     if (!info.incognito)
       items.push({
-        label: "Never auto-suspend",
+        label: "Pin session",
         current: !!info.noSuspend,
         run: () =>
           call("session_update", { patch: { noSuspend: !info.noSuspend } }),

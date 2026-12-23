@@ -45,6 +45,7 @@ fn session(state: RowState, title: &str, grouped: bool, current: bool) -> Sessio
             letter: 'L',
             color: 0,
         },
+        pinned: matches!(state, RowState::Idle | RowState::Asleep) && grouped,
         grouped,
         current,
     }
@@ -192,7 +193,8 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                 .center_y()
                 .child(unseen_dot(ui))
                 .child(working_mark(ui))
-                .child(state_mark(ui, RowState::Asks, "")),
+                .child(state_mark(ui, RowState::Asks, ""))
+                .child(pin_mark(ui)),
         ));
     let body = [
         controls,
@@ -549,7 +551,7 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
             "A list with a search",
             listing(
                 ui,
-                "Continue an earlier session",
+                "Resume a session here",
                 field_end(search_field(
                     ui,
                     "gallery-earlier",
@@ -557,15 +559,64 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
                     &app.start.query,
                     App::start_query,
                 )),
-                [earlier_row(ui, "Load the sidebar", "~/code/lumen", "26h")],
+                [short_list(
+                    ui,
+                    "gallery-short",
+                    [
+                        earlier_row(ui, "Load the sidebar", "", "It asks for each list", "26h"),
+                        earlier_row(ui, "First paint", "~/code/lumen/web", "", "3d"),
+                    ],
+                )],
             ),
         ));
-    let page = col().w(400.0).h(300.0).child(start_page(
-        ui,
-        "What should Claude work on?",
-        "It starts in ~/code/lumen",
-        [],
-    ));
+    let page =
+        col()
+            .w(400.0)
+            .h(160.0)
+            .child(
+                note(ui, "No session is open", "Start a new one.").child(button_row([
+                    button(ui, "Resume", false),
+                    button(ui, "New", true),
+                ])),
+            );
+    let form = dialog_form(
+        "gallery-form",
+        [
+            select_field(
+                ui,
+                "gallery-select",
+                "Directory",
+                "lumen",
+                "/home/me/code/lumen",
+                false,
+                |_: &mut App, _| {},
+            ),
+            field_pair(
+                ui,
+                ["Group", "Model"].map(|name| {
+                    select_field(
+                        ui,
+                        "gallery-pair",
+                        name,
+                        "One",
+                        "",
+                        true,
+                        |_: &mut App, _| {},
+                    )
+                }),
+            ),
+            prefixed_field(
+                ui,
+                "gallery-prefixed",
+                "Name",
+                "web: ",
+                "lumen",
+                &app.start.name,
+                App::start_name,
+                |_: &mut App, _| {},
+            ),
+        ],
+    );
     let asks = col().w(520.0).h(260.0).child(asking_dialog(
         ui,
         "Close a session?",
@@ -638,7 +689,7 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         .child(
             panes([
                 parts,
-                column().child(page).child(settings),
+                column().child(page).child(form).child(settings),
                 stack([asks, beside]),
             ])
             .padding(space::S5)

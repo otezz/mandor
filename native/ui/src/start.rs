@@ -1,5 +1,5 @@
-//! What the new session page knows: where the session starts and how, and the earlier ones
-//! that can be continued there. Nothing here knows about the toolkit, but for the text fields.
+//! What the new session dialog knows: where the session starts and how, and the earlier ones
+//! that can be resumed. Nothing here knows about the toolkit, but for the text fields.
 
 use rune::edit::TextEdit;
 use serde::Deserialize;
@@ -9,7 +9,7 @@ use crate::sessions::{Group, Place, SessionList};
 
 /// `""` is claude's own default.
 pub const MODELS: [(&str, &str); 5] = [
-    ("", "Default model"),
+    ("", "Default"),
     ("fable", "Fable"),
     ("opus", "Opus"),
     ("sonnet", "Sonnet"),
@@ -31,9 +31,18 @@ pub struct Earlier {
 impl Earlier {
     pub fn title(&self) -> &str {
         match self.name.as_str() {
-            "" if self.preview.is_empty() => &self.cwd,
+            "" if self.preview.is_empty() => folder_name(&self.cwd),
             "" => &self.preview,
             name => name,
+        }
+    }
+
+    /// What it began with, unless that is its title already.
+    pub fn about(&self) -> &str {
+        if self.name.is_empty() {
+            ""
+        } else {
+            &self.preview
         }
     }
 
@@ -79,8 +88,14 @@ pub struct Start {
     pub starting: bool,
     pub trouble: String,
     default_model: String,
-    /// Counts the times the page was set up, so late answers to an earlier one are recognised.
+    default_remote: bool,
+    /// Counts the times a dialog was set up, so late answers to an earlier one are recognised.
     pub visit: u64,
+}
+
+/// The last part of a path.
+pub fn folder_name(path: &str) -> &str {
+    path.rsplit('/').find(|p| !p.is_empty()).unwrap_or(path)
 }
 
 fn inside(cwd: &str, dir: &str) -> bool {
@@ -89,7 +104,7 @@ fn inside(cwd: &str, dir: &str) -> bool {
 }
 
 impl Start {
-    /// A fresh page for `place`, which can be about one of its groups.
+    /// A fresh dialog for `place`, which can be about one of its groups.
     pub fn new(place: Place, group: Option<&Group>, visit: u64) -> Self {
         let mut start = Self {
             place,
@@ -110,17 +125,16 @@ impl Start {
         self.recent = recent
             .filter_map(|d| d.as_str().map(str::to_owned))
             .collect();
-        self.remote = settings["remoteByDefault"] == true;
+        self.default_remote = settings["remoteByDefault"] == true;
+        self.remote = self.default_remote && !self.incognito;
         settings["defaultModel"]
             .as_str()
             .unwrap_or_default()
             .clone_into(&mut self.default_model);
         self.set_group(self.group_in(list).cloned().as_ref());
         if self.cwd.is_empty() {
-            let default = settings["defaultCwd"].as_str().filter(|d| !d.is_empty());
-            let first = default.or(self.recent.first().map(String::as_str));
-            let cwd = first.unwrap_or_default().to_owned();
-            self.set_cwd(cwd, list);
+            let default = settings["defaultCwd"].as_str().unwrap_or_default();
+            self.set_cwd(default.to_owned(), list);
         }
     }
 
@@ -153,23 +167,32 @@ impl Start {
         known.map_or(&self.model, |(_, label)| label)
     }
 
-    /// The earlier sessions to show: those of the folder, or whatever the search finds
-    /// anywhere.
-    pub fn found(&self) -> Vec<&Earlier> {
-        let query = self.query.text.trim().to_lowercase();
-        let all = self.earlier.iter().flatten();
-        let shown = all.filter(|e| match query.as_str() {
-            "" => self.cwd.is_empty() || inside(&e.cwd, &self.cwd),
-            query => e.matches(query),
-        });
-        shown.collect()
+    /// Nobody else should see an incognito session, so remote control goes with it.
+    pub fn set_incognito(&mut self, on: bool) {
+        self.incognito = on;
+        self.remote = !on && self.default_remote;
     }
 
-    /// What `session_create` takes to start with `prompt`.
-    pub fn options(&self, prompt: &str) -> Value {
-        let folder = self.cwd.rsplit('/').find(|p| !p.is_empty()).unwrap_or("");
+    /// The earlier sessions of the folder.
+    pub fn here(&self) -> impl Iterator<Item = &Earlier> {
+        let all = self.earlier.iter().flatten();
+        all.filter(|e| inside(&e.cwd, &self.cwd))
+    }
+
+    /// The earlier sessions the filter leaves, of the folder or of all.
+    pub fn found(&self, everywhere: bool) -> Vec<&Earlier> {
+        let query = self.query.text.trim().to_lowercase();
+        let all: Vec<&Earlier> = match everywhere {
+            true => self.earlier.iter().flatten().collect(),
+            false => self.here().collect(),
+        };
+        all.into_iter().filter(|e| e.matches(&query)).collect()
+    }
+
+    /// What `session_create` takes.
+    pub fn options(&self) -> Value {
         let name = match self.name.text.trim() {
-            "" => folder,
+            "" => folder_name(&self.cwd),
             name => name,
         };
         let mut options = json!({
@@ -186,13 +209,10 @@ impl Start {
             // An older Mandor refuses it, where it wouldn't mind an option it doesn't know.
             options["kind"] = json!("incognito");
         }
-        if !prompt.is_empty() {
-            options["prompt"] = json!(prompt);
-        }
         options
     }
 
-    /// What `session_create` takes to continue an earlier session.
+    /// What `session_create` takes to resume an earlier session.
     pub fn resume_options(&self, earlier: &Earlier) -> Value {
         let mut options = json!({
             "cwd": earlier.cwd,
@@ -232,13 +252,15 @@ mod tests {
     fn store() -> Value {
         json!({
             "recentDirs": ["/code/lumen/web", "/tmp"],
-            "settings": {"defaultModel": "sonnet", "remoteByDefault": true},
+            "settings": {"defaultModel": "sonnet", "remoteByDefault": true, "defaultCwd": "/code/lumen/web"},
         })
     }
 
     #[test]
-    fn starts_in_the_last_folder_with_its_groups_ways() {
+    fn starts_in_the_default_folder_with_its_groups_ways() {
         let mut s = Start::default();
+        s.set_store(&json!({ "recentDirs": ["/tmp"] }), &list());
+        assert_eq!(s.cwd, "", "no folder is taken unasked");
         s.set_store(&store(), &list());
         assert_eq!(s.cwd, "/code/lumen/web");
         assert_eq!(
@@ -258,11 +280,11 @@ mod tests {
         assert_eq!(s.cwd, "/code/own");
         s.set_store(&store(), &list());
         assert_eq!((s.cwd.as_str(), s.model.as_str()), ("/code/own", ""));
-        assert_eq!(s.model_label(), "Default model");
+        assert_eq!(s.model_label(), "Default");
     }
 
     #[test]
-    fn earlier_sessions_are_the_folders_until_searched() {
+    fn earlier_sessions_are_of_the_folder_or_of_all() {
         let earlier = |id: &str, cwd: &str, name: &str| Earlier {
             id: id.into(),
             cwd: cwd.into(),
@@ -275,12 +297,14 @@ mod tests {
             earlier("b", "/code/lumen/web", ""),
             earlier("c", "/code/quill", "Fix that"),
         ]);
-        let ids = |s: &Start| s.found().iter().map(|e| e.id.clone()).collect::<String>();
-        assert_eq!(ids(&s), "abc");
+        let ids = |s: &Start, everywhere| -> String {
+            s.found(everywhere).iter().map(|e| e.id.as_str()).collect()
+        };
+        assert_eq!((ids(&s, true), ids(&s, false)), ("abc".into(), "".into()));
         s.cwd = "/code/lumen".into();
-        assert_eq!(ids(&s), "ab");
+        assert_eq!((ids(&s, true), ids(&s, false)), ("abc".into(), "ab".into()));
         s.query = TextEdit::new("fix");
-        assert_eq!(ids(&s), "ac");
+        assert_eq!((ids(&s, true), ids(&s, false)), ("ac".into(), "a".into()));
     }
 
     #[test]
@@ -289,14 +313,17 @@ mod tests {
             cwd: "/code/lumen/".into(),
             ..Start::default()
         };
-        assert_eq!(s.options("hi")["name"], "lumen");
-        assert_eq!(s.options("hi")["prompt"], "hi");
-        assert!(s.options("").get("prompt").is_none());
+        assert_eq!(s.options()["name"], "lumen");
         s.name = TextEdit::new(" Mine ");
-        assert_eq!(s.options("")["name"], "Mine");
-        assert_eq!(s.options("")["groupId"], "");
-        assert!(s.options("").get("kind").is_none());
-        s.incognito = true;
-        assert_eq!(s.options("")["kind"], "incognito");
+        assert_eq!(s.options()["name"], "Mine");
+        assert_eq!(s.options()["groupId"], "");
+        assert!(s.options().get("kind").is_none());
+        s.remote = true;
+        s.default_remote = true;
+        s.set_incognito(true);
+        assert_eq!(s.options()["kind"], "incognito");
+        assert!(!s.remote);
+        s.set_incognito(false);
+        assert!(s.remote);
     }
 }

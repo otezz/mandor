@@ -1,6 +1,6 @@
 use rune::{Cycle, El, col, el, row, text};
 
-use super::icons::{MOON, small_icon};
+use super::icons::{MOON, PIN, small_icon};
 use crate::sessions::{RowState, Tile};
 use crate::style::{Ui, radius, space};
 
@@ -69,6 +69,14 @@ pub fn state_mark(ui: &Ui, state: RowState, age: &str) -> El {
             .child(small_icon(&MOON, ui.c.faint))
             .child(text(age).font(ui.small()).color(ui.c.faint)),
     }
+}
+
+/// On the row of a session that Mandor doesn't suspend for idling.
+pub fn pin_mark(ui: &Ui) -> El {
+    row()
+        .key("pin")
+        .label("Pinned")
+        .child(small_icon(&PIN, ui.c.quiet))
 }
 
 /// How much of the context is used, as a ring filling up.

@@ -70,6 +70,9 @@ pub enum Dialog {
     /// The MCP servers of the session on screen.
     Servers(Servers),
     Confirm(Confirm),
+    /// How a new session starts, and which earlier one to go on with: both in `App::start`.
+    Start,
+    Earlier,
     Group(GroupEdit),
     /// The folder new sessions start in.
     DefaultFolder(Folder),
@@ -310,7 +313,7 @@ impl App {
         self.split.retain(|p| *p != at);
         if self.current.as_ref() == Some(&at) {
             match self.split.is_empty() {
-                true => self.leave(at.place.clone()),
+                true => self.leave(),
                 false => self.settle_split(),
             }
         }
@@ -328,12 +331,11 @@ impl App {
         });
     }
 
-    /// From a session that goes away to the new session page.
-    fn leave(&mut self, place: Place) {
+    /// From a session that goes away to the empty panel.
+    fn leave(&mut self) {
         let from = self.current.take();
         self.swap_draft(from);
         self.shown = Shown::List;
-        self.set_start(place, None);
         self.report_viewing();
     }
 

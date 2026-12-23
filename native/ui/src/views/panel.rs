@@ -1,4 +1,4 @@
-//! The main panel: a session, several side by side, or the page a new one starts from.
+//! The main panel: a session, several side by side, or the way to one.
 
 use rune::{El, PointerButton, PointerEvent, Tx};
 
@@ -30,8 +30,8 @@ pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
             panel.child(session(app, ui, at, s, true, head, whole_panel()))
         }
         None => {
-            let head = back(ui, header_bar(ui)).child(title(ui, "", "New session"));
-            panel.child(head).children(start::view(app, ui))
+            let head = back(ui, header_bar(ui));
+            panel.child(head).child(start::empty(app, ui))
         }
     }
 }

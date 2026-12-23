@@ -9,7 +9,7 @@ use crate::sessions::{Place, SessionRef};
 use crate::style::Ui;
 use crate::views::chat::servers_dialog;
 use crate::views::settings::{confirm_dialog, group_dialog};
-use crate::views::start::browser;
+use crate::views::start::{self, browser};
 
 pub fn overlays(app: &App, ui: &Ui) -> Option<El> {
     if let Some(asked) = app.approvals.first() {
@@ -151,7 +151,7 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
     items.push(plain("Copy session ID", |a, at, tx| a.copy_id(at, tx)));
     items.push(menu_divider(ui));
     items.push(toggle("Mute notifications", "muted", s.muted));
-    items.push(toggle("Never auto-suspend", "noSuspend", s.no_suspend));
+    items.push(toggle("Pin session", "noSuspend", s.no_suspend));
     items.push(toggle("Skip permission requests", "wantYolo", s.want_yolo));
     items.push(menu_divider(ui));
     if s.live {
@@ -258,6 +258,8 @@ fn open_dialog(app: &App, ui: &Ui, open: &Dialog) -> El {
             worktree,
             remove,
         } => closing(app, ui, at, worktree.as_ref(), *remove),
+        Dialog::Start => start::new_dialog(app, ui),
+        Dialog::Earlier => start::earlier_dialog(app, ui),
         Dialog::Confirm(what) => confirm_dialog(app, ui, what),
         Dialog::Group(g) => group_dialog(ui, g),
         Dialog::DefaultFolder(folder) => browser(
@@ -310,7 +312,7 @@ fn closing(app: &App, ui: &Ui, at: &SessionRef, worktree: Option<&Worktree>, rem
     };
     let more = match session {
         Some((_, s)) if s.incognito => " Its conversation is saved nowhere, so it is gone then.",
-        _ => " Its conversation stays on disk and can be continued from the new session page.",
+        _ => " Its conversation stays on disk and can be resumed later.",
     };
     let mut content = vec![dialog_text(ui, &(words + more))];
     match worktree {

@@ -29,8 +29,6 @@ pub struct Chats {
     pub(super) recent: Vec<SessionRef>,
     pub draft: Draft,
     pub(super) drafts: HashMap<SessionRef, Draft>,
-    /// What was written for a session that isn't started.
-    pub(super) new_draft: Option<Draft>,
     /// A queued message being taken back to edit, with its pictures.
     editing: Option<(String, Vec<Attachment>)>,
     /// How far back in the sent messages the box is.
@@ -60,12 +58,11 @@ pub enum Menu {
     Mode,
     Model,
     Effort,
-    /// Those of the new session page.
+    /// Those of the new session dialog.
     Place,
     Folder,
     Group,
     NewModel,
-    Options,
     /// What the session has used.
     Usage,
     /// Those of the settings page.
@@ -86,7 +83,6 @@ impl Menu {
             Self::Folder => "pick-folder",
             Self::Group => "pick-group",
             Self::NewModel => "pick-new-model",
-            Self::Options => "pick-options",
             Self::Usage => "usage",
             Self::Theme => "pick-theme",
             Self::Editor => "pick-editor",
@@ -210,12 +206,10 @@ impl App {
         match from {
             _ if old.is_empty() => {}
             Some(from) => drop(self.chats.drafts.insert(from, old)),
-            None => self.chats.new_draft = Some(old),
+            None => {}
         }
-        let kept = match &self.current {
-            Some(at) => self.chats.drafts.remove(at),
-            None => self.chats.new_draft.take(),
-        };
+        let current = self.current.as_ref();
+        let kept = current.and_then(|at| self.chats.drafts.remove(at));
         self.put_draft(kept.unwrap_or_default());
     }
 

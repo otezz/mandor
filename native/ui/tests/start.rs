@@ -1,39 +1,54 @@
-//! Drives the new session page without a window.
+//! Drives the dialogs that start or resume a session, without a window.
 
-use mandor_ui::app::{App, COMPOSER, Menu};
+use mandor_ui::app::{App, Dialog, EARLIER, Menu, START_NAME};
 use mandor_ui::{demo, views};
 use rune::{Env, Key, Runtime};
 
-fn window(app: App) -> Runtime<App> {
-    let mut rt = Runtime::new(app, views::root, (1240.0, 900.0), Env::new(true, 1.0));
+fn window_of(app: App, size: (f32, f32)) -> Runtime<App> {
+    let mut rt = Runtime::new(app, views::root, size, Env::new(true, 1.0));
+    rt.enable_key_warnings();
     rt.frame(0.0);
     rt.frame(0.02);
     rt
+}
+
+fn window(app: App) -> Runtime<App> {
+    window_of(app, (1240.0, 900.0))
 }
 
 fn click(rt: &mut Runtime<App>, key: &str) {
     assert!(rt.find(key).is_some(), "no {key} on screen");
     rt.click(key);
     rt.frame(0.02);
+    rt.frame(0.02);
+}
+
+fn typed(rt: &mut Runtime<App>, words: &str) {
+    rt.key(Key::Text(words.into()).into());
+    rt.frame(0.02);
 }
 
 #[test]
-fn the_page_opens_and_keeps_its_own_draft() {
+fn it_opens_over_the_session_and_leaves_it_alone() {
     let mut rt = window(demo::app());
+    let before = rt.state.current.clone();
+    assert!(before.is_some());
     click(&mut rt, "new-session");
+    typed(&mut rt, "later");
+    assert_eq!(
+        rt.state.start.name.text, "later",
+        "the name has the keyboard"
+    );
+    rt.key(Key::Escape.into());
     rt.frame(0.02);
-    rt.key(Key::Text("later".into()).into());
-    rt.frame(0.02);
-    let typed = |rt: &Runtime<App>| rt.state.chats.draft.text.text.clone();
-    assert_eq!(typed(&rt), "later", "the keyboard is in the box");
-    click(&mut rt, "session---stream");
-    assert_eq!(typed(&rt), "");
+    assert!(rt.state.dialog.is_none());
+    assert_eq!(rt.state.current, before);
     click(&mut rt, "new-session");
-    assert_eq!(typed(&rt), "later");
+    assert_eq!(rt.state.start.name.text, "", "it starts afresh");
 }
 
 #[test]
-fn pickers_change_how_it_starts() {
+fn its_fields_change_how_it_starts() {
     let mut rt = window(demo::new_session());
     assert!(rt.find("earlier-e1").is_some());
     click(&mut rt, "pick-new-model");
@@ -43,17 +58,28 @@ fn pickers_change_how_it_starts() {
     click(&mut rt, "item-harbor-~/code/harbor");
     assert_eq!(rt.state.start.cwd, "/home/me/code/harbor");
     assert!(rt.find("earlier-e1").is_none(), "that was elsewhere");
-    click(&mut rt, "pick-options");
+    assert!(rt.find("earlier-e4").is_some());
     click(&mut rt, "option-worktree");
     click(&mut rt, "option-yolo");
-    assert_eq!(rt.state.menu, Some(Menu::Options), "several can be set");
-    rt.key(Key::Escape.into());
-    rt.frame(0.02);
-    let options = rt.state.start.options("");
+    let options = rt.state.start.options();
     assert_eq!(
         (&options["worktree"], &options["yolo"]),
         (&true.into(), &true.into())
     );
+    assert_eq!(rt.key_warnings().unwrap_or(&[]), [""; 0]);
+}
+
+#[test]
+fn escape_closes_its_menu_first() {
+    let mut rt = window(demo::new_session());
+    click(&mut rt, "pick-group");
+    assert_eq!(rt.state.menu, Some(Menu::Group));
+    rt.key(Key::Escape.into());
+    rt.frame(0.02);
+    assert!(rt.state.menu.is_none() && rt.state.dialog.is_some());
+    rt.key(Key::Escape.into());
+    rt.frame(0.02);
+    assert!(rt.state.dialog.is_none());
 }
 
 #[test]
@@ -61,8 +87,11 @@ fn without_a_folder_it_asks_for_one() {
     let mut app = demo::new_session();
     app.start.cwd.clear();
     let mut rt = window(app);
-    assert!(rt.find(COMPOSER).is_some());
-    click(&mut rt, "pick-folder");
+    assert!(rt.find("earlier-here").is_none());
+    click(&mut rt, START_NAME);
+    rt.key(Key::Enter.into());
+    rt.frame(0.02);
+    rt.frame(0.02);
     assert!(rt.find("browse").is_some());
 }
 
@@ -74,5 +103,35 @@ fn a_folder_is_picked_in_the_browser() {
     assert!(rt.find("folder-/home/me/code/quill").is_some());
     click(&mut rt, "dialog-ok");
     assert_eq!(rt.state.start.cwd, "/home/me/code");
-    assert!(rt.find("dialog").is_none());
+    assert!(rt.find(START_NAME).is_some(), "back in the dialog");
+}
+
+#[test]
+fn any_earlier_session_can_be_found_to_resume() {
+    let mut rt = window(demo::app());
+    click(&mut rt, "resume-session");
+    assert!(matches!(rt.state.dialog, Some(Dialog::Earlier)));
+    rt.state.start.earlier = demo::resume().start.earlier;
+    typed(&mut rt, "upload");
+    assert_eq!(rt.state.start.query.text, "upload");
+    assert!(rt.find("earlier-e4").is_some());
+    assert!(rt.find("earlier-e1").is_none());
+}
+
+#[test]
+fn its_buttons_stay_in_a_low_window() {
+    for size in [(1000.0, 480.0), (380.0, 640.0)] {
+        let rt = window_of(demo::new_session(), size);
+        let ok = rt.find("dialog-ok").unwrap();
+        assert!(ok.1 + 16.0 <= size.1, "{size:?}: {ok:?}");
+        assert!(rt.find(EARLIER).is_some());
+    }
+}
+
+#[test]
+fn with_nothing_open_both_ways_are_offered() {
+    let mut rt = window(demo::nothing_open());
+    assert!(rt.find("empty-resume").is_some());
+    click(&mut rt, "empty-new");
+    assert!(matches!(rt.state.dialog, Some(Dialog::Start)));
 }

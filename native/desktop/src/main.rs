@@ -26,10 +26,12 @@ const SCENES: &[Scene] = &[
         a.open(demo::here("config"));
     }),
     ("new", |a| replace(a, demo::new_session())),
-    ("new-options", |a| {
+    ("new-folder", |a| {
         replace(a, demo::new_session());
-        a.menu = Some(Menu::Options);
+        a.menu = Some(Menu::Folder);
     }),
+    ("resume", |a| replace(a, demo::resume())),
+    ("empty", |a| replace(a, demo::nothing_open())),
     ("folders", |a| {
         replace(a, demo::new_session());
         a.start.folder = Some(demo::folder());

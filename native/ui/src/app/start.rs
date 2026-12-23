@@ -1,12 +1,12 @@
-//! The new session page: setting it up, and starting or continuing a session from it.
+//! The dialogs that start a session or resume one: setting them up, and what they do.
 
 use anyhow::{Context as _, Result};
 use rune::Tx;
 use rune::edit::TextEdit;
 use serde_json::{Value, json};
 
-use super::chats::{COMPOSER, Menu, attachments};
-use super::{App, Msg, Shown};
+use super::chats::Menu;
+use super::{App, Dialog, Msg};
 use crate::sessions::{Place, Section, Session, SessionList, SessionRef};
 use crate::start::{Earlier, Folder, Start};
 
@@ -14,9 +14,12 @@ pub enum StartMsg {
     Store(Value),
     Earlier(Vec<Earlier>),
     Folder(Result<Folder>),
-    /// It runs, or why not: then the message goes back into the box.
-    Started(Result<Session>, crate::conversation::Draft),
+    Started(Result<Session>),
 }
+
+/// The new session's name, and the filter of the earlier ones.
+pub const START_NAME: &str = "start-name";
+pub const EARLIER: &str = "search-earlier";
 
 fn with_place(place: &Place, mut args: Value) -> Value {
     if let Some(profile) = &place.profile {
@@ -44,26 +47,33 @@ impl App {
         &mut self.start.query
     }
 
-    /// Opens the page for `place`, for one of its groups if named.
+    /// Asks how a session at `place` should start, in one of its groups if named.
     pub fn new_session(&mut self, place: Place, group: Option<&str>, tx: &mut Tx) {
-        if self.settings.is_some() {
-            self.close_settings();
-        }
-        self.find = None;
-        self.viewing = None;
-        self.split.clear();
-        let from = self.current.take();
-        if from.is_some() {
-            self.swap_draft(from);
-        }
-        self.menu = None;
-        self.shown = Shown::Session;
-        self.set_start(place, group);
-        self.report_viewing();
-        tx.focus_when_shown(COMPOSER, false);
+        self.start_dialog(Dialog::Start, place, group);
+        tx.focus_when_shown(START_NAME, false);
     }
 
-    pub(super) fn set_start(&mut self, place: Place, group: Option<&str>) {
+    /// Asks which of the earlier sessions at `place` to go on with.
+    pub fn resume_session(&mut self, place: Place, tx: &mut Tx) {
+        self.start_dialog(Dialog::Earlier, place, None);
+        tx.focus_when_shown(EARLIER, false);
+    }
+
+    fn start_dialog(&mut self, dialog: Dialog, place: Place, group: Option<&str>) {
+        self.menu = None;
+        self.context = None;
+        self.set_start(place, group);
+        self.dialog = Some(dialog);
+    }
+
+    /// Closes the dialog; a session that is starting shows up in the list only.
+    pub fn close_start(&mut self) {
+        self.menu = None;
+        self.dialog = None;
+        self.start = Start::new(Place::default(), None, self.start.visit + 1);
+    }
+
+    fn set_start(&mut self, place: Place, group: Option<&str>) {
         let visit = self.start.visit + 1;
         let section = self.sections.iter().find(|s| s.place == place);
         let group = section.and_then(|s| {
@@ -98,9 +108,6 @@ impl App {
     }
 
     pub(super) fn start_msg(&mut self, visit: u64, msg: StartMsg) -> bool {
-        if let StartMsg::Started(Ok(session), _) = msg {
-            return self.started(visit, session);
-        }
         if visit != self.start.visit {
             return false;
         }
@@ -114,102 +121,63 @@ impl App {
             }
             StartMsg::Folder(Ok(folder)) => start.folder = Some(folder),
             StartMsg::Folder(Err(e)) => start.trouble = format!("{e:#}"),
-            StartMsg::Started(result, draft) => {
+            StartMsg::Started(Ok(session)) => self.started(session),
+            StartMsg::Started(Err(e)) => {
                 start.starting = false;
-                if let Err(e) = result {
-                    start.trouble = format!("{e:#}");
-                }
-                if self.current.is_none() && self.chats.draft.is_empty() {
-                    self.chats.draft = draft;
-                }
+                start.trouble = format!("{e:#}");
             }
         }
         true
     }
 
-    fn started(&mut self, visit: u64, mut session: Session) -> bool {
-        let same = visit == self.start.visit;
+    fn started(&mut self, mut session: Session) {
         let at = SessionRef {
             place: self.start.place.clone(),
             id: session.id.clone(),
         };
-        if !same {
-            // Its list comes with the store's event.
-            return false;
-        }
-        self.start.starting = false;
         session.name_incognito();
         if let Some(section) = self.section_mut(&at.place)
             && !section.list.sessions.iter().any(|s| s.id == at.id)
         {
             section.list.sessions.push(session);
         }
-        if self.current.is_none() {
-            self.open(at);
-        }
-        true
+        self.close_start();
+        self.open(at);
+        self.focus_soon = true;
     }
 
-    fn create(&mut self, options: Value, draft: crate::conversation::Draft) {
+    fn create(&mut self, options: Value) {
+        if self.start.starting || !self.link.can_write() {
+            return;
+        }
         self.start.starting = true;
         self.start.trouble.clear();
         self.read_start(move |api, place| {
-            let machine = place.machine.as_ref();
-            let created = || -> Result<Session> {
-                let args = with_place(place, json!({ "options": options }));
-                let record = api.invoke_on(machine, "session_create", args)?;
+            let args = with_place(place, json!({ "options": options }));
+            let created = api.invoke_on(place.machine.as_ref(), "session_create", args);
+            StartMsg::Started(created.and_then(|record| {
                 let mut session: Session =
                     serde_json::from_value(record).context("an unknown answer")?;
                 session.live = true;
                 Ok(session)
-            };
-            let created = created();
-            if let Ok(session) = &created
-                && !draft.images.is_empty()
-            {
-                let images = attachments(&draft.images);
-                let args = json!({ "id": session.id, "text": draft.message(), "images": images });
-                if let Err(e) = api.invoke_on(machine, "chat_send", args) {
-                    log::warn!("{e:#}");
-                }
-            }
-            StartMsg::Started(created, draft)
+            }))
         });
     }
 
-    /// Starts the session the page describes, with what is in the box as its first message.
+    /// Starts the session the dialog describes.
     pub fn start_session(&mut self) {
-        if self.start.starting || !self.link.can_write() {
-            return;
-        }
         if self.start.cwd.is_empty() {
             self.menu = Some(Menu::Folder);
             return;
         }
-        if self.start.incognito && !self.chats.draft.images.is_empty() {
-            self.start.trouble = "An incognito session can't start with pictures".into();
-            return;
-        }
-        let draft = self.put_draft(crate::conversation::Draft::default());
-        let mut options = self.start.options(&draft.message());
-        if !draft.images.is_empty() {
-            // Only a chat takes pictures, and not with its first message.
-            options["prompt"] = Value::Null;
-            options["kind"] = json!("chat");
-        }
-        self.create(options, draft);
+        self.create(self.start.options());
     }
 
     pub fn continue_session(&mut self, id: &str) {
-        if self.start.starting || !self.link.can_write() {
-            return;
+        let mut earlier = self.start.earlier.iter().flatten();
+        if let Some(e) = earlier.find(|e| e.id == id) {
+            self.create(self.start.resume_options(e));
         }
-        let earlier = self.start.earlier.iter().flatten();
-        let Some(e) = earlier.into_iter().find(|e| e.id == id) else {
-            return;
-        };
-        let options = self.start.resume_options(e);
-        self.create(options, crate::conversation::Draft::default());
     }
 
     pub fn set_start_folder(&mut self, cwd: &str) {

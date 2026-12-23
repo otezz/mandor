@@ -2,7 +2,7 @@ use rune::{El, Icon, col, el, row, text};
 
 use super::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, small_icon};
 use super::layout::hairline;
-use super::status::{state_mark, tile};
+use super::status::{pin_mark, state_mark, tile};
 use crate::sessions::{Edge, GroupRow, RowState, SessionRow};
 use crate::style::{Ui, radius, space};
 
@@ -53,6 +53,7 @@ pub fn session_row(ui: &Ui, s: &SessionRow) -> El {
             .grow(1.0)
             .truncate_fade(),
     )
+    .children(s.pinned.then(|| pin_mark(ui)))
     .child(state_mark(ui, s.state, &s.age))
 }
 
@@ -164,19 +165,14 @@ pub fn empty_line(ui: &Ui, why: &str) -> El {
         .child(text(why).font(ui.body()).color(ui.c.faint))
 }
 
-/// An earlier session that can be continued: its title, where it was and how long ago.
-pub fn earlier_row(ui: &Ui, title: &str, place: &str, age: &str) -> El {
-    let word = |words: &str| text(words).font(ui.small()).color(ui.c.faint);
-    row()
+/// An earlier session that can be resumed: its title and how long ago it was, then where it
+/// worked and what it began with, as far as given.
+pub fn earlier_row(ui: &Ui, title: &str, place: &str, about: &str, age: &str) -> El {
+    let small = |words: &str, color| text(words).font(ui.small()).color(color);
+    let head = row()
         .w_full()
-        .min_h(ui.pick(32.0, 46.0))
-        .px(space::S2)
         .gap(space::S3)
         .center_y()
-        .radius(radius::SMALL)
-        .hover_fill(ui.c.raised)
-        .role("button")
-        .label(title)
         .child(
             text(title)
                 .font(ui.body())
@@ -185,6 +181,19 @@ pub fn earlier_row(ui: &Ui, title: &str, place: &str, age: &str) -> El {
                 .min_w(0.0)
                 .truncate_fade(),
         )
-        .child(word(place).max_w(ui.pick(260.0, 120.0)).truncate())
-        .child(row().min_w(26.0).justify_end().child(word(age)))
+        .child(small(age, ui.c.faint));
+    let more = [(place, ui.c.faint), (about, ui.c.quiet)];
+    let more = more.into_iter().filter(|(words, _)| !words.is_empty());
+    col()
+        .w_full()
+        .min_h(ui.pick(32.0, 46.0))
+        .px(space::S2)
+        .py(5.0)
+        .justify_center()
+        .radius(radius::SMALL)
+        .hover_fill(ui.c.control)
+        .role("button")
+        .label(title)
+        .child(head)
+        .children(more.map(|(words, color)| small(words, color).w_full().truncate()))
 }

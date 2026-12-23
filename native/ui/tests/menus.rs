@@ -128,6 +128,8 @@ fn groups_and_the_empty_list_have_menus() {
     assert!(has(&rt, "do-Delete group"));
     click(&mut rt, "do-New session here");
     assert_eq!(rt.state.start.group.as_deref(), Some("harbor"));
+    rt.key(Key::Escape.into());
+    rt.frame(0.02);
     rt.secondary_down(120.0, 830.0);
     rt.secondary_up(120.0, 830.0);
     rt.frame(0.02);

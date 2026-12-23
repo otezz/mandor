@@ -206,30 +206,15 @@ pub(super) fn hairline(ui: &Ui) -> El {
     el().w_full().h(1.0).fill(ui.c.line)
 }
 
-/// The empty panel of a session to be: a heading, then what follows in the reading column.
-pub fn start_page(ui: &Ui, heading: &str, detail: &str, more: impl IntoIterator<Item = El>) -> El {
-    let column = col()
+/// Buttons in the middle, under a `note` say.
+pub fn button_row(buttons: impl IntoIterator<Item = El>) -> El {
+    row()
+        .key("buttons")
         .w_full()
-        .max_w(COLUMN_W)
-        .gap(space::S5)
-        .child(
-            col()
-                .w_full()
-                .items_center()
-                .gap(space::S1)
-                .child(text(heading).font(ui.heading()).color(ui.c.text))
-                .child(text(detail).font(ui.body()).color(ui.c.quiet)),
-        )
-        .children(more);
-    scroller("start-page").child(
-        col()
-            .w_full()
-            .items_center()
-            .px(ui.pick(space::S5, space::S4))
-            .pt(ui.pick(120.0, space::S6))
-            .pb(space::S5)
-            .child(column),
-    )
+        .pt(space::S2)
+        .gap(space::S2)
+        .justify_center()
+        .children(buttons)
 }
 
 /// A list under a small heading, with something at the heading's end.
@@ -241,7 +226,6 @@ pub fn listing(ui: &Ui, heading: &str, end: El, rows: impl IntoIterator<Item = E
             row()
                 .w_full()
                 .gap(space::S3)
-                .px(space::S2)
                 .center_y()
                 .justify_between()
                 .child(text(heading).font(ui.small_strong()).color(ui.c.quiet))

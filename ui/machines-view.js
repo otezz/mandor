@@ -422,7 +422,7 @@ export class MachineSections {
     if (s.wantYolo)
       row.append(span("s-yolo", "⚡", "YOLO mode: runs tools without asking"));
     if (s.noSuspend)
-      row.append(span("s-pinned", "📌", "Exempt from idle auto-suspend"));
+      row.append(span("s-pinned", "📌", "Pinned: not suspended for idling"));
     if (s.muted) row.append(span("s-pinned", "🔕", "Notifications muted"));
     if (s.status === "suspended")
       row.append(
