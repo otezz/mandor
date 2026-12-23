@@ -384,11 +384,12 @@ async fn list_fonts() -> Result<Vec<String>, String> {
 
 /// App metadata for an About view.
 #[tauri::command]
-fn app_info() -> serde_json::Value {
+fn app_info(app: tauri::AppHandle) -> serde_json::Value {
     serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
         "description": env!("CARGO_PKG_DESCRIPTION"),
         "host": machines::self_host(),
+        "window": app.get_webview_window("main").is_some(),
     })
 }
 

@@ -745,7 +745,11 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         "Choose a folder",
         [
             dialog_text(ui, "~/code"),
-            dialog_list(ui, "gallery-list", [folder_row(ui, "lumen")]),
+            dialog_list(
+                ui,
+                "gallery-list",
+                [folder_row(ui, "lumen"), file_row(ui, "bell.mp3")],
+            ),
         ],
         [button(ui, "Cancel", false), button(ui, "Use it", true)],
         |_: &mut App| {},

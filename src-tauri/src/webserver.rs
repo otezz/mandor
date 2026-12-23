@@ -830,7 +830,11 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             crate::worktree::remove_worktree(req_str(&args, "path")?).await?;
             Ok(Value::Null)
         }
-        "browse_dir" => Ok(browse_dir(opt_str(&args, "path"))),
+        "browse_dir" => Ok(browse_dir(
+            opt_str(&args, "path"),
+            args.get("files")
+                .and_then(|f| serde_json::from_value(f.clone()).ok()),
+        )),
         "create_dir" => Ok(json!(create_dir(
             &req_str(&args, "path")?,
             &req_str(&args, "name")?
@@ -849,7 +853,7 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             store::save_profiles(args.get("profiles").cloned().unwrap_or(Value::Null))?;
             Ok(Value::Null)
         }
-        "app_info" => Ok(super::app_info()),
+        "app_info" => Ok(super::app_info(app.clone())),
         "is_dev" => Ok(json!(super::is_dev())),
         "detect_editors" => to_value(super::detect_editors().await),
         "detect_terminals" => to_value(super::detect_terminals().await),
@@ -906,35 +910,45 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
 // instead of carrying a second, differently-shaped route just for this.
 
 #[tauri::command]
-pub fn browse_dir(path: Option<String>) -> Value {
+/// `files`: also list the files with one of these endings.
+pub fn browse_dir(path: Option<String>, files: Option<Vec<String>>) -> Value {
     let home = || dirs_home().unwrap_or_else(|| PathBuf::from("/"));
     let requested = path
         .filter(|p| !p.is_empty())
         .map_or_else(home, |p| from_home(&p, home()));
     let missing = !requested.is_dir();
     let dir = if missing { home() } else { requested };
-    let mut entries = Vec::new();
+    let wanted = |name: &std::ffi::OsStr| {
+        let ending = std::path::Path::new(name).extension();
+        let ending = ending.map(|e| e.to_string_lossy().to_lowercase());
+        ending.is_some_and(|e| files.iter().flatten().any(|f| *f == e))
+    };
+    let (mut entries, mut found) = (Vec::new(), Vec::new());
     if let Ok(read) = std::fs::read_dir(&dir) {
         for entry in read.flatten() {
             let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            if !is_dir {
-                continue; // only directories are choosable
+            if !is_dir && !wanted(&entry.file_name()) {
+                continue;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') {
                 continue; // hide dotfiles/dirs — matches the native picker's default view
             }
-            entries.push(json!({
+            let into = if is_dir { &mut entries } else { &mut found };
+            into.push(json!({
                 "name": name,
                 "path": entry.path().to_string_lossy(),
             }));
         }
     }
-    entries.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    for list in [&mut entries, &mut found] {
+        list.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    }
     json!({
         "path": dir.to_string_lossy(),
         "parent": dir.parent().map(|p| p.to_string_lossy().into_owned()),
         "entries": entries,
+        "files": found,
         "missing": missing,
     })
 }
@@ -1218,10 +1232,16 @@ mod tests {
         for bad in ["", " ", "..", "a/b"] {
             assert!(create_dir(&at, bad).is_err(), "{bad:?}");
         }
-        let seen = browse_dir(Some(at.clone()));
+        std::fs::write(dir.join("Ding.MP3"), "").unwrap();
+        std::fs::write(dir.join("other.txt"), "").unwrap();
+        let sounds = browse_dir(Some(at.clone()), Some(vec!["mp3".into()]));
+        assert_eq!(sounds["files"].as_array().unwrap().len(), 1);
+        assert_eq!(sounds["files"][0]["name"], "Ding.MP3");
+        let seen = browse_dir(Some(at.clone()), None);
+        assert_eq!(seen["files"], json!([]));
         assert_eq!(seen["entries"][0]["name"], "notes");
         assert_eq!(seen["missing"], false);
-        assert_eq!(browse_dir(Some(at + "/zz"))["missing"], true);
+        assert_eq!(browse_dir(Some(at + "/zz"), None)["missing"], true);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

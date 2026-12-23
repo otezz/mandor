@@ -3,12 +3,12 @@
 use rune::{El, Side, Tx};
 use serde_json::{Value, json};
 
-use crate::app::{App, Confirm, Dialog, GroupEdit, Joins, Menu, PickFor, short_path};
+use crate::app::{App, BELL_FILE, Confirm, Dialog, GroupEdit, Joins, Menu, PickFor, short_path};
 use crate::components::icons::{BACK, CLOSE};
 use crate::components::*;
 use crate::sessions::Place;
 use crate::settings::{Line, Page, Program, SECTIONS, Section};
-use crate::start::MODELS;
+use crate::start::{MODELS, folder_name};
 use crate::style::Ui;
 
 const HOURS: (f64, f64) = (1.0, 168.0);
@@ -336,6 +336,22 @@ fn sessions(app: &App, ui: &Ui) -> Vec<El> {
 }
 
 fn notifications(app: &App, ui: &Ui) -> Vec<El> {
+    let sound = app.prefs.string(BELL_FILE);
+    let file_name = |path: &str| match path {
+        "" => "The one that comes with Mandor.".to_owned(),
+        path => folder_name(path).to_owned(),
+    };
+    let from = sound.rsplit_once('/').map(|(folder, _)| folder.to_owned());
+    let usual = (!sound.is_empty()).then(|| {
+        act(ui, "usual-sound", "Default", |a| {
+            a.set_pref(BELL_FILE, json!(""));
+        })
+    });
+    let choose = act(ui, "choose-sound", "Choose", move |a| {
+        a.pick_folder(PickFor::Sound, from.as_deref());
+    });
+    let hear = act(ui, "try-sound", "Play", App::try_bell);
+    let buttons = usual.into_iter().chain([choose, hear]);
     vec![
         flag(
             app,
@@ -363,8 +379,9 @@ fn notifications(app: &App, ui: &Ui) -> Vec<El> {
             ui,
             "bellSound",
             "Bell sound",
-            "Mandor's own window plays it when a session needs you.",
+            "When a session needs you. Mandor's own window plays it, or this one without it.",
         ),
+        setting_row(ui, "Sound", &file_name(sound), setting_buttons(buttons)),
     ]
 }
 

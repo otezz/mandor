@@ -4,6 +4,7 @@ use anyhow::Result;
 use rune::edit::TextEdit;
 use serde_json::{Value, json};
 
+use super::bell::SOUNDS;
 use super::{App, Msg};
 use crate::sessions::Place;
 use crate::start::Folder;
@@ -17,6 +18,8 @@ pub enum PickFor {
     Default,
     /// The group whose sessions it holds.
     Group(Place, String),
+    /// The file in it that is the bell's sound.
+    Sound,
 }
 
 pub struct Picking {
@@ -28,7 +31,11 @@ impl App {
     /// Looks into the folder at `path`, or into the home folder.
     pub fn pick_folder(&mut self, what: PickFor, path: Option<&str>) {
         self.menu = None;
-        let args = json!({ "path": path });
+        let files = match what {
+            PickFor::Sound => &SOUNDS[..],
+            _ => &[],
+        };
+        let args = json!({ "path": path, "files": files });
         self.look_into(what, move |call| call("browse_dir", args));
     }
 
@@ -48,7 +55,7 @@ impl App {
     fn place_of(&self, what: &PickFor) -> Place {
         match what {
             PickFor::Start(_) => self.start.place.clone(),
-            PickFor::Default => Place::default(),
+            PickFor::Default | PickFor::Sound => Place::default(),
             PickFor::Group(place, _) => place.clone(),
         }
     }
@@ -125,8 +132,16 @@ impl App {
         match what {
             PickFor::Start(_) => self.set_start_folder(&folder.path),
             PickFor::Default => self.set_pref("defaultCwd", json!(folder.path)),
+            PickFor::Sound => {}
             PickFor::Group(place, id) => self.set_group_folder(&place, &id, Some(&folder.path)),
         }
+    }
+
+    /// Takes a file out of the folder shown.
+    pub fn take_file(&mut self, path: &str) {
+        self.picking = None;
+        self.set_pref(super::bell::FILE, json!(path));
+        self.try_bell();
     }
 
     pub fn close_folder(&mut self) {

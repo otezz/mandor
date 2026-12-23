@@ -60,6 +60,8 @@ pub struct Folder {
     pub path: String,
     pub parent: Option<String>,
     pub entries: Vec<FolderEntry>,
+    /// With the endings that were asked for.
+    pub files: Vec<FolderEntry>,
     /// What was asked for isn't there, and this is the home folder.
     pub missing: bool,
     /// The path as it is being written.

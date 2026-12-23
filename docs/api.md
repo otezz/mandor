@@ -224,11 +224,11 @@ Each message replaces the last, and ends with the socket. Mandor answers with `{
 ## Other
 
 - `list_sessions { profileId? }`: resumable transcripts on disk (the Resume picker). Unnamed runs of claude by a script are left out.
-- `browse_dir { path? }`: `{ path, parent, entries: [{ name, path }], missing }`, the subfolders of `path` (default home, and `~` stands for it), for picking a `cwd`. `missing` is true when there is no such folder; the home folder is listed then.
+- `browse_dir { path?, files? }`: `{ path, parent, entries: [{ name, path }], files: [{ name, path }], missing }`, the subfolders of `path` (default home, and `~` stands for it), for picking a `cwd`. With `files`, a list of endings such as `["mp3"]`, also the files that have one. `missing` is true when there is no such folder; the home folder is listed then.
 - `create_dir { path, name }`: makes the folder `name` in `path` and returns its path.
 - `recent_dir_forget { profileId?, path }`: takes `path` off `recentDirs` in the store.
 - `POST /api/upload?token=&name=<file>` with the raw bytes: saves a file on the Mandor machine and returns `{ path }`, to reference in a message.
-- `app_info`: `{ version, description, host }`; `host` is the machine's name for itself.
+- `app_info`: `{ version, description, host, window }`; `host` is the machine's name for itself, and `window` says whether its own window is there (that one plays the bell sound).
 - `get_profiles`.
 
 The full command list is the `dispatch` match in `src-tauri/src/webserver.rs`.

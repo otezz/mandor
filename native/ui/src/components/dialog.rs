@@ -1,7 +1,7 @@
 use rune::edit::TextEdit;
-use rune::{El, Tx, col, row, text, text_input};
+use rune::{El, Icon, Tx, col, row, text, text_input};
 
-use super::icons::{CHECK, CHEVRON_DOWN, FOLDER, icon, small_icon};
+use super::icons::{CHECK, CHEVRON_DOWN, FILE, FOLDER, icon, small_icon};
 use crate::style::{FORM_W, Ui, radius, space};
 
 /// A window over the rest, with a heading, its content and buttons at the end. Escape and a
@@ -141,6 +141,15 @@ pub fn framed_list(ui: &Ui, key: &'static str, rows: impl IntoIterator<Item = El
 
 /// A folder to go into.
 pub fn folder_row(ui: &Ui, name: &str) -> El {
+    entry_row(ui, &FOLDER, name)
+}
+
+/// A file to take.
+pub fn file_row(ui: &Ui, name: &str) -> El {
+    entry_row(ui, &FILE, name)
+}
+
+fn entry_row(ui: &Ui, i: &'static Icon, name: &str) -> El {
     row()
         .w_full()
         .min_h(ui.pick(30.0, 44.0))
@@ -151,7 +160,7 @@ pub fn folder_row(ui: &Ui, name: &str) -> El {
         .hover_fill(ui.c.control)
         .role("button")
         .label(name)
-        .child(icon(&FOLDER, ui.c.quiet))
+        .child(icon(i, ui.c.quiet))
         .child(
             text(name)
                 .font(ui.body())

@@ -164,6 +164,12 @@ impl App {
         }));
     }
 
+    /// Where this window keeps what is its own.
+    pub(super) fn own_folder(&self) -> Option<PathBuf> {
+        let (file, _) = self.kept.as_ref()?;
+        Some(file.parent()?.to_owned())
+    }
+
     /// Whether the narrow layout is on screen.
     pub(super) fn is_narrow(&self) -> bool {
         let drawn = self.drawn.get();

@@ -71,10 +71,15 @@ pub fn folders(app: &App, ui: &Ui) -> Option<El> {
     });
     let trouble =
         (!folder.trouble.is_empty()).then(|| event_line(ui, &folder.trouble, true).key("trouble"));
-    let content = [
-        path,
-        dialog_list(ui, "folders", up.into_iter().chain(inside)),
-    ];
+    let sound = picking.what == PickFor::Sound;
+    let files = folder.files.iter().map(|f| {
+        let path = f.path.clone();
+        file_row(ui, &f.name)
+            .key(format!("file-{}", f.path))
+            .on_press(move |a: &mut App| a.take_file(&path))
+    });
+    let rows = up.into_iter().chain(inside).chain(files);
+    let content = [path, dialog_list(ui, "folders", rows)];
     let making = folder.new.is_some();
     let make = button(
         ui,
@@ -93,23 +98,18 @@ pub fn folders(app: &App, ui: &Ui) -> Option<El> {
         a.name_new_folder();
         tx.focus_when_shown(NEW_FOLDER, false);
     });
-    let buttons = [
-        make,
-        button(ui, "Cancel", false)
-            .key("dialog-cancel")
-            .on_press(App::close_folder),
-        button(ui, "Use this folder", true)
-            .key("dialog-ok")
-            .on_press(App::take_folder),
-    ];
+    let cancel = button(ui, "Cancel", false)
+        .key("dialog-cancel")
+        .on_press(App::close_folder);
+    let take = button(ui, "Use this folder", true)
+        .key("dialog-ok")
+        .on_press(App::take_folder);
+    let (heading, buttons) = match sound {
+        true => ("Choose a sound", vec![cancel]),
+        false => ("Choose a folder", vec![make, cancel, take]),
+    };
     let content = content.into_iter().chain(new).chain(trouble);
-    Some(dialog(
-        ui,
-        "Choose a folder",
-        content,
-        buttons,
-        App::close_folder,
-    ))
+    Some(dialog(ui, heading, content, buttons, App::close_folder))
 }
 
 pub fn page(app: &App, ui: &Ui, beside_sidebar: bool) -> El {

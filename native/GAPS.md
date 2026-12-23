@@ -24,7 +24,7 @@ misses it.
       keeps showing the last state (`api.rs`, `start_events`).
 - [x] **3. "Exited", "suspended" and "not running" look the same** (a moon).
       Web says when a session exited by itself (`components/row.rs`).
-- [ ] **4. Bell sound without Mandor's window.** The sound is played by Mandor's
+- [x] **4. Bell sound without Mandor's window.** The sound is played by Mandor's
       own window, so nothing rings when Mandor runs without one. The settings
       also lack choosing a sound file, going back to the default and trying it
       out (`settings.rs`). Rune has an audio crate; not tried yet.

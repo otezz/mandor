@@ -2,6 +2,7 @@
 
 mod approvals;
 mod arrange;
+mod bell;
 mod chats;
 mod compose;
 mod find;
@@ -43,6 +44,7 @@ use crate::theme::{DEFAULT_THEME, Theme, builtin};
 
 pub use approvals::Approval;
 pub use arrange::Dragged;
+pub use bell::FILE as BELL_FILE;
 pub use chats::{COMPOSER, Menu, short_path};
 use chats::{ChatMsg, Chats};
 use compose::Added;
@@ -260,6 +262,8 @@ pub struct App {
     said: Option<Said>,
     /// What is selected in a conversation is copied at once.
     pub copy_on_select: bool,
+    /// The sessions the bell has rung for and that weren't seen since.
+    rung: HashSet<SessionRef>,
     /// The user has put the update off.
     pub update_later: bool,
     frame: Option<Frame>,
@@ -329,6 +333,7 @@ impl App {
             next_second: 0.0,
             said: None,
             copy_on_select: false,
+            rung: HashSet::new(),
             update_later: false,
             frame: None,
             drawn: Cell::new(None),
@@ -621,9 +626,18 @@ impl App {
             .sections
             .iter_mut()
             .filter(|s| s.place.machine == machine);
-        let Some(s) = own.flat_map(|s| &mut s.list.sessions).find(|s| s.id == id) else {
+        let mut own = own.flat_map(|x| {
+            let place = &x.place;
+            x.list.sessions.iter_mut().map(move |s| (place, s))
+        });
+        let Some((place, s)) = own.find(|(_, s)| s.id == id) else {
             return false;
         };
+        let wants = status == "needs-attention" && s.status != status;
+        let rings = (wants && machine.is_none()).then(|| SessionRef {
+            place: place.clone(),
+            id: id.to_owned(),
+        });
         status.clone_into(&mut s.status);
         s.live = true;
         if let Some(tasks) = p["backgroundTasks"].as_u64() {
@@ -634,6 +648,9 @@ impl App {
         match p["waiting"].as_bool() {
             Some(waiting) => s.waiting = waiting,
             None => self.load(machine),
+        }
+        if let Some(at) = rings {
+            self.ring_for(at);
         }
         self.see_current();
         true
@@ -757,6 +774,7 @@ impl App {
 
     /// The session on screen has been seen, so its "finished" mark goes, everywhere.
     fn see_current(&mut self) {
+        self.quiet_bell();
         let Some(at) = self.current.clone().filter(|_| self.focused) else {
             return;
         };
