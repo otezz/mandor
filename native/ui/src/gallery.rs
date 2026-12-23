@@ -10,7 +10,7 @@ use crate::components::icons::{
 };
 use crate::components::terminal::Rows;
 use crate::components::*;
-use crate::sessions::{GroupRow, Place, RowState, SessionRef, SessionRow, TILE_COLORS, Tile};
+use crate::sessions::{Edge, GroupRow, Place, RowState, SessionRef, SessionRow, TILE_COLORS, Tile};
 use crate::style::{SIDEBAR_W, Ui, space};
 use crate::terminal::Drawn;
 
@@ -156,6 +156,17 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                 .child(place_header(ui, &LAPTOP, "Studio Mac", "Connected"))
                 .child(empty_line(ui, "No session matches")),
         ))
+        .child(part(ui, "Where a dragged row lands", {
+            let onto = |title, edge| {
+                let row = session_row(ui, &session(RowState::Idle, title, true, false));
+                landing_mark(ui, row, edge)
+            };
+            let folded = group_header(ui, &group("Into a group", Some(2), false));
+            list()
+                .child(landing_mark(ui, folded, Edge::Inside))
+                .child(onto("Above this one", Edge::Above))
+                .child(onto("Below this one", Edge::Below))
+        }))
         .child(part(
             ui,
             "A sidebar",

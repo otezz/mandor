@@ -1,10 +1,10 @@
 use rune::{El, PointerPress, Tx};
 
-use crate::app::{App, From, Target};
+use crate::app::{App, Dragged, From, Target};
 use crate::components::icons::{GEAR, LAPTOP, PEN, PERSON};
 use crate::components::{
-    empty_line, footer_bar, group_header, icon_button, label_header, nav_button, nav_list,
-    place_header, row_list, search_field, session_row, sidebar_panel, tab, tab_bar,
+    empty_line, footer_bar, group_header, icon_button, label_header, landing_mark, nav_button,
+    nav_list, place_header, row_list, search_field, session_row, sidebar_panel, tab, tab_bar,
 };
 use crate::sessions::{Filter, Item, Place, SessionRef, active_count, needs_you};
 use crate::style::Ui;
@@ -15,7 +15,7 @@ pub fn view(app: &App, ui: &Ui) -> El {
         .child(nav(app, ui))
         .child(filters(app, ui))
         .child(with_menu(
-            row_list("sessions", rows.iter().map(|i| item(ui, i))),
+            row_list("sessions", rows.iter().map(|i| item(app, ui, i))),
             Target::Group(Place::default(), None),
         ))
         .child(footer(app, ui))
@@ -26,6 +26,28 @@ fn with_menu(el: El, target: Target) -> El {
     el.on_secondary_press(move |a: &mut App, at: PointerPress, _: &mut Tx| {
         a.open_context(target.clone(), From::Point(at.x, at.y));
     })
+}
+
+/// Can be dropped on, and dragged itself if it `moves`.
+fn movable(app: &App, ui: &Ui, row: El, target: &Target, moves: bool) -> El {
+    if !app.arranges() {
+        return row;
+    }
+    let row = match app.landing(target) {
+        Some(edge) => landing_mark(ui, row, edge),
+        None => row,
+    };
+    let (over, on, own) = (target.clone(), target.clone(), target.clone());
+    let row = row
+        .on_payload_hover(move |a: &mut App, hover, _| a.drag_over(&over, hover))
+        .on_payload_drop_as(move |a: &mut App, dragged: &Dragged, at, _| {
+            a.drop_on(&on, dragged, at);
+        });
+    if moves {
+        row.drag_payload(Dragged(own))
+    } else {
+        row
+    }
 }
 
 fn nav(app: &App, ui: &Ui) -> El {
@@ -58,7 +80,7 @@ fn filters(app: &App, ui: &Ui) -> El {
     }))
 }
 
-fn item(ui: &Ui, item: &Item) -> El {
+fn item(app: &App, ui: &Ui, item: &Item) -> El {
     match item {
         Item::Heading(h) => {
             let icon = if h.machine { &LAPTOP } else { &PERSON };
@@ -75,7 +97,9 @@ fn item(ui: &Ui, item: &Item) -> El {
             let header = group_header(ui, g)
                 .key(format!("group-{}", g.key))
                 .on_press(move |a: &mut App| a.toggle_group(&group));
-            with_menu(header, Target::Group(g.place.clone(), g.id.clone()))
+            let target = Target::Group(g.place.clone(), g.id.clone());
+            let header = movable(app, ui, header, &target, g.id.is_some());
+            with_menu(header, target)
         }
         Item::Session(s) => {
             let (at, narrow) = (s.at.clone(), ui.narrow);
@@ -89,7 +113,8 @@ fn item(ui: &Ui, item: &Item) -> El {
                             tx.focus_when_shown(a.main_field(), false);
                         }
                     });
-            with_menu(row, Target::Session(s.at.clone()))
+            let target = Target::Session(s.at.clone());
+            with_menu(movable(app, ui, row, &target, true), target)
         }
     }
 }

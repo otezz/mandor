@@ -66,7 +66,7 @@ Then what the web interface has besides:
 - [x] Session menu: rename, move to group, open in editor or terminal, copy id, remote
       control, mute, never auto-suspend, YOLO mode, switch view, suspend, close
 - [x] Group menu: new, rename, delete, folder it collects, new session here
-- [ ] Drag to reorder sessions and groups, and between groups
+- [x] Drag to reorder sessions and groups, and between groups
 - [ ] Split view and tiled groups
 - [ ] Find in a conversation
 - [x] Message box: images and files (paste, drop, pick, copy to another machine), slash command

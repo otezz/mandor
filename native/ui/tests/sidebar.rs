@@ -1,6 +1,7 @@
 //! Drives the sidebar without a window.
 
 use mandor_ui::app::{App, Shown};
+use mandor_ui::sessions::Edge;
 use mandor_ui::style::TITLEBAR_H;
 use mandor_ui::{demo, views};
 use rune::{ChromeInsets, Env, Key, Runtime};
@@ -112,4 +113,38 @@ fn the_title_bar_keeps_clear_of_the_window_buttons() {
         rt.frame(0.02);
     }
     assert!((left(&rt) - before - 74.0).abs() < 0.5);
+}
+
+/// Drags a row onto another one, at `down` from the middle of it, without letting go.
+fn drag(rt: &mut Runtime<App>, from: &str, to: &str, down: f32) -> (f32, f32) {
+    let (x, y) = rt.find(from).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, y + 8.0);
+    rt.frame(0.02);
+    let (x, y) = rt.find(to).unwrap();
+    rt.pointer_move(x, y + down);
+    rt.frame(0.02);
+    (x, y + down)
+}
+
+#[test]
+fn a_dragged_row_shows_where_it_lands() {
+    let landing = |from: &str, to: &str, down: f32| {
+        let mut rt = window(1240.0);
+        let (x, y) = drag(&mut rt, from, to, down);
+        let landing = rt.state.landing.as_ref().map(|(_, edge)| *edge);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert!(rt.state.landing.is_none(), "the mark goes");
+        assert!(rt.state.current != Some(demo::here("titles")), "no press");
+        landing
+    };
+    let (one, other) = ("session---titles", "session---config");
+    assert_eq!(landing(one, other, -6.0), Some(Edge::Above));
+    assert_eq!(landing(one, other, 6.0), Some(Edge::Below));
+    assert_eq!(landing(one, "group-//quill", 0.0), Some(Edge::Inside));
+    assert_eq!(landing(one, "session-studio--tiles", 6.0), None);
+    let (group, other) = ("group-//lumen", "group-//quill");
+    assert_eq!(landing(group, other, 6.0), Some(Edge::Below));
+    assert_eq!(landing(group, one, 6.0), None);
 }

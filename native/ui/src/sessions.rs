@@ -76,6 +76,55 @@ impl SessionList {
     }
 }
 
+/// Where on a row something is dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Above,
+    Below,
+    /// In the group the row heads.
+    Inside,
+}
+
+/// The first of `ids` after `at`, or `at` itself with `Edge::Above`; `None` for the end. What
+/// moves is not in the way.
+fn before<'a>(
+    ids: impl Iterator<Item = &'a str>,
+    moved: &str,
+    at: &str,
+    edge: Edge,
+) -> Option<String> {
+    let mut from = ids.skip_while(|id| *id != at);
+    if edge != Edge::Above {
+        from.next();
+    }
+    from.find(|id| *id != moved).map(str::to_owned)
+}
+
+impl SessionList {
+    /// The group a session gets into and the session it comes before, when dropped on `at`.
+    pub fn session_drop(
+        &self,
+        moved: &str,
+        at: &str,
+        edge: Edge,
+    ) -> Option<(Option<String>, Option<String>)> {
+        let target = self.sessions.iter().find(|s| s.id == at && s.id != moved)?;
+        let group = self.group_of(target).map(|g| g.id.as_str());
+        let beside = self
+            .sessions
+            .iter()
+            .filter(|s| self.group_of(s).map(|g| g.id.as_str()) == group);
+        let ids = beside.map(|s| s.id.as_str());
+        Some((group.map(str::to_owned), before(ids, moved, at, edge)))
+    }
+
+    /// The group that `moved` comes before when dropped on `at`; `None` inside for the end.
+    pub fn group_drop(&self, moved: &str, at: &str, edge: Edge) -> Option<Option<String>> {
+        let ids = self.groups.iter().map(|g| g.id.as_str());
+        (moved != at).then(|| before(ids, moved, at, edge))
+    }
+}
+
 /// Where a session list lives: this computer's default profile when both are `None`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Place {
@@ -565,6 +614,46 @@ mod tests {
                 Item::Empty(text) => text,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_dropped_session_lands_beside_the_row() {
+        let session = |id: &str, group: Option<&str>| Session {
+            id: id.into(),
+            group_id: group.map(str::to_owned),
+            ..Session::default()
+        };
+        let list = SessionList {
+            groups: ["g", "h"]
+                .map(|id| Group {
+                    id: id.into(),
+                    ..Group::default()
+                })
+                .into(),
+            sessions: vec![
+                session("a", Some("g")),
+                session("x", None),
+                session("b", Some("g")),
+                session("c", Some("g")),
+            ],
+        };
+        let to = |moved, at, edge| list.session_drop(moved, at, edge).unwrap();
+        let in_g = |before: Option<&str>| (Some("g".to_owned()), before.map(str::to_owned));
+        assert_eq!(to("c", "a", Edge::Above), in_g(Some("a")));
+        assert_eq!(to("c", "a", Edge::Below), in_g(Some("b")), "x is elsewhere");
+        assert_eq!(
+            to("b", "a", Edge::Below),
+            in_g(Some("c")),
+            "never before itself"
+        );
+        assert_eq!(to("a", "b", Edge::Above), in_g(Some("b")));
+        assert_eq!(to("x", "c", Edge::Below), in_g(None));
+        assert_eq!(to("a", "x", Edge::Below), (None, None));
+        assert_eq!(list.session_drop("a", "a", Edge::Above), None);
+        let groups = |moved, at, edge| list.group_drop(moved, at, edge);
+        assert_eq!(groups("h", "g", Edge::Above), Some(Some("g".into())));
+        assert_eq!(groups("g", "h", Edge::Below), Some(None));
+        assert_eq!(groups("g", "g", Edge::Below), None);
     }
 
     #[test]

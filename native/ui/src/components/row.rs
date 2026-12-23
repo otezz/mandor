@@ -1,9 +1,9 @@
-use rune::{El, Icon, col, row, text};
+use rune::{El, Icon, col, el, row, text};
 
 use super::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, small_icon};
 use super::layout::hairline;
 use super::status::{state_mark, tile};
-use crate::sessions::{GroupRow, RowState, SessionRow};
+use crate::sessions::{Edge, GroupRow, RowState, SessionRow};
 use crate::style::{Ui, radius, space};
 
 /// The pieces of a header line.
@@ -54,6 +54,17 @@ pub fn session_row(ui: &Ui, s: &SessionRow) -> El {
             .truncate_fade(),
     )
     .child(state_mark(ui, s.state, &s.age))
+}
+
+/// Shows on a row where something dragged over it would land.
+pub fn landing_mark(ui: &Ui, row: El, edge: Edge) -> El {
+    let line = el().h(2.0).radius(1.0).fill(ui.c.done);
+    let (left, right) = (Some(space::S2), Some(space::S2));
+    match edge {
+        Edge::Above => row.child(line.pin(left, Some(-2.0), right, None)),
+        Edge::Below => row.child(line.pin(left, None, right, Some(-2.0))),
+        Edge::Inside => row.radius(radius::SMALL).fill(ui.c.selected),
+    }
 }
 
 fn header(ui: &Ui, parts: RowParts) -> El {

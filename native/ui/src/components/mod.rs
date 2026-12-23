@@ -33,6 +33,8 @@ pub use layout::{
     floating, focus_ring, footer_bar, header_bar, listing, main_panel, nav_list, note, panes,
     row_list, screen, sidebar_panel, start_page, tab_bar, title, title_bar, toast,
 };
-pub use row::{earlier_row, empty_line, group_header, label_header, place_header, session_row};
+pub use row::{
+    earlier_row, empty_line, group_header, label_header, landing_mark, place_header, session_row,
+};
 pub use status::{state_mark, tile, unseen_dot, usage, usage_ring, working_mark};
 pub use terminal::{terminal_note, terminal_screen};

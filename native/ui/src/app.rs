@@ -1,5 +1,6 @@
 //! The window's state, and how it stays in step with the Mandor it talks to.
 
+mod arrange;
 mod chats;
 mod compose;
 mod menus;
@@ -19,13 +20,14 @@ use serde_json::{Value, json};
 
 use crate::api::{Api, Event};
 use crate::sessions::{
-    Filter, GroupRow, Item, ListView, Machine, Place, ProfileList, Section, SessionRef, find,
+    Edge, Filter, GroupRow, Item, ListView, Machine, Place, ProfileList, Section, SessionRef, find,
     items, set_lists, set_machines,
 };
 use crate::start::{Folder, Start};
 use crate::style::Ui;
 use crate::theme::{DEFAULT_THEME, Theme, builtin};
 
+pub use arrange::Dragged;
 pub use chats::{COMPOSER, Menu, TRANSCRIPT, short_path};
 use chats::{ChatMsg, Chats};
 use compose::Added;
@@ -156,6 +158,8 @@ pub struct App {
     /// The menu of a session or a group.
     pub context: Option<Context>,
     pub dialog: Option<Dialog>,
+    /// Where what is dragged would land.
+    pub landing: Option<(Target, Edge)>,
     /// Files are held over the conversation.
     pub dropping: bool,
     /// Decodes pictures off the window's thread.
@@ -204,6 +208,7 @@ impl App {
             menu: None,
             context: None,
             dialog: None,
+            landing: None,
             dropping: false,
             pictures: None,
             machines: Vec::new(),

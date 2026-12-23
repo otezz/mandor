@@ -117,7 +117,7 @@ impl App {
         });
     }
 
-    fn act_simply(&mut self, place: &Place, command: &'static str, args: Value) {
+    pub(super) fn act_simply(&mut self, place: &Place, command: &'static str, args: Value) {
         self.act(place, move |api, place| {
             api.invoke_on(place.machine.as_ref(), command, profiled(place, args))?;
             Ok(None)
