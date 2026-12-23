@@ -10,6 +10,7 @@ use rune::edit::TextEdit;
 use rune::{Image, ImageCache};
 use serde_json::{Value, json};
 
+use crate::chat::mcp::Work;
 use crate::chat::{Ask, AskKind, ChatModel, Kind, Question};
 use crate::pictures::quote_paths;
 
@@ -51,6 +52,8 @@ pub struct Conversation {
     images: RefCell<HashMap<String, Image>>,
     /// Pictures asked for, so each is asked for once.
     pub wanted: HashSet<String>,
+    /// What is being done to its MCP servers.
+    pub servers: Work,
 }
 
 /// What was read of a session, off the window's thread.

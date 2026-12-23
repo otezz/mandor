@@ -3,6 +3,7 @@
 
 pub mod diff;
 pub mod info;
+pub mod mcp;
 pub mod model;
 pub mod text;
 pub mod tools;

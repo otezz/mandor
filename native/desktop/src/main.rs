@@ -39,6 +39,14 @@ const SCENES: &[Scene] = &[
         replace(a, demo::app());
         a.dialog = Some(demo::close());
     }),
+    ("usage", |a| {
+        replace(a, demo::servers());
+        a.menu = Some(Menu::Usage);
+    }),
+    ("servers", |a| {
+        replace(a, demo::servers());
+        a.open_servers();
+    }),
     ("question", |a| replace(a, demo::question())),
     ("plan", |a| replace(a, demo::plan())),
     ("unfolded", |a| {

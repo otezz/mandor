@@ -24,7 +24,7 @@ pub const COMPOSER: &str = "composer";
 /// The part of the interface that shows chat sessions.
 #[derive(Default)]
 pub struct Chats {
-    open: HashMap<SessionRef, Conversation>,
+    pub(super) open: HashMap<SessionRef, Conversation>,
     /// The kept sessions, the one last looked at first.
     recent: Vec<SessionRef>,
     pub draft: Draft,
@@ -59,6 +59,8 @@ pub enum Menu {
     Group,
     NewModel,
     Options,
+    /// What the session has used.
+    Usage,
 }
 
 impl Menu {
@@ -73,6 +75,7 @@ impl Menu {
             Self::Group => "pick-group",
             Self::NewModel => "pick-new-model",
             Self::Options => "pick-options",
+            Self::Usage => "usage",
         }
     }
 }
@@ -86,6 +89,8 @@ pub enum ChatMsg {
     Failed(String),
     /// A message that didn't go out goes back into the box.
     NotSent(Draft, String),
+    /// A call to an MCP server went out under this name, or didn't.
+    ServerCall(String, Result<String>),
     /// A queued message's pictures, before it is taken back.
     Editing(String, Vec<Attachment>),
 }
@@ -126,7 +131,7 @@ pub(super) fn attachments(images: &[Attachment]) -> Vec<Value> {
 }
 
 impl Link {
-    fn chat(&self, at: &SessionRef, msg: ChatMsg) {
+    pub(super) fn chat(&self, at: &SessionRef, msg: ChatMsg) {
         self.post(Msg::Chat(at.clone(), msg));
     }
 
@@ -154,7 +159,7 @@ impl App {
         self.chats.open.get(self.current.as_ref()?)
     }
 
-    fn conversation_mut(&mut self) -> Option<&mut Conversation> {
+    pub fn conversation_mut(&mut self) -> Option<&mut Conversation> {
         self.chats.open.get_mut(self.current.as_ref()?)
     }
 
@@ -330,7 +335,14 @@ impl App {
                     draft.images.splice(0..0, images);
                     draft.decode(self.pictures.as_ref());
                 }
-                Signal::Answer { .. } => {}
+                Signal::Answer { request, response } => {
+                    let Some(c) = self.chats.open.get_mut(at) else {
+                        return;
+                    };
+                    let login = c.servers.login.is_some();
+                    let over = c.servers.answered(&request, &response);
+                    self.after_servers(at, over, login);
+                }
             }
         }
     }
@@ -390,6 +402,15 @@ impl App {
                     c.image(self.pictures.as_ref(), &key, data);
                 }
             }
+            ChatMsg::ServerCall(server, sent) => {
+                let login = c.servers.login.is_some();
+                if let Err(e) = &sent {
+                    c.model.now_ms = now;
+                    c.model.say(&format!("{e:#}"), true);
+                }
+                let over = c.servers.sent(&server, sent.ok());
+                self.after_servers(&at, over, login);
+            }
             ChatMsg::Failed(why) => {
                 c.retry();
                 c.model.now_ms = now;
@@ -423,7 +444,7 @@ impl App {
         }
     }
 
-    fn control(&self, at: &SessionRef, request: Value) {
+    pub(super) fn control(&self, at: &SessionRef, request: Value) {
         self.link
             .on_chat(at, "chat_control", json!({ "request": request }));
     }
@@ -488,6 +509,13 @@ impl App {
             self.put_draft(Draft::default());
             return self.answer_instead(text);
         }
+        if self.own_command(&text) {
+            self.put_draft(Draft::default());
+            return;
+        }
+        let Some(c) = self.chats.open.get_mut(&at) else {
+            return;
+        };
         if text == "/clear" || text.starts_with("/clear ") {
             return c.model.say(
                 "/clear isn't supported in chat sessions yet. Start a new session instead.",

@@ -36,5 +36,7 @@ pub use layout::{
 pub use row::{
     earlier_row, empty_line, group_header, label_header, landing_mark, place_header, session_row,
 };
-pub use status::{state_mark, tile, unseen_dot, usage, usage_ring, working_mark};
+pub use status::{
+    fact, meter, server_row, state_mark, tile, unseen_dot, usage, usage_ring, working_mark,
+};
 pub use terminal::{terminal_note, terminal_screen};

@@ -3,6 +3,7 @@
 mod arrange;
 mod chats;
 mod compose;
+mod mcp;
 mod menus;
 mod start;
 mod terminals;
@@ -31,6 +32,7 @@ pub use arrange::Dragged;
 pub use chats::{COMPOSER, Menu, TRANSCRIPT, short_path};
 use chats::{ChatMsg, Chats};
 use compose::Added;
+pub use mcp::{Act, Servers};
 pub use menus::{Context, Dialog, From, NAME, Target, Worktree};
 use start::StartMsg;
 pub use terminals::TERMINAL;
@@ -184,6 +186,8 @@ pub struct App {
     said: Option<(String, Option<f64>)>,
     /// For the clipboard, at the next poll.
     to_copy: Option<String>,
+    /// A web page to open, at the next poll.
+    to_open: Option<String>,
 }
 
 impl App {
@@ -223,6 +227,7 @@ impl App {
             next_tick: 0.0,
             said: None,
             to_copy: None,
+            to_open: None,
         }
     }
 
@@ -252,6 +257,10 @@ impl App {
                 changed = true;
             }
             tx.wake_after(Duration::from_secs_f64(self.next_tick - clock));
+        }
+        self.open_pages(tx);
+        if let Some(left) = self.watch_login(clock) {
+            tx.wake_after(Duration::from_secs_f64(left));
         }
         if let Some(text) = self.to_copy.take() {
             tx.copy(text);

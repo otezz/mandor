@@ -1,7 +1,7 @@
 use rune::{Cycle, El, col, el, row, text};
 
 use crate::sessions::{RowState, Tile};
-use crate::style::{Ui, space};
+use crate::style::{Ui, radius, space};
 
 /// A project's letter on its colour.
 pub fn tile(ui: &Ui, t: Tile) -> El {
@@ -85,13 +85,21 @@ pub fn usage_ring(ui: &Ui, used: f64) -> El {
 /// What a session has used so far, for its header.
 pub fn usage(ui: &Ui, used: Option<f64>, tokens: &str, cost: &str) -> El {
     let word = |words: &str| text(words).font(ui.small()).color(ui.c.quiet);
-    let mut line = row().gap(6.0).mr(space::S1).center_y();
-    if let Some(used) = used {
-        line = line
-            .label(format!("{used:.0}% of the context used"))
-            .help(format!("{used:.0}% of the context used"))
-            .child(usage_ring(ui, used));
-    }
+    let said = match used {
+        Some(used) => format!("{used:.0}% of the context used"),
+        None => "Usage".into(),
+    };
+    let mut line = row()
+        .h(ui.pick(28.0, 44.0))
+        .px(space::S2)
+        .gap(6.0)
+        .center_y()
+        .radius(radius::SMALL)
+        .hover_fill(ui.c.control)
+        .role("button")
+        .label(said.as_str())
+        .help(said.as_str())
+        .child(usage_ring(ui, used.unwrap_or(0.0)));
     if !tokens.is_empty() {
         line = line.child(word(tokens));
     }
@@ -99,4 +107,61 @@ pub fn usage(ui: &Ui, used: Option<f64>, tokens: &str, cost: &str) -> El {
         line = line.child(word(cost));
     }
     line
+}
+
+/// Something's name and what there is to say about it.
+pub fn fact(ui: &Ui, name: &str, words: &str) -> El {
+    row()
+        .w_full()
+        .gap(space::S4)
+        .center_y()
+        .child(text(name).font(ui.body()).color(ui.c.text).grow(1.0))
+        .child(text(words).font(ui.small()).color(ui.c.quiet))
+}
+
+/// A `fact` with how much of it is used, of 100. Nearly all of it stands out.
+pub fn meter(ui: &Ui, name: &str, words: &str, used: f64) -> El {
+    let share = (used / 100.0).clamp(0.0, 1.0) as f32;
+    let color = if used >= 90.0 { ui.c.needs } else { ui.c.text };
+    let bar = el().h(4.0).w_frac(share).radius(2.0).fill(color);
+    let track = row().w_full().h(4.0).radius(2.0).fill(ui.c.control);
+    col()
+        .w_full()
+        .pb(space::S3)
+        .gap(6.0)
+        .child(fact(ui, name, words))
+        .child(track.child(bar))
+}
+
+/// An MCP server: where it is set up, how it does, and what can be done.
+pub fn server_row(
+    ui: &Ui,
+    name: &str,
+    scope: &str,
+    detail: &str,
+    bad: bool,
+    actions: impl IntoIterator<Item = El>,
+) -> El {
+    let small = |words: &str, color| text(words).font(ui.small()).color(color);
+    let title = text(name).font(ui.body()).color(ui.c.text).truncate();
+    let mut words = col().grow(1.0).min_w(0.0).child(
+        row()
+            .gap(space::S2)
+            .center_y()
+            .child(title)
+            .child(small(scope, ui.c.faint)),
+    );
+    if !detail.is_empty() {
+        let color = if bad { ui.c.del } else { ui.c.quiet };
+        words = words.child(small(detail, color).w_full().wrap());
+    }
+    row()
+        .w_full()
+        .min_h(ui.pick(32.0, 44.0))
+        .px(space::S2)
+        .py(space::S1)
+        .gap(space::S3)
+        .center_y()
+        .child(words)
+        .children(actions)
 }

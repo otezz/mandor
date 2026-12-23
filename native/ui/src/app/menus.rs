@@ -5,6 +5,7 @@ use rune::edit::TextEdit;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::mcp::Servers;
 use super::terminals::TERMINAL;
 use super::{App, COMPOSER, Msg, Shown};
 use crate::api::Api;
@@ -65,6 +66,8 @@ pub enum Dialog {
         /// Whether the worktree goes too.
         remove: bool,
     },
+    /// The MCP servers of the session on screen.
+    Servers(Servers),
     /// The folder whose sessions join a group.
     GroupFolder(Place, String, Folder),
 }

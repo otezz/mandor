@@ -43,6 +43,25 @@ fn groups(names: &[&str]) -> Vec<Group> {
     names.iter().map(group).collect()
 }
 
+/// The first session with its limits, tasks and MCP servers known.
+pub fn servers() -> App {
+    let mut app = app();
+    let info = &mut app.conversation_mut().expect("it is open").model.info;
+    info.set_limits(&json!({
+        "five_hour": { "utilization": 0.37, "resetsAt": NOW / 1000 + 7800 },
+        "seven_day": { "utilization": 0.91, "resetsAt": NOW / 1000 + 183_600 },
+    }));
+    info.set_tasks(&json!([{ "description": "bun run dev" }]));
+    info.set_servers(&json!([
+        { "name": "browser", "status": "connected", "scope": "user", "toolCount": 24 },
+        { "name": "calendar", "status": "needs-auth", "scope": "claude.ai" },
+        { "name": "database", "status": "failed", "scope": "project",
+          "error": "Connection refused on port 5433" },
+        { "name": "design", "status": "disabled", "scope": "user" },
+    ]));
+    app
+}
+
 /// Closing a session that has a worktree.
 pub fn close() -> Dialog {
     Dialog::Close {

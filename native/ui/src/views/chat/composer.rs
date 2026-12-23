@@ -62,7 +62,8 @@ fn key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if (plain(ev, Key::Up) && app.move_suggestion(-1))
         || (plain(ev, Key::Down) && app.move_suggestion(1))
         || (plain(ev, Key::Escape) && app.close_suggestions())
-        || ((plain(ev, Key::Tab) || plain(ev, Key::Enter)) && app.take_command(None))
+        || ((plain(ev, Key::Tab) || (plain(ev, Key::Enter) && !app.typed_own_command()))
+            && app.take_command(None))
     {
         return true;
     }
@@ -226,6 +227,9 @@ pub fn suggestions(app: &App, ui: &Ui) -> Option<El> {
 /// The menu a picker opened, over everything else.
 pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
     let which = app.menu?;
+    if which == Menu::Usage {
+        return super::servers::usage_menu(app, ui);
+    }
     let info = &app.conversation()?.model.info;
     let item = |value: &str, label: &str, about: &str, chosen: bool| {
         let value = value.to_owned();

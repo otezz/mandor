@@ -7,6 +7,7 @@ use crate::app::{App, Context, Dialog, From, NAME, Target, Worktree, short_path}
 use crate::components::*;
 use crate::sessions::{Place, SessionRef};
 use crate::style::Ui;
+use crate::views::chat::servers_dialog;
 use crate::views::start::browser;
 
 pub fn overlays(app: &App, ui: &Ui) -> Option<El> {
@@ -202,6 +203,7 @@ fn open_dialog(app: &App, ui: &Ui, open: &Dialog) -> El {
             worktree,
             remove,
         } => closing(app, ui, at, worktree.as_ref(), *remove),
+        Dialog::Servers(s) => servers_dialog(app, ui, s),
         Dialog::GroupFolder(place, id, folder) => {
             let (place, id) = (place.clone(), id.clone());
             browser(

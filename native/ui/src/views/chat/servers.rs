@@ -1,0 +1,212 @@
+//! What a session has used, and its MCP servers.
+
+use rune::{El, Tx};
+
+use crate::app::{Act, App, Menu, Servers};
+use crate::chat::Info;
+use crate::chat::info::{Server, Window};
+use crate::chat::mcp::{CONNECTORS, by_status, summary};
+use crate::components::*;
+use crate::conversation::Conversation;
+use crate::style::Ui;
+
+pub fn usage_menu(app: &App, ui: &Ui) -> Option<El> {
+    let info = &app.conversation()?.model.info;
+    let mut parts = Vec::new();
+    if let Some(used) = info.context {
+        let words = match info.tokens {
+            Some(n) => format!("{used:.0}%, {} tokens", super::short_count(n)),
+            None => format!("{used:.0}%"),
+        };
+        parts.push(meter(ui, "Context", &words, used));
+    }
+    let limits = [
+        ("5-hour limit", info.five_hour),
+        ("Weekly limit", info.seven_day),
+    ];
+    let limit = |(name, window): (&str, Option<Window>)| {
+        let w = window?;
+        Some(meter(ui, name, &limit_words(&w, app.now_ms()), w.used))
+    };
+    parts.extend(limits.into_iter().filter_map(limit));
+    if let Some(cost) = info.cost {
+        parts.push(fact(ui, "Cost so far", &format!("${cost:.2}")));
+    }
+    if parts.is_empty() {
+        parts.push(dialog_text(ui, "Known after the first reply."));
+    }
+    let mut items = vec![menu_part(stack(parts))];
+    if !info.tasks.is_empty() {
+        let tasks = info.tasks.iter().map(|t| dialog_text(ui, t));
+        let heading = fact(ui, "Background tasks", &info.tasks.len().to_string());
+        items.push(menu_divider(ui));
+        items.push(menu_part(stack([heading].into_iter().chain(tasks))));
+    }
+    items.push(menu_divider(ui));
+    let servers = menu_item(ui, "MCP servers", &servers_words(info), false)
+        .key("open-servers")
+        .on_press(App::open_servers);
+    items.push(servers);
+    let close = |a: &mut App| a.menu = None;
+    let key = Menu::Usage.key();
+    Some(menu(ui, key, rune::Side::Bottom, "", items, close))
+}
+
+fn servers_words(info: &Info) -> String {
+    if info.servers.is_empty() && !info.servers_known {
+        return String::new();
+    }
+    summary(&info.servers)
+}
+
+/// "42%, starts again in 2h 10m".
+fn limit_words(w: &Window, now_ms: u64) -> String {
+    let left = w
+        .resets_at
+        .and_then(|at| at.checked_sub(now_ms / 1000))
+        .filter(|left| *left > 0);
+    let Some(minutes) = left.map(|s| s.div_ceil(60)) else {
+        return format!("{:.0}%", w.used);
+    };
+    let (days, hours) = (minutes / 1440, minutes / 60 % 24);
+    let left = match (days, hours) {
+        (0, 0) => format!("{minutes}m"),
+        (0, h) => format!("{h}h {}m", minutes % 60),
+        (d, h) => format!("{d}d {h}h"),
+    };
+    format!("{:.0}%, starts again in {left}", w.used)
+}
+
+pub fn servers_dialog(app: &App, ui: &Ui, s: &Servers) -> El {
+    let close = |a: &mut App| a.dialog = None;
+    let done = button(ui, "Done", true).key("dialog-ok").on_press(close);
+    let Some(c) = app.conversation() else {
+        return dialog(ui, "MCP servers", [], [done], close);
+    };
+    let info = &c.model.info;
+    let reloading = c.servers.busy(CONNECTORS);
+    let label = if reloading {
+        "Reloading"
+    } else {
+        "Reload connectors"
+    };
+    let reload = button(ui, label, false).key("reload-connectors");
+    let reload = if reloading || !c.running {
+        reload
+    } else {
+        reload
+            .help("Picks up connectors added or removed on claude.ai")
+            .on_press(App::reload_connectors)
+    };
+    let search = search_field(
+        ui,
+        "search-servers",
+        "Search servers",
+        &s.query,
+        App::servers_query,
+    );
+    let mut rows = Vec::new();
+    for (label, servers) in by_status(&info.servers, &s.query.text) {
+        rows.push(label_header(ui, label, servers.len()).key(format!("state-{label}")));
+        rows.extend(servers.into_iter().map(|x| server(ui, c, s, x)));
+    }
+    if rows.is_empty() {
+        rows.push(empty_line(
+            ui,
+            match () {
+                _ if !c.running => "Claude isn't running. Send a message or start the session.",
+                _ if !info.servers.is_empty() => "No server matches",
+                _ if info.servers_known => "No servers are set up for this folder",
+                _ => "Asking claude",
+            },
+        ));
+    }
+    let content = [
+        dialog_text(ui, "Turning a server off or on is saved for this folder."),
+        search,
+        dialog_list(ui, "servers", rows),
+    ];
+    dialog(ui, "MCP servers", content, [reload, done], close)
+}
+
+fn server(ui: &Ui, c: &Conversation, s: &Servers, x: &Server) -> El {
+    let login = c.servers.login.as_ref().filter(|l| l.server == x.name);
+    let detail = match (login, x.status.as_str()) {
+        (Some(l), _) if l.takes_address => {
+            "Sign in, then wait here. If the browser ends on a page that won't load, paste its address below.".into()
+        }
+        (Some(_), _) => "Sign in on claude.ai, then use Reload connectors.".into(),
+        (_, "connected") if x.tools == 1 => "1 tool".into(),
+        (_, "connected") => format!("{} tools", x.tools),
+        (_, "failed") if x.error.is_empty() => "It can't be reached".into(),
+        (_, "failed") => x.error.clone(),
+        _ => String::new(),
+    };
+    let act = |label: &str, act: Act| {
+        let name = x.name.clone();
+        link_button(ui, label)
+            .key(format!("{label}-{}", x.name))
+            .on_press(move |a: &mut App| a.act_on_server(&name, act))
+    };
+    let actions = match x.status.as_str() {
+        _ if c.servers.busy(&x.name) => vec![working_mark(ui)],
+        _ if !c.running => vec![],
+        _ if login.is_some() => vec![
+            link_button(ui, "Open the page")
+                .key("open-login")
+                .on_press(App::open_login),
+            link_button(ui, "Cancel")
+                .key("cancel-login")
+                .on_press(App::cancel_login),
+        ],
+        "disabled" => vec![act("Turn on", Act::Enable)],
+        "failed" => vec![
+            act("Reconnect", Act::Reconnect),
+            act("Turn off", Act::Disable),
+        ],
+        "needs-auth" => vec![
+            act("Log in", Act::Login),
+            act("Reconnect", Act::Reconnect),
+            act("Turn off", Act::Disable),
+        ],
+        _ => vec![act("Turn off", Act::Disable)],
+    };
+    let bad = x.status == "failed" && login.is_none();
+    let row =
+        server_row(ui, &x.name, &x.scope, &detail, bad, actions).key(format!("server-{}", x.name));
+    if !login.is_some_and(|l| l.takes_address) {
+        return row;
+    }
+    let name = x.name.clone();
+    let field = text_field(
+        ui,
+        "login-address",
+        "",
+        "http://localhost/callback?code=",
+        &s.address,
+        App::servers_address,
+        move |a: &mut App, _: &mut Tx| a.act_on_server(&name, Act::Address),
+    );
+    stack([row, menu_part(field)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limit_says_when_it_starts_again() {
+        let words = |seconds: Option<u64>| {
+            let w = Window {
+                used: 42.4,
+                resets_at: seconds.map(|s| 1000 + s),
+            };
+            limit_words(&w, 1_000_000)
+        };
+        assert_eq!(words(None), "42%");
+        assert_eq!(words(Some(0)), "42%");
+        assert_eq!(words(Some(61)), "42%, starts again in 2m");
+        assert_eq!(words(Some(7800)), "42%, starts again in 2h 10m");
+        assert_eq!(words(Some(183_600)), "42%, starts again in 2d 3h");
+    }
+}

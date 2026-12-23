@@ -2,14 +2,16 @@
 
 mod composer;
 mod entry;
+mod servers;
 
 pub use composer::{attached, open_menu, suggestions};
+pub use servers::servers_dialog;
 
 use std::borrow::Cow;
 
 use rune::El;
 
-use crate::app::{App, TRANSCRIPT};
+use crate::app::{App, Menu, TRANSCRIPT};
 use crate::chat::Kind;
 use crate::components::icons::COPY;
 use crate::components::{
@@ -27,8 +29,10 @@ pub fn header(app: &App, ui: &Ui) -> Option<El> {
     let info = &app.conversation()?.model.info;
     let tokens = info.tokens.map_or(String::new(), short_count);
     let cost = info.cost.map_or(String::new(), |c| format!("${c:.2}"));
-    let any = info.context.is_some() || !cost.is_empty();
-    any.then(|| usage(ui, info.context, &tokens, &cost))
+    let used = usage(ui, info.context, &tokens, &cost)
+        .key(Menu::Usage.key())
+        .on_press(App::open_usage);
+    Some(used)
 }
 
 /// 64600 as "64.6K".

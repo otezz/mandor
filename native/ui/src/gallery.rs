@@ -529,6 +529,19 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         menu_divider(ui),
         menu_danger(ui, "Close session"),
     ];
+    let facts = stack([
+        fact(ui, "Cost so far", "$1.84"),
+        meter(ui, "Context", "32%", 32.0),
+        meter(ui, "Weekly limit", "94%, starts again in 2d 3h", 94.0),
+        server_row(
+            ui,
+            "maps",
+            "project",
+            "It can't be reached",
+            true,
+            [link_button(ui, "Reconnect")],
+        ),
+    ]);
     let under = menu_at(ui, (480.0, 360.0), "", items, |_: &mut App| {});
     screen(ui)
         .child(
@@ -537,4 +550,11 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
                 .gap(space::S6),
         )
         .child(under)
+        .child(menu_at(
+            ui,
+            (24.0, 500.0),
+            "",
+            [menu_part(facts)],
+            |_: &mut App| {},
+        ))
 }

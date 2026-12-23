@@ -71,7 +71,8 @@ Then what the web interface has besides:
 - [ ] Find in a conversation
 - [x] Message box: images and files (paste, drop, pick, copy to another machine), slash command
       suggestions, prompt suggestion, send now and withdraw for queued messages
-- [ ] Background tasks, `/mcp`, `/usage`, context and cost, image viewer
+- [x] Background tasks, `/mcp`, `/usage`, context and cost
+- [ ] Image viewer
 - [ ] Approval requests from sessions
 - [x] Dialog: close (with its worktree)
 - [ ] Dialogs: quit, restart after an update

@@ -1,6 +1,8 @@
 //! What claude says about a session besides the conversation: its models, commands, mode,
 //! usage, background tasks and MCP servers.
 
+use std::sync::LazyLock;
+
 use serde_json::Value;
 
 pub const MODES: [(&str, &str); 4] = [
@@ -36,6 +38,19 @@ pub struct Server {
     pub error: String,
     pub tools: u64,
 }
+
+/// Commands the window answers itself, whether or not claude lists them.
+static OWN: LazyLock<[Command; 2]> = LazyLock::new(|| {
+    let own = |name: &str, description: &str| Command {
+        name: name.into(),
+        description: description.into(),
+        ..Command::default()
+    };
+    [
+        own("mcp", "Manage the MCP servers"),
+        own("usage", "What is used of the context and the limits"),
+    ]
+});
 
 /// How much of a limit is used, and when it starts again (seconds since 1970).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -261,6 +276,10 @@ impl Info {
         let ranked = self
             .commands
             .iter()
+            .chain(
+                OWN.iter()
+                    .filter(|own| self.commands.iter().all(|c| c.name != own.name)),
+            )
             .filter_map(|c| Some((rank(&c.name)?, c)));
         let mut found: Vec<_> = ranked.collect();
         found.sort_by_key(|(rank, _)| *rank);
@@ -351,7 +370,8 @@ mod tests {
         };
         assert_eq!(names("rev"), ["review", "code-review", "preview"]);
         assert_eq!(names("crw"), ["code-review"]);
-        assert_eq!(names("").len(), 4);
+        assert_eq!(names("").len(), 4 + OWN.len());
+        assert_eq!(names("mcp"), ["mcp"]);
         assert!(names("zzz").is_empty());
     }
 

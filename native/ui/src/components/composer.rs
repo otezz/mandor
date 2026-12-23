@@ -377,7 +377,14 @@ pub fn suggestion(ui: &Ui, name: &str, hint: &str, about: &str, chosen: bool) ->
         .label(name)
         .a11y_selected(chosen)
         .preserve_focus_on_press(true)
-        .child(text(format!("/{name}")).font(ui.code()).color(ui.c.text));
+        .child(
+            text(format!("/{name}"))
+                .font(ui.code())
+                .color(ui.c.text)
+                .min_w(0.0)
+                .shrink()
+                .truncate(),
+        );
     if !hint.is_empty() {
         line = line.child(
             text(hint)
