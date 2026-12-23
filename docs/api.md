@@ -221,7 +221,7 @@ Each message replaces the last, and ends with the socket. Mandor answers with `{
 
 ## Other
 
-- `list_sessions { profileId? }`: resumable transcripts on disk (the Resume picker).
+- `list_sessions { profileId? }`: resumable transcripts on disk (the Resume picker). Unnamed runs of claude by a script are left out.
 - `browse_dir { path? }`: subfolders of `path` (default home), for picking a `cwd`.
 - `POST /api/upload?token=&name=<file>` with the raw bytes: saves a file on the Mandor machine and returns `{ path }`, to reference in a message.
 - `app_info`: `{ version, description, host }`; `host` is the machine's name for itself.

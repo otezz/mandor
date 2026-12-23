@@ -46,6 +46,7 @@ struct Head {
     preview: String,
     name: String,
     pr: Option<PrInfo>,
+    script_run: bool,
 }
 
 /// Discover resumable Claude sessions from the shared on-disk store
@@ -102,7 +103,7 @@ fn scan_sessions(profile_id: Option<&str>) -> Vec<SessionInfo> {
         let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
-        let Some(h) = transcript_head(&path) else {
+        let Some(h) = transcript_head(&path).filter(|h| !h.script_run) else {
             continue;
         };
         out.push(SessionInfo {
@@ -376,6 +377,8 @@ struct HeadScan {
     preview: Option<String>,
     name: String,
     pr: Option<PrInfo>,
+    by_sdk: bool,
+    by_person: bool,
 }
 
 /// Every scanned transcript, so a repeat scan only reads what was appended
@@ -414,7 +417,18 @@ impl HeadScan {
             preview: self.preview.clone()?,
             name: self.name.clone(),
             pr: self.pr.clone(),
+            script_run: self.by_sdk && !self.by_person && self.name.is_empty(),
         })
+    }
+
+    /// Scripts run claude the way the chat view does, but without Mandor's tools, which
+    /// claude lists near the top of the transcript.
+    fn note_origin(&mut self, line: &str) {
+        if !self.by_person {
+            self.by_sdk |= line.contains("\"entrypoint\":\"sdk-");
+            self.by_person =
+                line.contains("\"entrypoint\":\"cli\"") || line.contains("mcp__mandor__");
+        }
     }
 
     /// Reads complete lines from `offset`; a half-written last line waits for
@@ -444,6 +458,7 @@ impl HeadScan {
     }
 
     fn take(&mut self, line: &str) {
+        self.note_origin(line);
         let need_meta = self.cwd.is_none() || self.preview.is_none();
         let is_title = line.contains("\"type\":\"custom-title\"");
         // A git tool result records a PR under toolUseResult.gitOperation.pr.
@@ -704,6 +719,25 @@ mod tests {
         let offset = HEADS.lock().unwrap()[&path].offset;
         assert_eq!(offset, std::fs::metadata(&path).unwrap().len());
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn only_an_unnamed_run_of_a_script_is_taken_for_one() {
+        let sdk = HEAD.replace("{\"type\"", "{\"entrypoint\":\"sdk-cli\",\"type\"");
+        let is_script = |name: &str, body: &str| {
+            let path = transcript(name, body);
+            let script_run = transcript_head(&path).unwrap().script_run;
+            std::fs::remove_file(path).unwrap();
+            script_run
+        };
+        assert!(is_script("origin-script", &sdk));
+        assert!(!is_script("origin-unknown", HEAD));
+        let named = "{\"type\":\"custom-title\",\"customTitle\":\"mine\"}\n";
+        assert!(!is_script("origin-named", &format!("{sdk}{named}")));
+        let tools = "{\"type\":\"attachment\",\"addedNames\":[\"mcp__mandor__send_message\"]}\n";
+        assert!(!is_script("origin-mandor", &format!("{sdk}{tools}")));
+        let typed = "{\"type\":\"user\",\"entrypoint\":\"cli\"}\n";
+        assert!(!is_script("origin-continued", &format!("{sdk}{typed}")));
     }
 
     #[test]
