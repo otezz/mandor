@@ -253,6 +253,7 @@ pub fn listing(ui: &Ui, heading: &str, end: El, rows: impl IntoIterator<Item = E
 /// A heading and a line under it, in the middle of an empty panel.
 pub fn note(ui: &Ui, heading: &str, detail: &str) -> El {
     col()
+        .key("note")
         .w_full()
         .grow(1.0)
         .center()

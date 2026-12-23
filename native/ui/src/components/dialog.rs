@@ -65,7 +65,8 @@ fn over_all<S: 'static>(
         .child(buttons)
         .modal(press_beside, close);
     col()
-        .key("dialog-back")
+        // So that one dialog doesn't turn into the next.
+        .key(format!("dialog-{heading}"))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .padding(space::S4)
         .center()
@@ -154,7 +155,7 @@ pub fn text_field<S: 'static>(
         .fill(ui.c.surface)
         .border(1.0, edge)
         .child(input);
-    let stack = col().w_full().gap(space::S1);
+    let stack = col().key(format!("{key}-field")).w_full().gap(space::S1);
     if name.is_empty() {
         return stack.child(around);
     }

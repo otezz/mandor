@@ -8,6 +8,7 @@ use crate::style::{COLUMN_W, Ui, radius, space};
 /// The strip under the conversation that holds the message box.
 pub fn dock(ui: &Ui) -> El {
     col()
+        .key("dock")
         .w_full()
         .px(ui.pick(space::S3, space::S2))
         .pb(space::S3)
@@ -67,6 +68,7 @@ pub fn resting_field(ui: &Ui, hint: &str, value: &str) -> El {
 
 fn field_place() -> El {
     col()
+        .key("field")
         .w_full()
         .min_h(58.0)
         .px(space::S4)
@@ -77,6 +79,7 @@ fn field_place() -> El {
 /// The row under the text: pickers, then the send button.
 pub fn box_foot(ui: &Ui) -> El {
     row()
+        .key("foot")
         .w_full()
         .px(space::S2)
         .pb(space::S2)
@@ -227,7 +230,7 @@ pub fn ask_panel(ui: &Ui, heading: &str, count: &str, about: &str) -> El {
 
 /// The line between what claude asks and the box to write in.
 pub fn divider(ui: &Ui) -> El {
-    hairline(ui)
+    hairline(ui).key("divider")
 }
 
 /// What a request is about, in full; it scrolls when long.
@@ -256,7 +259,7 @@ pub fn ask_code(ui: &Ui, code: &str) -> El {
 
 /// Holds the answers to a request.
 pub fn ask_actions() -> El {
-    row().w_full().gap(space::S2).flex_wrap()
+    row().key("actions").w_full().gap(space::S2).flex_wrap()
 }
 
 /// One of several answers to choose from, with what it means.
@@ -355,6 +358,7 @@ pub fn jump_button(ui: &Ui) -> El {
 pub fn above_box(ui: &Ui, floating: El) -> El {
     let up = ui.pick(32.0, 40.0) + space::S3;
     row()
+        .key("above")
         .pin(Some(0.0), Some(-up), Some(0.0), None)
         .justify_center()
         .child(floating)
@@ -465,6 +469,7 @@ pub fn remove_button(ui: &Ui, label: &str) -> El {
 /// Holds the `attachment`s above the text.
 pub fn attachment_row(items: impl IntoIterator<Item = El>) -> El {
     row()
+        .key("attached")
         .w_full()
         .px(space::S4)
         .pt(space::S3)
@@ -477,6 +482,7 @@ pub fn attachment_row(items: impl IntoIterator<Item = El>) -> El {
 pub fn path_line(ui: &Ui, path: &str, place: &str) -> El {
     let word = |words: &str| text(words).font(ui.small()).color(ui.c.faint);
     row()
+        .key("path")
         .w_full()
         .max_w(COLUMN_W)
         .pt(space::S2)

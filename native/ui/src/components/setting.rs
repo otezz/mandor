@@ -51,7 +51,11 @@ pub fn setting_row(ui: &Ui, name: &str, about: &str, control: El) -> El {
         .center_y()
         .child(words)
         .child(control);
-    col().w_full().child(line).child(hairline(ui))
+    col()
+        .key(format!("setting-{name}"))
+        .w_full()
+        .child(line)
+        .child(hairline(ui))
 }
 
 /// More about the setting above it, or something being added.

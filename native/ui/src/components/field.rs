@@ -105,6 +105,7 @@ pub fn find_bar<S: 'static>(
                 .on_press(close),
         );
     row()
+        .key("find-bar")
         .w_full()
         .px(space::S4)
         .pb(space::S2)

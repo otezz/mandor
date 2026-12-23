@@ -237,7 +237,8 @@ fn adding(
     label: &str,
     add: fn(&mut App),
 ) -> El {
-    let trouble = (!page.trouble.is_empty()).then(|| event_line(ui, &page.trouble, true));
+    let trouble =
+        (!page.trouble.is_empty()).then(|| event_line(ui, &page.trouble, true).key("trouble"));
     let cancel = act(ui, "cancel-adding", "Cancel", |a| {
         if let Some(page) = &mut a.settings {
             page.stop_adding();
@@ -246,7 +247,7 @@ fn adding(
     let ok = button(ui, label, true).key("add-it").on_press(add);
     let buttons = ask_actions().child(ok).child(cancel);
     let fields = fields.into_iter().chain(trouble).chain([buttons]);
-    setting_part(ui, fields)
+    setting_part(ui, fields).key("adding")
 }
 
 fn sessions(app: &App, ui: &Ui) -> Vec<El> {
