@@ -1,7 +1,7 @@
 //! What can be done to a session or a group: their menus, and the dialogs these open.
 
-use rune::Tx;
 use rune::edit::TextEdit;
+use rune::{PopupMenuRequest, Tx};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -70,8 +70,7 @@ pub enum Dialog {
     /// The MCP servers of the session on screen.
     Servers(Servers),
     Confirm(Confirm),
-    /// How a new session starts, and which earlier one to go on with: both in `App::start`.
-    Start,
+    /// Which earlier session to go on with, from `App::start`.
     Earlier,
     Group(GroupEdit),
     /// The folder new sessions start in.
@@ -92,6 +91,28 @@ fn profiled(place: &Place, mut args: Value) -> Value {
 }
 
 impl App {
+    /// Rune asks for the menu of a text or a text field where the system has none to show.
+    pub fn open_text_menu(&mut self, menu: PopupMenuRequest, _: &mut Tx) {
+        self.text_menu = Some(menu);
+    }
+
+    /// Does what `id` stands for in that menu, or nothing.
+    pub fn close_text_menu(&mut self, id: Option<&str>, tx: &mut Tx) {
+        self.text_menu = None;
+        tx.resolve_popup_menu(id);
+    }
+
+    /// Copies a whole entry of the conversation on screen.
+    pub fn copy_entry(&self, id: u64, tx: &mut Tx) {
+        let mut entries = self
+            .conversation()
+            .into_iter()
+            .flat_map(|c| &c.model.entries);
+        if let Some(text) = entries.find(|e| e.id == id).and_then(|e| e.kind.said()) {
+            tx.copy(text);
+        }
+    }
+
     pub fn open_context(&mut self, target: Target, from: From) {
         self.menu = None;
         self.context = Some(Context {

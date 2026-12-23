@@ -125,12 +125,13 @@ impl App {
             Key::Escape if self.settings.is_some() && self.nothing_over() => {
                 self.close_settings();
             }
+            Key::Escape if self.start.page && self.nothing_over() => self.close_start(),
             // Off the Mac these belong to the program in the terminal.
             Key::Command(_) if self.in_terminal() && !cfg!(target_os = "macos") => return false,
             Key::Command('n') if self.dialog.is_none() => {
                 self.new_session(Place::default(), None, tx);
             }
-            Key::Command('f') if self.dialog.is_none() && self.settings.is_none() => {
+            Key::Command('f') if self.dialog.is_none() && !self.on_page() => {
                 self.open_find(tx);
             }
             Key::Command('b') => self.sidebar_open = !self.sidebar_open,
@@ -140,7 +141,12 @@ impl App {
     }
 
     fn in_terminal(&self) -> bool {
-        self.settings.is_none() && self.terminal().is_some()
+        !self.on_page() && self.terminal().is_some()
+    }
+
+    /// A page is in place of the session.
+    pub fn on_page(&self) -> bool {
+        self.settings.is_some() || self.start.page
     }
 
     pub fn nothing_over(&self) -> bool {
@@ -148,6 +154,8 @@ impl App {
             && self.menu.is_none()
             && self.context.is_none()
             && self.viewing.is_none()
+            && self.start.folder.is_none()
+            && !self.text_menu.as_ref().is_some_and(|m| m.is_open())
     }
 }
 

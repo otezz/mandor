@@ -24,7 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use rune::edit::TextEdit;
-use rune::{Cx, El, ImageCache, Tx, Waker};
+use rune::{Cx, El, ImageCache, PopupMenuRequest, Tx, Waker};
 use serde_json::{Value, json};
 
 use crate::api::{Api, Event};
@@ -186,6 +186,8 @@ pub struct App {
     /// The menu of a session or a group.
     pub context: Option<Context>,
     pub dialog: Option<Dialog>,
+    /// The menu of a text or a text field.
+    pub text_menu: Option<PopupMenuRequest>,
     pub prefs: Prefs,
     /// The settings page, in place of a session.
     pub settings: Option<Page>,
@@ -257,6 +259,7 @@ impl App {
             menu: None,
             context: None,
             dialog: None,
+            text_menu: None,
             prefs: Prefs::default(),
             settings: None,
             find: None,
@@ -622,6 +625,9 @@ impl App {
     pub fn open(&mut self, at: SessionRef) {
         if self.settings.is_some() {
             self.close_settings();
+        }
+        if self.start.page {
+            self.close_start();
         }
         if !self.split.contains(&at) {
             self.split.clear();

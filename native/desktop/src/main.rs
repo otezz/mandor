@@ -174,6 +174,7 @@ fn main() {
     .on_ime(App::ime)
     .on_focus(App::focus_changed)
     .on_key_capture(App::shortcut)
+    .on_popup_menu(App::open_text_menu)
     .app_id("com.otezz.mandor-native")
     .run();
 }

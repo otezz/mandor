@@ -559,7 +559,7 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
                     &app.start.query,
                     App::start_query,
                 )),
-                [short_list(
+                [framed_list(
                     ui,
                     "gallery-short",
                     [
@@ -579,8 +579,9 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
                     button(ui, "New", true),
                 ])),
             );
-    let form = dialog_form(
-        "gallery-form",
+    let form = col().w(400.0).h(420.0).child(form_page(
+        ui,
+        "New session",
         [
             select_field(
                 ui,
@@ -624,8 +625,9 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
                 App::start_name,
                 |_: &mut App, _| {},
             ),
+            end_buttons([button(ui, "Create", true)]),
         ],
-    );
+    ));
     let asks = col().w(520.0).h(260.0).child(asking_dialog(
         ui,
         "Close a session?",
@@ -648,6 +650,7 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         menu_item(ui, "Move to group", "lumen", false),
         menu_item(ui, "Mute notifications", "", true),
         menu_divider(ui),
+        menu_off(ui, "Copy"),
         menu_danger(ui, "Close session"),
     ];
     let facts = stack([
@@ -663,7 +666,7 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
             [link_button(ui, "Reconnect")],
         ),
     ]);
-    let under = menu_at(ui, (24.0, 760.0), "", items, |_: &mut App| {});
+    let under = menu_at(ui, (24.0, 760.0), "", items, |_: &mut App, _| {});
     let settings = col().w(400.0).h(420.0).child(settings_page(
         ui,
         [
@@ -710,7 +713,7 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
             (24.0, 500.0),
             "",
             [menu_part(facts)],
-            |_: &mut App| {},
+            |_: &mut App, _| {},
         ))
 }
 

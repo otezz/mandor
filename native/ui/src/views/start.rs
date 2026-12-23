@@ -1,8 +1,9 @@
-//! The dialogs a session starts from, new or resumed, and what is there without any.
+//! The page a new session starts from, the dialog to resume one, and what is there without any.
 
 use rune::{El, Side, Tx};
 
-use crate::app::{App, Dialog, EARLIER, Menu, START_NAME, short_path};
+use crate::app::{App, Dialog, EARLIER, Menu, START_NAME, Shown, short_path};
+use crate::components::icons::{BACK, CLOSE};
 use crate::components::*;
 use crate::sessions::{Place, Section, age_text};
 use crate::start::{Earlier, Folder, MODELS, Start, folder_name};
@@ -33,46 +34,62 @@ pub fn empty(app: &App, ui: &Ui) -> El {
     note(ui, heading, "Start a new one, or resume one from before.").child(button_row(buttons))
 }
 
-pub fn new_dialog(app: &App, ui: &Ui) -> El {
+/// The folders of the computer the new session goes to, over its page.
+pub fn folders(app: &App, ui: &Ui) -> Option<El> {
+    let folder = app.start.folder.as_ref()?;
+    let here = folder.path.clone();
+    Some(browser(
+        ui,
+        folder,
+        App::browse,
+        move |a| a.set_start_folder(&here),
+        |a| a.start.folder = None,
+    ))
+}
+
+pub fn page(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
     let s = &app.start;
-    if let Some(folder) = &s.folder {
-        let here = folder.path.clone();
-        return browser(
-            ui,
-            folder,
-            App::browse,
-            move |a| a.set_start_folder(&here),
-            |a| a.start.folder = None,
-        );
-    }
     let model = select(app, ui, Menu::NewModel, "Model", s.model_label(), "");
     let fields = [
         where_field(app, ui),
         Some(folder_field(app, ui)),
-        (!s.cwd.is_empty()).then(|| resume_here(app, ui)),
         Some(name_field(app, ui)),
         Some(field_pair(ui, [group_field(app, ui), model])),
         Some(options(ui, s)),
+        trouble(ui, s),
+        Some(end_buttons([create(app, ui)])),
+        (!s.cwd.is_empty()).then(|| resume_here(app, ui)),
     ];
+    main_panel(ui, beside_sidebar)
+        .child(head(ui))
+        .child(form_page(ui, "New session", fields.into_iter().flatten()))
+}
+
+fn head(ui: &Ui) -> El {
+    if ui.narrow {
+        let back = icon_button(ui, &BACK, "Back to sessions")
+            .key("close-start")
+            .on_press(|a: &mut App| {
+                a.close_start();
+                a.shown = Shown::List;
+            });
+        return header_bar(ui).child(back).child(spacer());
+    }
+    let close = icon_button(ui, &CLOSE, "Close")
+        .key("close-start")
+        .on_press(App::close_start);
+    header_bar(ui).child(spacer()).child(close)
+}
+
+fn create(app: &App, ui: &Ui) -> El {
+    let s = &app.start;
     let ready = !s.starting && app.can_write();
-    let create = button(ui, if s.starting { "Creating" } else { "Create" }, true).key("dialog-ok");
-    let create = if ready {
+    let create = button(ui, if s.starting { "Creating" } else { "Create" }, true).key("create");
+    if ready {
         create.on_press(|a: &mut App| a.start_session())
     } else {
         create
-    };
-    let content = [Some(dialog_form(
-        "start-form",
-        fields.into_iter().flatten(),
-    ))];
-    let trouble = trouble(ui, s);
-    dialog(
-        ui,
-        "New session",
-        content.into_iter().chain([trouble]).flatten(),
-        [cancel(ui), create],
-        App::close_start,
-    )
+    }
 }
 
 pub fn earlier_dialog(app: &App, ui: &Ui) -> El {
@@ -205,10 +222,10 @@ fn resume_here(app: &App, ui: &Ui) -> El {
         found.len(),
         "No previous sessions in this folder",
     ));
-    let list = short_list(ui, "earlier-here", rows);
+    let list = framed_list(ui, "earlier-here", rows);
     listing(
         ui,
-        "Resume a session here",
+        "Or resume one here",
         filter.unwrap_or_else(spacer),
         [list],
     )
@@ -269,10 +286,11 @@ fn options(ui: &Ui, s: &Start) -> El {
     stack([worktree, remote, yolo].into_iter().chain(incognito)).key("options")
 }
 
-/// The menu open over the dialog.
+/// The menu open over the page or the dialog.
 pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
     let which = app.menu?;
-    if !matches!(app.dialog, Some(Dialog::Start | Dialog::Earlier)) {
+    let new = app.start.page && app.settings.is_none() && app.dialog.is_none();
+    if !new && !matches!(app.dialog, Some(Dialog::Earlier)) {
         return None;
     }
     let s = &app.start;
@@ -281,7 +299,6 @@ pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
     };
     let items: Vec<El> = match which {
         Menu::Place => {
-            let new = matches!(app.dialog, Some(Dialog::Start));
             let one = |section: &Section| {
                 let place = section.place.clone();
                 pick(place_name(Some(section)), "", place == s.place).on_press(

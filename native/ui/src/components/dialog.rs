@@ -2,7 +2,7 @@ use rune::edit::TextEdit;
 use rune::{El, Tx, col, row, text, text_input};
 
 use super::icons::{CHECK, CHEVRON_DOWN, FOLDER, icon, small_icon};
-use crate::style::{Ui, radius, space};
+use crate::style::{FORM_W, Ui, radius, space};
 
 /// A window over the rest, with a heading, its content and buttons at the end. Escape and a
 /// click beside it `close` it.
@@ -35,12 +35,6 @@ fn over_all<S: 'static>(
     press_beside: bool,
     close: impl Fn(&mut S) + 'static,
 ) -> El {
-    let buttons = row()
-        .w_full()
-        .pt(space::S2)
-        .gap(space::S2)
-        .justify_end()
-        .children(buttons);
     let panel = col()
         .key("dialog")
         .w_full()
@@ -62,7 +56,7 @@ fn over_all<S: 'static>(
                 .wrap(),
         )
         .children(content)
-        .child(buttons)
+        .child(end_buttons(buttons))
         .modal(press_beside, close);
     col()
         // So that one dialog doesn't turn into the next.
@@ -74,6 +68,17 @@ fn over_all<S: 'static>(
         .child(panel)
 }
 
+/// The buttons that end a dialog or a form.
+pub fn end_buttons(buttons: impl IntoIterator<Item = El>) -> El {
+    row()
+        .key("end-buttons")
+        .w_full()
+        .pt(space::S2)
+        .gap(space::S2)
+        .justify_end()
+        .children(buttons)
+}
+
 /// What a dialog says.
 pub fn dialog_text(ui: &Ui, words: &str) -> El {
     text(words)
@@ -83,16 +88,26 @@ pub fn dialog_text(ui: &Ui, words: &str) -> El {
         .wrap()
 }
 
-/// The fields of a dialog with many: they scroll when the window is low.
-pub fn dialog_form(key: &'static str, fields: impl IntoIterator<Item = El>) -> El {
-    col()
-        .key(key)
+/// A form that has the panel to itself: a heading over its fields, scrolling when they don't fit.
+pub fn form_page(ui: &Ui, heading: &str, fields: impl IntoIterator<Item = El>) -> El {
+    let side = ui.pick(space::S5, space::S4);
+    let heading = text(heading).font(ui.heading()).color(ui.c.text);
+    let column = col()
         .w_full()
+        .max_w(FORM_W + 2.0 * side)
+        .px(side)
+        .pt(ui.pick(space::S6, space::S3))
+        .pb(space::S6)
+        .gap(ui.pick(space::S4, space::S3))
+        .child(heading.w_full().wrap())
+        .children(fields);
+    col()
+        .key("form-page")
+        .w_full()
+        .grow(1.0)
         .min_h(0.0)
-        .shrink()
-        .gap(space::S3)
         .scroll(rune::ScrollSpec::default())
-        .children(fields)
+        .child(col().w_full().items_center().child(column))
 }
 
 /// Two short fields side by side.
@@ -106,22 +121,21 @@ pub fn field_pair(ui: &Ui, pair: [El; 2]) -> El {
 
 /// A list that fills a dialog, and scrolls when it is long.
 pub fn dialog_list(ui: &Ui, key: &'static str, rows: impl IntoIterator<Item = El>) -> El {
-    list(ui, key, rows).h(300.0).min_h(80.0).shrink()
+    framed_list(ui, key, rows)
+        .h(300.0)
+        .min_h(80.0)
+        .shrink()
+        .scroll(rune::ScrollSpec::default())
 }
 
-/// A list among other fields: as high as its rows, up to a few of them.
-pub fn short_list(ui: &Ui, key: &'static str, rows: impl IntoIterator<Item = El>) -> El {
-    list(ui, key, rows).max_h(ui.pick(112.0, 150.0))
-}
-
-fn list(ui: &Ui, key: &'static str, rows: impl IntoIterator<Item = El>) -> El {
+/// A list as high as its rows, in a frame of its own.
+pub fn framed_list(ui: &Ui, key: &'static str, rows: impl IntoIterator<Item = El>) -> El {
     col()
         .key(key)
         .w_full()
         .padding(space::S1)
         .radius(radius::BUTTON)
         .border(1.0, ui.c.line)
-        .scroll(rune::ScrollSpec::default())
         .children(rows)
 }
 

@@ -1,11 +1,12 @@
-//! Drives the dialogs that start or resume a session, without a window.
+//! Drives the page that starts a session and the dialog that resumes one, without a window.
 
-use mandor_ui::app::{App, Dialog, EARLIER, Menu, START_NAME};
+use mandor_ui::app::{App, COMPOSER, Dialog, Menu, START_NAME};
 use mandor_ui::{demo, views};
-use rune::{Env, Key, Runtime};
+use rune::{Env, Key, Runtime, WheelEvent};
 
 fn window_of(app: App, size: (f32, f32)) -> Runtime<App> {
     let mut rt = Runtime::new(app, views::root, size, Env::new(true, 1.0));
+    rt.hooks.on_key_capture = Some(App::shortcut);
     rt.enable_key_warnings();
     rt.frame(0.0);
     rt.frame(0.02);
@@ -29,7 +30,7 @@ fn typed(rt: &mut Runtime<App>, words: &str) {
 }
 
 #[test]
-fn it_opens_over_the_session_and_leaves_it_alone() {
+fn it_takes_the_place_of_the_session_and_leaves_it_alone() {
     let mut rt = window(demo::app());
     let before = rt.state.current.clone();
     assert!(before.is_some());
@@ -39,9 +40,10 @@ fn it_opens_over_the_session_and_leaves_it_alone() {
         rt.state.start.name.text, "later",
         "the name has the keyboard"
     );
+    assert!(rt.find(COMPOSER).is_none());
     rt.key(Key::Escape.into());
     rt.frame(0.02);
-    assert!(rt.state.dialog.is_none());
+    assert!(!rt.state.start.page && rt.find(COMPOSER).is_some());
     assert_eq!(rt.state.current, before);
     click(&mut rt, "new-session");
     assert_eq!(rt.state.start.name.text, "", "it starts afresh");
@@ -76,10 +78,23 @@ fn escape_closes_its_menu_first() {
     assert_eq!(rt.state.menu, Some(Menu::Group));
     rt.key(Key::Escape.into());
     rt.frame(0.02);
-    assert!(rt.state.menu.is_none() && rt.state.dialog.is_some());
+    assert!(rt.state.menu.is_none() && rt.state.start.page);
     rt.key(Key::Escape.into());
     rt.frame(0.02);
-    assert!(rt.state.dialog.is_none());
+    assert!(!rt.state.start.page);
+}
+
+#[test]
+fn a_session_or_the_settings_take_its_place() {
+    let mut rt = window(demo::new_session());
+    click(&mut rt, "session---config");
+    assert!(!rt.state.start.page);
+    rt.state.open_settings();
+    rt.frame(0.02);
+    click(&mut rt, "new-session");
+    assert!(rt.state.settings.is_none() && rt.find(START_NAME).is_some());
+    click(&mut rt, "close-start");
+    assert!(rt.find(COMPOSER).is_some());
 }
 
 #[test]
@@ -103,7 +118,7 @@ fn a_folder_is_picked_in_the_browser() {
     assert!(rt.find("folder-/home/me/code/quill").is_some());
     click(&mut rt, "dialog-ok");
     assert_eq!(rt.state.start.cwd, "/home/me/code");
-    assert!(rt.find(START_NAME).is_some(), "back in the dialog");
+    assert!(rt.find(START_NAME).is_some(), "back on the page");
 }
 
 #[test]
@@ -119,12 +134,19 @@ fn any_earlier_session_can_be_found_to_resume() {
 }
 
 #[test]
-fn its_buttons_stay_in_a_low_window() {
+fn it_can_be_used_in_a_low_window() {
     for size in [(1000.0, 480.0), (380.0, 640.0)] {
-        let rt = window_of(demo::new_session(), size);
-        let ok = rt.find("dialog-ok").unwrap();
-        assert!(ok.1 + 16.0 <= size.1, "{size:?}: {ok:?}");
-        assert!(rt.find(EARLIER).is_some());
+        let mut rt = window_of(demo::new_session(), size);
+        rt.pointer_move(size.0 - 100.0, 300.0);
+        rt.wheel_event(WheelEvent::new(0.0, -2000.0).at(size.0 - 100.0, 300.0));
+        rt.frame(0.02);
+        for _ in 0..30 {
+            rt.frame(0.02);
+        }
+        let last = rt
+            .find("earlier-e3")
+            .expect("the last one, after scrolling");
+        assert!(last.1 <= size.1, "{size:?}: {last:?}");
     }
 }
 
@@ -142,5 +164,5 @@ fn with_nothing_open_both_ways_are_offered() {
     let mut rt = window(demo::nothing_open());
     assert!(rt.find("empty-resume").is_some());
     click(&mut rt, "empty-new");
-    assert!(matches!(rt.state.dialog, Some(Dialog::Start)));
+    assert!(rt.state.start.page);
 }

@@ -1,4 +1,4 @@
-//! What the new session dialog knows: where the session starts and how, and the earlier ones
+//! What the new session page knows: where the session starts and how, and the earlier ones
 //! that can be resumed. Nothing here knows about the toolkit, but for the text fields.
 
 use rune::edit::TextEdit;
@@ -70,6 +70,8 @@ pub struct FolderEntry {
 
 #[derive(Default)]
 pub struct Start {
+    /// The page for a new session is open, in place of the session on screen.
+    pub page: bool,
     pub place: Place,
     pub cwd: String,
     pub group: Option<String>,
@@ -89,7 +91,7 @@ pub struct Start {
     pub trouble: String,
     default_model: String,
     default_remote: bool,
-    /// Counts the times a dialog was set up, so late answers to an earlier one are recognised.
+    /// Counts the times this was set up, so late answers to an earlier one are recognised.
     pub visit: u64,
 }
 
@@ -104,7 +106,7 @@ fn inside(cwd: &str, dir: &str) -> bool {
 }
 
 impl Start {
-    /// A fresh dialog for `place`, which can be about one of its groups.
+    /// A fresh start at `place`, which can be about one of its groups.
     pub fn new(place: Place, group: Option<&Group>, visit: u64) -> Self {
         let mut start = Self {
             place,

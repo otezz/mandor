@@ -159,10 +159,7 @@ pub fn send_button(ui: &Ui, stop: bool, enabled: bool) -> El {
             .hover_brightness(1.1)
             .child(icon(i, ui.c.button_text))
     } else {
-        button
-            .fill(ui.c.control)
-            .disabled(true)
-            .child(icon(i, ui.c.faint))
+        button.fill(ui.c.control).child(icon(i, ui.c.faint))
     }
 }
 
@@ -502,7 +499,7 @@ pub fn menu<S: 'static>(
     items: impl IntoIterator<Item = El>,
     close: impl Fn(&mut S) + 'static,
 ) -> El {
-    menu_list(ui, heading, items, close)
+    menu_list(ui, heading, items, move |s: &mut S, _| close(s))
         .anchored_fit(anchor, side, Align::Start, space::S1)
         .focus_return(anchor)
 }
@@ -513,7 +510,7 @@ pub fn menu_at<S: 'static>(
     (x, y): (f32, f32),
     heading: &str,
     items: impl IntoIterator<Item = El>,
-    close: impl Fn(&mut S) + 'static,
+    close: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     menu_list(ui, heading, items, close).anchored_rect_fit(
         [x, y, 0.0, 0.0],
@@ -527,7 +524,7 @@ fn menu_list<S: 'static>(
     ui: &Ui,
     heading: &str,
     items: impl IntoIterator<Item = El>,
-    close: impl Fn(&mut S) + 'static,
+    close: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let mut menu = col()
         .key("menu")
@@ -542,7 +539,7 @@ fn menu_list<S: 'static>(
         .label(heading)
         .focus_group()
         .scroll(rune::ScrollSpec::default())
-        .modal(true, close);
+        .modal_tx(true, close);
     if !heading.is_empty() {
         let heading = text(heading).font(ui.small()).color(ui.c.quiet);
         menu = menu.child(row().px(space::S2).pt(6.0).pb(2.0).child(heading));
@@ -572,6 +569,11 @@ pub fn menu_danger(ui: &Ui, label: &str) -> El {
     menu_line(ui, label, "", ui.c.del)
 }
 
+/// An item that can't be chosen now.
+pub fn menu_off(ui: &Ui, label: &str) -> El {
+    menu_words(ui, label, "", ui.c.faint)
+}
+
 /// One choice in a `menu`.
 pub fn menu_item(ui: &Ui, label: &str, about: &str, chosen: bool) -> El {
     let item = menu_line(ui, label, about, ui.c.text);
@@ -583,6 +585,12 @@ pub fn menu_item(ui: &Ui, label: &str, about: &str, chosen: bool) -> El {
 }
 
 fn menu_line(ui: &Ui, label: &str, about: &str, color: Color) -> El {
+    menu_words(ui, label, about, color)
+        .hover_fill(ui.c.control)
+        .focusable(true)
+}
+
+fn menu_words(ui: &Ui, label: &str, about: &str, color: Color) -> El {
     let mut words = col()
         .grow(1.0)
         .min_w(0.0)
@@ -598,9 +606,7 @@ fn menu_line(ui: &Ui, label: &str, about: &str, color: Color) -> El {
         .gap(space::S3)
         .center_y()
         .radius(radius::SMALL)
-        .hover_fill(ui.c.control)
         .role("menuitem")
-        .focusable(true)
         .label(label)
         .child(words)
 }

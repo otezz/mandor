@@ -31,6 +31,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
     let sidebar = list.then(|| sidebar::view(app, &ui));
     let panel = main.then(|| match &app.settings {
         Some(page) => settings::view(app, &ui, page, list),
+        None if app.start.page => start::page(app, &ui, list),
         None => panel::view(app, &ui, list),
     });
     screen(&ui)
@@ -41,7 +42,9 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         .children(settings::open_menu(app, &ui))
         .children(chat::viewer(app, &ui))
         .children(menus::overlays(app, &ui))
+        .children(start::folders(app, &ui))
         .children(start::open_menu(app, &ui))
+        .children(menus::text_menu(app, &ui))
         .children(app.said().map(|words| toast(&ui, words)))
 }
 

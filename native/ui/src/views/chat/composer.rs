@@ -235,7 +235,7 @@ fn question_actions(ui: &Ui, q: &Question, skip: El) -> El {
 
 /// Commands for what is typed, over the conversation.
 pub fn suggestions(app: &App, ui: &Ui) -> Option<El> {
-    let (found, chosen) = app.suggestions()?;
+    let (found, chosen) = app.suggestions().filter(|_| !app.on_page())?;
     let at = app.current.as_ref()?;
     let items = found.iter().enumerate().map(|(i, c)| {
         suggestion(ui, &c.name, &c.hint, &c.description, i == chosen)
@@ -249,7 +249,7 @@ pub fn suggestions(app: &App, ui: &Ui) -> Option<El> {
 
 /// The menu a picker opened, over everything else.
 pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
-    let which = app.menu.filter(|_| app.settings.is_none())?;
+    let which = app.menu.filter(|_| !app.on_page())?;
     if which == Menu::Usage {
         return super::servers::usage_menu(app, ui);
     }

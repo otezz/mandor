@@ -1,6 +1,6 @@
 //! One entry of the conversation.
 
-use rune::{El, Icon, Tx};
+use rune::{El, Icon, PopupItem, Tx};
 
 use super::find::Marks;
 use crate::app::App;
@@ -13,8 +13,23 @@ use crate::components::*;
 use crate::conversation::Conversation;
 use crate::style::Ui;
 
+/// In the menu of a message's text.
+const COPY_MESSAGE: &str = "copy-message";
+
 pub fn view(app: &App, ui: &Ui, c: &Conversation, e: &Entry, m: &Marks) -> El {
-    transcript_row(ui, kind(app, ui, c, e.id, &e.kind, false, m))
+    let row = transcript_row(ui, kind(app, ui, c, e.id, &e.kind, false, m));
+    if e.kind.said().is_none() {
+        return row;
+    }
+    let id = e.id;
+    row.selection_menu(
+        |_: &App, _, menu| menu.item(PopupItem::new(COPY_MESSAGE, "Copy Message")),
+        move |a: &mut App, picked, _, tx| {
+            if picked == COPY_MESSAGE {
+                a.copy_entry(id, tx);
+            }
+        },
+    )
 }
 
 /// A message that waits for the turn to end.

@@ -1,6 +1,6 @@
 //! The menus of sessions and groups, and the dialogs they open.
 
-use rune::{El, Tx};
+use rune::{El, PopupEntry, Tx};
 use serde_json::json;
 
 use crate::app::{App, Approval, Context, Dialog, From, NAME, Target, Worktree, short_path};
@@ -65,9 +65,39 @@ fn open_menu(app: &App, ui: &Ui, open: &Context) -> Option<El> {
     };
     let close = |a: &mut App| a.context = None;
     Some(match open.from {
-        From::Point(x, y) => menu_at(ui, (x, y), heading, items, close),
+        From::Point(x, y) => menu_at(ui, (x, y), heading, items, move |a, _| close(a)),
         From::Key(key) => menu(ui, key, rune::Side::Bottom, heading, items, close),
     })
+}
+
+/// What Rune offers to do with a text or a text field.
+pub fn text_menu(app: &App, ui: &Ui) -> Option<El> {
+    let asked = app.text_menu.as_ref().filter(|m| m.is_open())?;
+    let mut first = true;
+    let items = asked
+        .menu()
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            PopupEntry::Item(i) if i.is_enabled() => {
+                let id = i.id().to_owned();
+                let item = menu_item(ui, i.title(), "", i.is_checked())
+                    .key(format!("text-{id}"))
+                    .on_press(move |a: &mut App, tx: &mut Tx| a.close_text_menu(Some(&id), tx));
+                Some(if std::mem::take(&mut first) {
+                    item.autofocus()
+                } else {
+                    item
+                })
+            }
+            PopupEntry::Item(i) => Some(menu_off(ui, i.title()).key(format!("text-{}", i.id()))),
+            PopupEntry::Separator => Some(menu_divider(ui)),
+            _ => None,
+        });
+    let items: Vec<El> = items.collect();
+    let at = asked.point();
+    let close = |a: &mut App, tx: &mut Tx| a.close_text_menu(None, tx);
+    Some(menu_at(ui, (at.x, at.y), "", items, close).key("text-menu"))
 }
 
 fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
@@ -258,7 +288,6 @@ fn open_dialog(app: &App, ui: &Ui, open: &Dialog) -> El {
             worktree,
             remove,
         } => closing(app, ui, at, worktree.as_ref(), *remove),
-        Dialog::Start => start::new_dialog(app, ui),
         Dialog::Earlier => start::earlier_dialog(app, ui),
         Dialog::Confirm(what) => confirm_dialog(app, ui, what),
         Dialog::Group(g) => group_dialog(ui, g),

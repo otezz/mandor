@@ -44,6 +44,19 @@ pub enum Kind {
     },
 }
 
+impl Kind {
+    /// The words of a message, as they were written.
+    pub fn said(&self) -> Option<&str> {
+        let words: &str = match self {
+            Self::User { text, .. } => text,
+            Self::Peer { body, .. } => body,
+            Self::Reply { text, .. } => text,
+            _ => "",
+        };
+        (!words.is_empty()).then_some(words)
+    }
+}
+
 /// A message claude hasn't taken in yet. With a `uuid` it can be withdrawn or sent now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Queued {

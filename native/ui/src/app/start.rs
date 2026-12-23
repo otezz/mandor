@@ -1,4 +1,5 @@
-//! The dialogs that start a session or resume one: setting them up, and what they do.
+//! The page a new session starts from and the dialog that resumes one: setting them up, and
+//! what they do.
 
 use anyhow::{Context as _, Result};
 use rune::Tx;
@@ -6,7 +7,7 @@ use rune::edit::TextEdit;
 use serde_json::{Value, json};
 
 use super::chats::Menu;
-use super::{App, Dialog, Msg};
+use super::{App, Dialog, Msg, Shown};
 use crate::sessions::{Place, Section, Session, SessionList, SessionRef};
 use crate::start::{Earlier, Folder, Start};
 
@@ -49,31 +50,37 @@ impl App {
 
     /// Asks how a session at `place` should start, in one of its groups if named.
     pub fn new_session(&mut self, place: Place, group: Option<&str>, tx: &mut Tx) {
-        self.start_dialog(Dialog::Start, place, group);
+        if self.settings.is_some() {
+            self.close_settings();
+        }
+        self.set_start(place, group);
+        self.start.page = true;
+        self.shown = Shown::Session;
         tx.focus_when_shown(START_NAME, false);
     }
 
     /// Asks which of the earlier sessions at `place` to go on with.
     pub fn resume_session(&mut self, place: Place, tx: &mut Tx) {
-        self.start_dialog(Dialog::Earlier, place, None);
+        self.set_start(place, None);
+        self.dialog = Some(Dialog::Earlier);
         tx.focus_when_shown(EARLIER, false);
     }
 
-    fn start_dialog(&mut self, dialog: Dialog, place: Place, group: Option<&str>) {
-        self.menu = None;
-        self.context = None;
-        self.set_start(place, group);
-        self.dialog = Some(dialog);
-    }
-
-    /// Closes the dialog; a session that is starting shows up in the list only.
+    /// Closes the page or the dialog; a session that is starting shows up in the list only.
     pub fn close_start(&mut self) {
         self.menu = None;
-        self.dialog = None;
+        if matches!(self.dialog, Some(Dialog::Earlier)) {
+            self.dialog = None;
+        }
+        if self.start.page && self.current.is_none() {
+            self.shown = Shown::List;
+        }
         self.start = Start::new(Place::default(), None, self.start.visit + 1);
     }
 
     fn set_start(&mut self, place: Place, group: Option<&str>) {
+        self.menu = None;
+        self.context = None;
         let visit = self.start.visit + 1;
         let section = self.sections.iter().find(|s| s.place == place);
         let group = section.and_then(|s| {
@@ -164,7 +171,7 @@ impl App {
         });
     }
 
-    /// Starts the session the dialog describes.
+    /// Starts the session the page describes.
     pub fn start_session(&mut self) {
         if self.start.cwd.is_empty() {
             self.menu = Some(Menu::Folder);

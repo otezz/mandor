@@ -34,6 +34,8 @@ pub const SIDEBAR_W: f32 = 288.0;
 pub const TITLEBAR_H: f32 = 40.0;
 /// The widest a line of the conversation gets.
 pub const COLUMN_W: f32 = 696.0;
+/// The column of a form.
+pub const FORM_W: f32 = 560.0;
 
 /// CSS family lists: the system's interface font, and the code font.
 pub const SANS: &str = "Adwaita Sans, -apple-system, Segoe UI, Inter";

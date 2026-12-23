@@ -25,13 +25,13 @@ pub use chat::{
 pub use composer::{
     above_box, ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row, box_foot,
     button, choice, choice_list, divider, dock, drop_note, file_chip, jump_button, link_button,
-    menu, menu_at, menu_danger, menu_divider, menu_item, menu_part, message_box, message_field,
-    path_line, picker, picker_row, picker_with, remove_button, resting_field, send_button, spacer,
-    suggestion, suggestion_list,
+    menu, menu_at, menu_danger, menu_divider, menu_item, menu_off, menu_part, message_box,
+    message_field, path_line, picker, picker_row, picker_with, remove_button, resting_field,
+    send_button, spacer, suggestion, suggestion_list,
 };
 pub use dialog::{
-    asking_dialog, check_row, dialog, dialog_form, dialog_list, dialog_text, field_pair,
-    folder_row, prefixed_field, secret_field, select_field, short_list, text_field,
+    asking_dialog, check_row, dialog, dialog_list, dialog_text, end_buttons, field_pair,
+    folder_row, form_page, framed_list, prefixed_field, secret_field, select_field, text_field,
 };
 pub use field::{field_end, find_bar, search_field};
 pub use layout::{

@@ -260,10 +260,11 @@ pub fn folder() -> Folder {
     serde_json::from_value(folder).unwrap()
 }
 
-/// The dialog a new session starts from.
+/// The page a new session starts from.
 pub fn new_session() -> App {
     let mut app = app();
-    app.dialog = Some(Dialog::Start);
+    app.start.page = true;
+    app.shown = Shown::Session;
     let earlier = |id: &str, folder: &str, name: &str, preview: &str, hours: u64| Earlier {
         id: id.into(),
         cwd: format!("/home/me/code/{folder}"),
@@ -314,6 +315,7 @@ pub fn new_session() -> App {
 /// The dialog to resume an earlier session.
 pub fn resume() -> App {
     let mut app = new_session();
+    app.start.page = false;
     app.dialog = Some(Dialog::Earlier);
     app
 }
