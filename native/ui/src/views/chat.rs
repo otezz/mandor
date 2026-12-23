@@ -80,7 +80,7 @@ fn body(app: &App, ui: &Ui, at: &SessionRef) -> El {
     let Some(c) = app.conversation_of(at) else {
         return note(ui, "", "");
     };
-    let empty = c.model.entries.is_empty() && c.model.queued.is_empty() && !c.model.busy;
+    let empty = c.is_empty();
     match &c.load {
         Load::Failed(why) => return note(ui, "This conversation can't be read", why),
         Load::Asked | Load::Reading if empty => return note(ui, "", "Opening"),

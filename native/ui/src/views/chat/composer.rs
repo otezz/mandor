@@ -69,7 +69,7 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
     let foot = foot(app, ui, c, draft, what, current);
     let inside = inside.child(field).child(foot);
     let mut dock = dock(ui).child(inside);
-    if !c.at_bottom {
+    if !c.at_bottom && !c.is_empty() {
         let transcript = transcript_key(at);
         let jump = jump_button(ui)
             .key("jump")

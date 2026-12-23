@@ -136,6 +136,10 @@ impl Conversation {
         c
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.model.entries.is_empty() && self.model.queued.is_empty() && !self.model.busy
+    }
+
     pub fn reload(&mut self) {
         self.load = Load::Asked;
         self.reads += 1;

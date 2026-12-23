@@ -870,4 +870,21 @@ mod tests {
         app.chat_msg(closed.clone(), not_sent("third"));
         assert_eq!(app.chats.drafts[&closed].text.text, "third\n\nnewer");
     }
+
+    #[test]
+    fn only_a_conversation_has_an_end_to_go_to() {
+        let app = demo::app();
+        let at = app.current.clone().unwrap();
+        let env = rune::Env::new(true, 1.0);
+        let mut rt = rune::Runtime::new(app, crate::views::root, (1240.0, 1500.0), env);
+        rt.frame(0.0);
+        rt.state.set_at_bottom(&at, false);
+        rt.invalidate();
+        rt.frame(0.02);
+        assert!(rt.find("jump").is_some());
+        rt.state.chats.open.get_mut(&at).unwrap().model = ChatModel::new("", 0);
+        rt.invalidate();
+        rt.frame(0.02);
+        assert!(rt.find("jump").is_none());
+    }
 }
