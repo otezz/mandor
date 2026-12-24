@@ -82,7 +82,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
     // A phone has no window to move, and its screen is small, also in a browser.
     let small = app.phone || (cfg!(target_arch = "wasm32") && ui.narrow);
     let title_bar = (!small).then(|| title_bar(&ui, cx.chrome_insets(), window_buttons(app, &ui)));
-    screen
+    let root = screen
         .children(title_bar)
         .children(lost.map(|why| {
             let others = app.computers.iter().next().is_some();
@@ -114,7 +114,11 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         .children(start::folders(app, &ui))
         .children(start::open_menu(app, &ui))
         .children(menus::text_menu(app, &ui))
-        .children(app.said().map(|said| toast(&ui, &said.words, said.error)))
+        .children(app.said().map(|said| toast(&ui, &said.words, said.error)));
+    match app.push() {
+        Some(_) => root.on_paste_content(App::paste_in_page),
+        None => root,
+    }
 }
 
 /// How many sessions want a look, where the sidebar doesn't say so.

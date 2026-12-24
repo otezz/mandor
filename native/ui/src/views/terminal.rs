@@ -39,7 +39,7 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> Vec<El> {
         .no_focus_ring()
         .on_layout_tx(move |a: &mut App, [_, _, w, h], _: &mut Tx| a.place_terminal(&place, w, h))
         .on_focus_change(|a: &mut App, focused, _| a.terminals.focused = focused)
-        .on_key(App::terminal_key)
+        .on_key(App::terminal_typed)
         .on_wheel(move |a: &mut App, w, _: &mut Tx| a.terminal_wheel(&wheel, w));
     let screen = match app.touch {
         true => fingers(screen, at),

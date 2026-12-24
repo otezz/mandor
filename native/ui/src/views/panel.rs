@@ -172,12 +172,10 @@ fn session(
     }
     let (onto, over) = (at.clone(), at.clone());
     panel
-        .on_drop_files(
-            move |a: &mut App, paths: &[std::path::PathBuf], tx: &mut Tx| {
-                a.focus_pane(&onto);
-                a.drop_files(paths, tx);
-            },
-        )
+        .on_drop_file_handles(move |a: &mut App, files, tx| {
+            a.focus_pane(&onto);
+            a.drop_files(files, tx);
+        })
         .on_drop_hover(move |a: &mut App, held, _| {
             if held {
                 a.dropping = Some(over.clone());

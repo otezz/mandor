@@ -141,7 +141,9 @@ impl App {
             Ok(push) => page.push = push,
             Err(e) => {
                 if page.push == Push::Unknown {
+                    // Only looked, which nobody asked for.
                     page.push = Push::Unsupported;
+                    return log::warn!("notifications: {e:#}");
                 }
                 self.say_trouble(format!("Notifications: {e:#}"));
             }

@@ -2,7 +2,7 @@
 
 use mandor_ui::app::{App, Shown};
 use mandor_ui::{demo, views};
-use rune::{Env, Runtime};
+use rune::{Env, Key, KeyEvent, Mods, Runtime, Tx};
 
 const URL: &str = "https://mandor.example/";
 
@@ -85,4 +85,22 @@ fn a_notification_opens_its_session() {
     assert_eq!(rt.state.shown, Shown::Session);
     rt.state.open_told("not-there");
     assert_eq!(rt.state.current, Some(demo::here("titles")));
+}
+
+#[test]
+fn a_browser_hands_over_what_is_pasted_by_itself() {
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::NONE
+    };
+    let key = |c| KeyEvent {
+        key: Key::Command(c),
+        mods: ctrl,
+    };
+    let mut app = demo::terminal();
+    assert!(app.terminal_typed(&key('v'), &mut Tx::default()));
+    app.in_page(URL.into(), false);
+    assert!(!app.terminal_typed(&key('v'), &mut Tx::default()));
+    assert!(app.terminal_key(&key('v'), &mut Tx::default()), "a button");
+    assert!(app.terminal_typed(&key('l'), &mut Tx::default()));
 }

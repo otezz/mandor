@@ -183,14 +183,18 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
         return vec![resume, setting_part(ui, claude)];
     }
     let tray = app.tray;
-    let mut own = vec![setting_row(
-        ui,
-        "Keep in the tray",
-        "Closing this window leaves it running, and it still rings. The tray icon or starting it again brings it back.",
-        switch(ui, "Keep in the tray", tray)
-            .key("set-tray")
-            .on_press(move |a: &mut App| a.keep_in_tray(!tray)),
-    )];
+    // A browser has no tray.
+    let keep = app.push().is_none().then(|| {
+        setting_row(
+            ui,
+            "Keep in the tray",
+            "Closing this window leaves it running, and it still rings. The tray icon or starting it again brings it back.",
+            switch(ui, "Keep in the tray", tray)
+                .key("set-tray")
+                .on_press(move |a: &mut App| a.keep_in_tray(!tray)),
+        )
+    });
+    let mut own: Vec<El> = keep.into_iter().collect();
     own.extend(page.at_login.map(|on| {
         setting_row(
             ui,

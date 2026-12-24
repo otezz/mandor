@@ -1,8 +1,9 @@
 //! What helps to write a message: pictures and files, and suggestions for commands.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use rune::{ClipboardContent, FileHandle, PhotoPickerOptions, Tx};
+use anyhow::{Result, bail};
+use rune::{ClipboardContent, FileHandle, PhotoPickerOptions, Tx, WebFile};
 
 use super::{App, Msg};
 use crate::chat::info::{Command, slash_word};
@@ -14,6 +15,9 @@ use crate::sessions::SessionRef;
 const MOST: usize = 8;
 /// How long after Ctrl+X a Ctrl+S still belongs to it, in seconds.
 const CHORD: f64 = 1.5;
+/// The largest file a page takes, in bytes: it holds it in memory.
+#[cfg(target_arch = "wasm32")]
+const LARGEST: usize = 100 << 20;
 
 /// Where the user is in the suggestions for what is typed.
 #[derive(Default)]
@@ -31,8 +35,36 @@ pub struct Added {
     pub failed: Vec<String>,
 }
 
-enum Source {
+/// A file to add: one of this computer, or one that a page was given.
+#[derive(Clone)]
+pub(super) enum Held {
     File(FileHandle),
+    Web(WebFile),
+}
+
+impl Held {
+    pub(super) fn all(content: &ClipboardContent) -> Vec<Self> {
+        let here = content.files().iter().map(FileHandle::from_path);
+        let web = content.web_files().iter().cloned().map(Held::Web);
+        here.map(Held::File).chain(web).collect()
+    }
+
+    pub(super) async fn ready(self) -> Result<FileHandle> {
+        match self {
+            Held::File(file) => Ok(file),
+            #[cfg(target_arch = "wasm32")]
+            Held::Web(file) => match file.read(LARGEST).await {
+                Some(bytes) => Ok(FileHandle::from_bytes(file.name(), bytes)),
+                None => bail!("{} is too large or can't be read", file.name()),
+            },
+            #[cfg(not(target_arch = "wasm32"))]
+            Held::Web(file) => bail!("only a page has {}", file.name()),
+        }
+    }
+}
+
+enum Source {
+    File(Held),
     Picture(std::sync::Arc<[u8]>),
     Photo(FileHandle),
 }
@@ -131,12 +163,13 @@ impl App {
 
     /// Pictures and files from the clipboard; text pastes as usual.
     pub fn paste(&mut self, content: &ClipboardContent) -> bool {
-        if !content.files().is_empty() {
-            self.add_files(content.files());
+        let files = Held::all(content);
+        // Some programs copy a picture of the text along with it, which a page gets as a file.
+        if !files.is_empty() && (!content.files().is_empty() || content.text().is_empty()) {
+            self.add_files(files);
             return true;
         }
         match content.image() {
-            // Some programs copy a picture of the text along with it.
             Some(picture) if content.text().is_empty() => {
                 self.add(vec![Source::Picture(picture.png().into())]);
                 true
@@ -145,13 +178,14 @@ impl App {
         }
     }
 
-    pub fn drop_files(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+    pub fn drop_files(&mut self, files: &[FileHandle], tx: &mut Tx) {
         self.dropping = None;
+        let files: Vec<_> = files.iter().cloned().map(Held::File).collect();
         if self.terminal().is_some() {
-            self.files_in_terminal(paths);
+            self.files_in_terminal(files);
             return self.focus_main(tx);
         }
-        self.add_files(paths);
+        self.add_files(files);
         self.focus_main(tx);
     }
 
@@ -163,7 +197,7 @@ impl App {
         // Android only gives files without a path.
         tx.pick_files(options, |a: &mut App, picked, tx| match picked {
             Ok(Some(files)) => {
-                a.add(files.into_iter().map(Source::File).collect());
+                a.add_files(files.into_iter().map(Held::File).collect());
                 a.focus_main(tx);
             }
             Ok(None) => {}
@@ -182,9 +216,8 @@ impl App {
         });
     }
 
-    fn add_files(&mut self, paths: &[PathBuf]) {
-        let files = paths.iter().map(FileHandle::from_path);
-        self.add(files.map(Source::File).collect());
+    fn add_files(&mut self, files: Vec<Held>) {
+        self.add(files.into_iter().map(Source::File).collect());
     }
 
     /// Makes these ready off the window's thread: `Msg::Added` brings them back.
@@ -204,7 +237,13 @@ impl App {
                         .await
                         .map_err(Into::into)
                         .and_then(|bytes| prepare(&bytes))),
-                    Source::File(file) => Err(file),
+                    Source::File(file) => match file.ready().await {
+                        Ok(file) => Err(file),
+                        Err(e) => {
+                            added.failed.push(format!("Can't add a file: {e:#}"));
+                            continue;
+                        }
+                    },
                 };
                 let file = match picture {
                     Ok(Ok(picture)) => {

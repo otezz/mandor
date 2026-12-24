@@ -212,8 +212,10 @@ fn a_dropped_file_goes_along_and_can_be_taken_off() {
     let mut rt = window(demo::app());
     let file = std::env::temp_dir().join("mandor ui test.txt");
     std::fs::write(&file, "x").unwrap();
-    rt.state
-        .drop_files(&[file.clone()], &mut rune::Tx::default());
+    rt.state.drop_files(
+        &[rune::FileHandle::from_path(&file)],
+        &mut rune::Tx::default(),
+    );
     for _ in 0..100 {
         std::thread::sleep(std::time::Duration::from_millis(10));
         rt.state.poll(0.0, &mut rune::Tx::default());

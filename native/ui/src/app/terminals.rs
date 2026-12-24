@@ -1,16 +1,16 @@
 //! Terminal sessions: their output, their size, and what is typed into them.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Result;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use rune::{ClipboardContent, Drag, FileHandle, Ime, KeyEvent, Phase, Tx, WheelEvent};
+use rune::{ClipboardContent, Drag, Ime, KeyEvent, Phase, Tx, WheelEvent};
 use serde_json::{Value, json};
 
 use super::chats::with_profile;
+use super::compose::Held;
 use super::{App, Msg};
 use crate::components::terminal::{cell_at, fit, lines};
 use crate::pictures::quote_paths;
@@ -359,31 +359,46 @@ impl App {
         true
     }
 
+    /// A key that is pressed while the terminal has the keyboard.
+    pub fn terminal_typed(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        // A browser hands over what is pasted by itself, and may refuse to be asked for it.
+        let pastes = keys::clipboard(ev) == Some(Clipboard::Paste);
+        !(pastes && self.page.is_some()) && self.terminal_key(ev, tx)
+    }
+
+    /// What a browser was told to paste while no text field has the keyboard.
+    pub fn paste_in_page(&mut self, content: &ClipboardContent, _: &mut Tx) {
+        if self.terminals.focused {
+            self.paste_in_terminal(content);
+        }
+    }
+
     fn paste_in_terminal(&mut self, content: &ClipboardContent) {
-        if !content.files().is_empty() {
-            return self.files_in_terminal(content.files());
+        let text = content.text();
+        let files = Held::all(content);
+        if !files.is_empty() && (!content.files().is_empty() || text.is_empty()) {
+            return self.files_in_terminal(files);
         }
         let Some(t) = self.terminal() else { return };
         let modes = t.emulator().modes();
-        let text = content.text();
         // An empty paste has claude look for a picture on the clipboard itself.
-        if text.is_empty() && !(content.image().is_some() && modes.bracketed_paste) {
+        let picture = content.image().is_some() && self.page.is_none();
+        if text.is_empty() && !(picture && modes.bracketed_paste) {
             return;
         }
         self.type_in(&keys::paste(text, modes));
     }
 
     /// Writes the files' paths, once they are where the session runs.
-    pub(super) fn files_in_terminal(&mut self, paths: &[PathBuf]) {
+    pub(super) fn files_in_terminal(&mut self, files: Vec<Held>) {
         let Some(at) = self.current.clone() else {
             return;
         };
-        let paths = paths.to_vec();
         self.link.work(async move |link, api| {
             let place = async || -> Result<Vec<String>> {
                 let mut placed = Vec::new();
-                for path in &paths {
-                    let file = FileHandle::from_path(path);
+                for file in files {
+                    let file = file.ready().await?;
                     placed.push(api.place_file(at.place.machine.as_ref(), &file).await?);
                 }
                 Ok(placed)
