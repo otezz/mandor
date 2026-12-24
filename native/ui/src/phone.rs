@@ -18,11 +18,13 @@ fn given() -> Option<Api> {
     Some(Api::new(url.ok()?, token.ok()?, false))
 }
 
-/// Made-up sessions instead of a Mandor, a few hundred entries long with `MANDOR_DEMO=long`.
+/// Made-up sessions instead of a Mandor, a few hundred entries long with `MANDOR_DEMO=long`, or
+/// in a terminal with `MANDOR_DEMO=terminal`.
 fn made_up() -> Option<App> {
     let demo = std::env::var("MANDOR_DEMO").ok();
     let mut app = match demo.filter(|_| cfg!(debug_assertions))?.as_str() {
         "long" => demo::long(100),
+        "terminal" => demo::terminal(),
         _ => demo::app(),
     };
     app.on_phone();

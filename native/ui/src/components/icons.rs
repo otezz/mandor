@@ -54,6 +54,10 @@ icons! {
     PLUG = r#"<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>"#;
     PICTURE = r#"<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m4 17 5-4 3.5 2.5L16 12l4.5 4"/>"#;
     DOWN = r#"<path d="M12 5v14M6 13l6 6 6-6"/>"#;
+    LEFT = r#"<path d="M19 12H5M11 6l-6 6 6 6"/>"#;
+    RIGHT = r#"<path d="M5 12h14M13 6l6 6-6 6"/>"#;
+    RETURN = r#"<path d="M19 5.5v5a3 3 0 0 1-3 3H5M9.5 9 5 13.5 9.5 18"/>"#;
+    KEYBOARD = r#"<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8"/>"#;
     CLIP = r#"<path d="m20 11.5-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L9.7 17.2a1.7 1.7 0 0 1-2.4-2.4L15 7"/>"#;
     FILE = r#"<path d="M13 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-9zM13 3.5v6h6"/>"#;
     FOLDER = r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#;

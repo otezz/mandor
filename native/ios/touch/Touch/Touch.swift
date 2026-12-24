@@ -53,6 +53,10 @@ final class Touch: XCTestCase {
             let xy = rest.split(separator: " ").compactMap { Double($0) }
             app.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: xy[0], dy: xy[1])).tap()
+        case "hold-at":
+            let xy = rest.split(separator: " ").compactMap { Double($0) }
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: xy[0], dy: xy[1])).press(forDuration: 0.8)
         case "type": app.typeText(rest)
         case "type-file": app.typeText(try String(contentsOfFile: rest, encoding: .utf8))
         case "up": app.swipeUp(velocity: .fast)
