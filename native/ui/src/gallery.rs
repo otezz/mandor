@@ -187,6 +187,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
             ui,
             "Icons",
             row()
+                .flex_wrap()
                 .gap(space::S3)
                 .children(ALL.iter().map(|i| icon(i, ui.c.text))),
         ))
