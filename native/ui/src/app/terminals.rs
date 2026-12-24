@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::Result;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use rune::{ClipboardContent, Drag, Ime, KeyEvent, Phase, Tx, WheelEvent};
+use rune::{ClipboardContent, Drag, FileHandle, Ime, KeyEvent, Phase, Tx, WheelEvent};
 use serde_json::{Value, json};
 
 use super::chats::with_profile;
@@ -372,7 +372,8 @@ impl App {
         };
         let paths = paths.to_vec();
         self.link.work(move |link, api| {
-            let place = |p: &PathBuf| api.place_file(at.place.machine.as_ref(), p);
+            let place =
+                |p: &PathBuf| api.place_file(at.place.machine.as_ref(), &FileHandle::from_path(p));
             let placed: Result<Vec<String>> = paths.iter().map(place).collect();
             let msg = match placed {
                 Ok(paths) => TerminalMsg::Paste(format!("{} ", quote_paths(&paths))),

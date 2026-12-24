@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
 use futures::{SinkExt as _, StreamExt as _};
+use rune::FileHandle;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
@@ -369,18 +370,14 @@ impl Api {
         }
     }
 
-    /// Where a file of this computer is for a session on `machine`: copied there first unless
+    /// Where a file of this device is for a session on `machine`: copied there first unless
     /// it is this computer. Blocking.
-    pub fn place_file(&self, machine: Option<&String>, path: &Path) -> Result<String> {
+    pub fn place_file(&self, machine: Option<&String>, file: &FileHandle) -> Result<String> {
         let (api, machine) = self.reach(machine.map(String::as_str));
-        let here = api.is_here();
-        if machine.is_none() && here {
-            return Ok(path.to_string_lossy().into_owned());
-        }
-        let path = if here {
-            path.to_string_lossy().into_owned()
-        } else {
-            api.upload(path)?
+        // What a phone's file picker gives has no path.
+        let path = match file.path().filter(|_| api.is_here()) {
+            Some(path) => path.to_string_lossy().into_owned(),
+            None => api.upload(file)?,
         };
         let Some(machine) = machine else {
             return Ok(path);
@@ -403,16 +400,15 @@ impl Api {
         })
     }
 
-    fn upload(&self, path: &Path) -> Result<String> {
+    fn upload(&self, file: &FileHandle) -> Result<String> {
         if self.inner.readonly {
             return Err(anyhow!("refused, read-only client"));
         }
-        let bytes = std::fs::read(path)?;
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let bytes = file.read_bytes()?;
         let (base, token) = self.access();
         let mut res = self
             .post(&format!("{base}/api/upload"), &token)
-            .query("name", name)
+            .query("name", file.name())
             .send(&bytes[..])
             .map_err(|e| no_answer(&base, "upload", &e))?;
         if barred(res.status().as_u16(), res.headers()) {
@@ -861,12 +857,27 @@ mod tests {
     #[test]
     fn a_file_stays_where_it_is_on_this_computer() {
         let api = |url: &str| Api::new(url.into(), String::new(), true);
-        let place = |url: &str| api(url).place_file(None, Path::new("/a/b.rs")).ok();
+        let place = |url: &str| {
+            api(url)
+                .place_file(None, &FileHandle::from_path("/a/b.rs"))
+                .ok()
+        };
         assert_eq!(place("http://127.0.0.1:7420"), Some("/a/b.rs".into()));
         assert_eq!(place("http://localhost"), Some("/a/b.rs".into()));
         // Refused: it would have to be copied.
         assert_eq!(place("http://localhost.example"), None);
         assert_eq!(place("https://mandor.example"), None);
+    }
+
+    #[test]
+    fn a_file_without_a_path_is_always_copied() {
+        let (base, asked) = answering(&["200 OK\r\nContent-Length: 0"]);
+        let file = FileHandle::from_bytes("a note.txt", "{own words}");
+        let api = Api::new(base, String::new(), false);
+        assert!(api.place_file(None, &file).is_err(), "no path came back");
+        let asked = asked.recv().unwrap();
+        assert!(asked.contains("/api/upload?name=a%20note.txt"), "{asked}");
+        assert!(asked.ends_with("{own words}"));
     }
 }
 

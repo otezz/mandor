@@ -1,6 +1,6 @@
 //! What helps to write a message: pictures and files, and suggestions for commands.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rune::{ClipboardContent, FileHandle, PhotoPickerOptions, Tx};
 
@@ -32,7 +32,7 @@ pub struct Added {
 }
 
 enum Source {
-    File(PathBuf),
+    File(FileHandle),
     Picture(std::sync::Arc<[u8]>),
     Photo(FileHandle),
 }
@@ -160,13 +160,14 @@ impl App {
             title: "Add to the message".into(),
             ..Default::default()
         };
-        tx.open_files(options, |a: &mut App, picked, tx| match picked {
-            Ok(Some(paths)) => {
-                a.add_files(&paths);
+        // Android only gives files without a path.
+        tx.pick_files(options, |a: &mut App, picked, tx| match picked {
+            Ok(Some(files)) => {
+                a.add(files.into_iter().map(Source::File).collect());
                 a.focus_main(tx);
             }
             Ok(None) => {}
-            Err(e) => log::warn!("{e}"),
+            Err(e) => a.say_trouble(format!("Can't add files: {e}")),
         });
     }
 
@@ -182,7 +183,8 @@ impl App {
     }
 
     fn add_files(&mut self, paths: &[PathBuf]) {
-        self.add(paths.iter().cloned().map(Source::File).collect());
+        let files = paths.iter().map(FileHandle::from_path);
+        self.add(files.map(Source::File).collect());
     }
 
     /// Makes these ready off the window's thread: `Msg::Added` brings them back.
@@ -200,9 +202,9 @@ impl App {
                         .read_bytes()
                         .map_err(Into::into)
                         .and_then(|bytes| prepare(&bytes))),
-                    Source::File(path) => Err(path),
+                    Source::File(file) => Err(file),
                 };
-                let path = match picture {
+                let file = match picture {
                     Ok(Ok(picture)) => {
                         added.images.push(picture);
                         continue;
@@ -211,10 +213,10 @@ impl App {
                         added.failed.push(format!("Can't add the picture: {e:#}"));
                         continue;
                     }
-                    Err(path) => path,
+                    Err(file) => file,
                 };
-                let picture = is_picture(&path)
-                    .then(|| std::fs::read(&path).ok())
+                let picture = is_picture(Path::new(file.name()))
+                    .then(|| file.read_bytes().ok())
                     .flatten()
                     .and_then(|bytes| prepare(&bytes).ok());
                 if let Some(picture) = picture {
@@ -222,14 +224,17 @@ impl App {
                     continue;
                 }
                 let there = match &api {
-                    Some(api) => api.place_file(at.place.machine.as_ref(), &path),
-                    None => Ok(path.to_string_lossy().into_owned()),
+                    Some(api) => api.place_file(at.place.machine.as_ref(), &file),
+                    None => Ok(match file.path() {
+                        Some(path) => path.to_string_lossy().into_owned(),
+                        None => file.name().to_owned(),
+                    }),
                 };
                 match there {
                     Ok(path) => added.files.push(path),
                     Err(e) => added
                         .failed
-                        .push(format!("Can't add {}: {e:#}", path.display())),
+                        .push(format!("Can't add {}: {e:#}", file.name())),
                 }
             }
             link.post(Msg::Added(at, added));

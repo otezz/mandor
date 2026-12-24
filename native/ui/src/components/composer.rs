@@ -416,6 +416,11 @@ pub fn attachment(ui: &Ui, preview: El, remove: El) -> El {
 /// A file that goes along, by its name; `path` in full as its tooltip.
 pub fn file_chip(ui: &Ui, path: &str, remove: El) -> El {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    // Mandor puts 16 random digits before the name of a file that is copied to it.
+    let name = match name.split_once('-') {
+        Some((n, own)) if n.len() == 16 && n.chars().all(|c| c.is_ascii_hexdigit()) => own,
+        _ => name,
+    };
     row()
         .h(28.0)
         .max_w(240.0)
