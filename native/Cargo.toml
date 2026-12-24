@@ -18,5 +18,12 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# Whole debug information makes each test program over 1 GB, written again by every test run.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 strip = true
