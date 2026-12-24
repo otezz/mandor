@@ -13,7 +13,7 @@ pub(crate) use chat::hits;
 
 use rune::{Cx, Drag, El, Phase, SwipeEdge, Tx};
 
-use crate::app::{App, Confirm, Dialog, Menu};
+use crate::app::{App, Confirm, Dialog, Menu, UNREACHABLE};
 use crate::components::icons::{CLOSE, PANEL, PEN};
 use crate::components::{
     attention_bell, banner, icon_button, keyboard, link_button, mini_button, panes, screen,
@@ -69,7 +69,10 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         (!app.phone).then(|| title_bar(&ui, cx.chrome_insets(), window_buttons(app, &ui)));
     screen
         .children(title_bar)
-        .children(lost.map(|_| banner(&ui, LOST)))
+        .children(lost.map(|why| {
+            let words = if why == UNREACHABLE { LOST } else { why };
+            banner(&ui, words)
+        }))
         .child(panes(sidebar.into_iter().chain(panel)))
         .children(chat::suggestions(app, &ui))
         .children(chat::open_menu(app, &ui))

@@ -34,7 +34,7 @@ use rune::edit::TextEdit;
 use rune::{Cx, El, ImageCache, PopupMenuRequest, Tx, Waker};
 use serde_json::{Value, json};
 
-use crate::api::{Api, Event};
+use crate::api::{Api, Barred, Event};
 use crate::find::Find;
 use crate::sessions::{
     Edge, Filter, GroupRow, Item, ListView, Machine, Place, ProfileList, Section, SessionRef, find,
@@ -82,15 +82,22 @@ pub struct Said {
     until: Option<f64>,
 }
 
-const UNREACHABLE: &str = "Can't reach Mandor";
+pub(crate) const UNREACHABLE: &str = "Can't reach Mandor";
+
+fn lost_words(why: &anyhow::Error) -> String {
+    match why.is::<Barred>() {
+        true => Barred.to_string(),
+        false => UNREACHABLE.into(),
+    }
+}
 
 pub enum Msg {
     /// The Mandor to talk to, or `None` to ask for it. Also why it can't be kept, if so.
-    Access(Option<(String, String)>, Option<String>),
+    Access(Option<connect::Access>, Option<String>),
     NoAccess(anyhow::Error),
     Connected,
-    /// Mandor can't be reached; tried again and again.
-    Lost,
+    /// Mandor can't be reached, for this reason; tried again and again.
+    Lost(String),
     Server(Event),
     /// The lists of one computer, `None` for this one.
     Lists(Option<String>, Result<Vec<ProfileList>>),
@@ -390,7 +397,7 @@ impl App {
         api.start_events(
             move |ev| events.post(Msg::Server(ev)),
             move || connects.post(Msg::Connected),
-            move || losses.post(Msg::Lost),
+            move |why| losses.post(Msg::Lost(lost_words(why))),
         );
         self.load(None);
         self.load_store();
@@ -503,7 +510,11 @@ impl App {
                 self.look_for_programs();
                 false
             }
-            Msg::Lost => self.trouble.replace(UNREACHABLE.into()).is_none(),
+            Msg::Lost(why) => {
+                let new = self.trouble.as_ref() != Some(&why);
+                self.trouble = Some(why);
+                new
+            }
             Msg::Server(ev) => self.on_event(None, &ev.name, &ev.payload),
             Msg::Lists(machine, result) => {
                 if self.loading.remove(&machine) == Some(true) {
@@ -527,7 +538,7 @@ impl App {
                     }
                     Err(e) if machine.is_none() => {
                         log::warn!("{e:#}");
-                        self.trouble = Some(UNREACHABLE.into());
+                        self.trouble = Some(lost_words(&e));
                     }
                     Err(e) => log::warn!("{e:#}"),
                 }

@@ -25,6 +25,35 @@ pub fn page(ui: &Ui, page: &Connecting) -> El {
         App::typed_token,
         |a: &mut App, _: &mut Tx| a.connect(),
     );
+    let guarded = check_row(
+        ui,
+        "Behind Cloudflare Access",
+        "It then needs a service token",
+        page.guarded,
+    )
+    .key("connect-guarded")
+    .on_press(App::toggle_guarded);
+    let service = page.guarded.then(|| {
+        let id = text_field(
+            ui,
+            "connect-service-id",
+            "Client ID",
+            "Ends in .access",
+            &page.service_id,
+            App::typed_service_id,
+            |a: &mut App, _: &mut Tx| a.connect(),
+        );
+        let secret = secret_field(
+            ui,
+            "connect-service-secret",
+            "Client secret",
+            "From the service token",
+            &page.service_secret,
+            App::typed_service_secret,
+            |a: &mut App, _: &mut Tx| a.connect(),
+        );
+        [id, secret]
+    });
     let trouble = (!page.trouble.is_empty()).then(|| event_line(ui, &page.trouble, true));
     let label = if page.busy { "Connecting" } else { "Connect" };
     let go = button(ui, label, true)
@@ -35,12 +64,15 @@ pub fn page(ui: &Ui, page: &Connecting) -> El {
             .key("connect-cancel")
             .on_press(App::keep_access)
     });
-    let words = "Remote access has to be on in Mandor. The token stays in this phone's keychain.";
+    let words =
+        "Remote access has to be on in Mandor. What you enter stays in this phone's keychain.";
     let fields = [dialog_text(ui, words), url, token].into_iter();
     main_panel(ui, false).child(form_page(
         ui,
         "Connect to Mandor",
         fields
+            .chain([guarded])
+            .chain(service.into_iter().flatten())
             .chain(trouble)
             .chain([ask_actions().children(cancel).child(go)]),
     ))

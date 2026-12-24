@@ -3,10 +3,11 @@
 use anyhow::{Result, anyhow, bail};
 use rune::credentials::Credentials;
 use rune::edit::TextEdit;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{App, Msg};
-use crate::api::{Api, Refused};
+use crate::api::{Api, Barred, Refused, ServiceToken};
 
 /// What the credential store knows it by.
 const SERVICE: &str = "com.otezz.mandor-native";
@@ -16,14 +17,88 @@ const SERVICE: &str = "com.otezz.mandor-native";
 pub struct Connecting {
     pub url: TextEdit,
     pub token: TextEdit,
+    /// Cloudflare Access is in front of it, and wants a service token.
+    pub guarded: bool,
+    pub service_id: TextEdit,
+    pub service_secret: TextEdit,
     pub trouble: String,
     pub busy: bool,
     /// There is a Mandor already, to go back to.
     pub changing: bool,
 }
 
-/// The address and the token.
-type Access = (String, String);
+/// What it takes to reach a Mandor.
+pub struct Access {
+    url: String,
+    token: String,
+    service: Option<ServiceToken>,
+}
+
+/// The token and the service token as one secret.
+#[derive(Serialize, Deserialize)]
+struct Both {
+    token: String,
+    service_id: String,
+    service_secret: String,
+}
+
+impl Access {
+    /// Without a service token the secret is the token alone.
+    fn secret(&self) -> Vec<u8> {
+        let Some(service) = &self.service else {
+            return self.token.clone().into_bytes();
+        };
+        let both = Both {
+            token: self.token.clone(),
+            service_id: service.id.clone(),
+            service_secret: service.secret.clone(),
+        };
+        serde_json::to_vec(&both).unwrap_or_default()
+    }
+
+    fn from_secret(url: String, secret: &[u8]) -> Option<Self> {
+        if let Ok(both) = serde_json::from_slice::<Both>(secret) {
+            let service = Some(ServiceToken {
+                id: both.service_id,
+                secret: both.service_secret,
+            });
+            let token = both.token;
+            return Some(Self {
+                url,
+                token,
+                service,
+            });
+        }
+        let token = String::from_utf8(secret.to_vec()).ok()?;
+        Some(Self {
+            url,
+            token,
+            service: None,
+        })
+    }
+
+    fn api(self) -> Api {
+        Api::new(self.url, self.token, false).with_service_token(self.service)
+    }
+}
+
+/// What is written, also when it was copied with the name of its header before it.
+fn service_token(id: &str, secret: &str) -> Result<ServiceToken> {
+    let word = |typed: &str| -> Result<String> {
+        let word = typed.rsplit(':').next().unwrap_or_default().trim();
+        if word.is_empty() {
+            bail!("Cloudflare Access needs both the client ID and the client secret.");
+        }
+        if !word.chars().all(|c| c.is_ascii_graphic()) {
+            bail!("That is no service token of Cloudflare Access.");
+        }
+        Ok(word.to_owned())
+    };
+    Ok(ServiceToken {
+        id: word(id)?,
+        secret: word(secret)?,
+    })
+}
 
 /// A host that is reached without leaving a network of the user's own.
 fn is_private(host: &str) -> bool {
@@ -70,8 +145,7 @@ fn address(typed: &str) -> Result<String> {
 
 fn kept() -> Option<Access> {
     let kept = Credentials::system().read(SERVICE).ok()??;
-    let token = String::from_utf8(kept.secret().to_vec()).ok()?;
-    Some((kept.account().to_owned(), token))
+    Access::from_secret(kept.account().to_owned(), kept.secret())
 }
 
 impl App {
@@ -93,10 +167,10 @@ impl App {
 
     pub(super) fn take_access(&mut self, access: Option<Access>, unkept: Option<String>) -> bool {
         match access {
-            Some((url, token)) => {
+            Some(access) => {
                 self.keep_drafts();
                 self.start_over();
-                self.link.api = Some(Api::new(url, token, false));
+                self.link.api = Some(access.api());
                 self.listen();
                 if let Some(why) = unkept {
                     self.say_trouble(why);
@@ -138,8 +212,11 @@ impl App {
 
     /// Asks for another Mandor, or another token of this one.
     pub fn change_access(&mut self) {
+        let service = self.link.api.as_ref().and_then(Api::service_token);
         self.connecting = Some(Connecting {
             url: TextEdit::new(self.address().unwrap_or_default()),
+            guarded: service.is_some(),
+            service_id: TextEdit::new(service.map_or("", |s| &s.id)),
             changing: true,
             ..Connecting::default()
         });
@@ -175,13 +252,35 @@ impl App {
         &mut self.connecting.get_or_insert_default().token
     }
 
+    pub fn typed_service_id(&mut self) -> &mut TextEdit {
+        &mut self.connecting.get_or_insert_default().service_id
+    }
+
+    pub fn typed_service_secret(&mut self) -> &mut TextEdit {
+        &mut self.connecting.get_or_insert_default().service_secret
+    }
+
+    pub fn toggle_guarded(&mut self) {
+        let page = self.connecting.get_or_insert_default();
+        page.guarded = !page.guarded;
+    }
+
     /// Tries what is written, and keeps it when it works.
     pub fn connect(&mut self) {
         let Some(page) = self.connecting.as_mut().filter(|p| !p.busy) else {
             return;
         };
-        let url = match address(&page.url.text) {
-            Ok(url) => url,
+        let service = || {
+            let (id, secret) = (&page.service_id.text, &page.service_secret.text);
+            page.guarded.then(|| service_token(id, secret)).transpose()
+        };
+        let found = address(&page.url.text).and_then(|url| Ok((url, service()?)));
+        let (url, service) = match found {
+            Ok((url, Some(_))) if !url.starts_with("https:") => {
+                page.trouble = "Cloudflare Access needs an address with https.".into();
+                return;
+            }
+            Ok(found) => found,
             Err(e) => {
                 page.trouble = e.to_string();
                 return;
@@ -192,17 +291,23 @@ impl App {
         let token = page.token.text.trim().to_owned();
         let link = self.link.clone();
         std::thread::spawn(move || {
-            let api = Api::new(url.clone(), token.clone(), false);
+            let api =
+                Api::new(url.clone(), token.clone(), false).with_service_token(service.clone());
             if let Err(e) = api.invoke("app_info", json!({})) {
                 link.post(Msg::NoAccess(e));
                 return;
             }
-            let kept = Credentials::system().write(SERVICE, &url, token.as_bytes());
+            let access = Access {
+                url,
+                token,
+                service,
+            };
+            let kept = Credentials::system().write(SERVICE, &access.url, &access.secret());
             let unkept = kept.err().map(|e| {
                 log::warn!("{e}");
                 "This phone can't keep the token, so it asks again next time.".to_owned()
             });
-            link.post(Msg::Access(Some((url, token)), unkept));
+            link.post(Msg::Access(Some(access), unkept));
         });
     }
 
@@ -213,6 +318,13 @@ impl App {
         // It shows as dots, so nobody could correct it.
         if why.is::<Refused>() {
             page.token.clear();
+        }
+        if why.is::<Barred>() {
+            if page.guarded {
+                page.trouble = "Cloudflare Access doesn't accept this service token.".into();
+            }
+            page.guarded = true;
+            page.service_secret.clear();
         }
         true
     }
@@ -233,6 +345,45 @@ mod tests {
         };
         assert_eq!(after(&mut app, Refused.into()), "");
         assert_eq!(after(&mut app, anyhow!("no route")), "typed");
+    }
+
+    #[test]
+    fn cloudflare_access_makes_it_ask_for_a_service_token() {
+        let mut app = App::new(None);
+        app.change_access();
+        app.no_access(&Barred.into());
+        let page = app.connecting.as_mut().unwrap();
+        assert!(page.guarded && page.trouble.contains("service token"));
+        page.url = TextEdit::new("https://mandor.example.com");
+        page.service_id = TextEdit::new("CF-Access-Client-Id: a.access");
+        app.connect();
+        let page = app.connecting.as_mut().unwrap();
+        assert!(!page.busy && page.trouble.contains("both"));
+        page.service_secret = TextEdit::new("s");
+        page.url = TextEdit::new("http://desk:7420");
+        app.connect();
+        let page = app.connecting.as_ref().unwrap();
+        assert!(!page.busy && page.trouble.contains("https"));
+        app.no_access(&Barred.into());
+        let page = app.connecting.as_ref().unwrap();
+        assert!(page.trouble.contains("accept") && page.service_secret.text.is_empty());
+        let found = service_token("CF-Access-Client-Id: a.access", " s ").unwrap();
+        assert_eq!((&*found.id, &*found.secret), ("a.access", "s"));
+        assert!(service_token("a b", "s").is_err());
+    }
+
+    #[test]
+    fn a_token_kept_before_there_were_service_tokens_still_works() {
+        let old = Access::from_secret("https://a".into(), b"own").unwrap();
+        assert!(old.token == "own" && old.service.is_none());
+        assert_eq!(old.secret(), b"own");
+        let service = service_token("a.access", "s").unwrap();
+        let new = Access {
+            service: Some(service.clone()),
+            ..old
+        };
+        let back = Access::from_secret("https://a".into(), &new.secret()).unwrap();
+        assert!(back.token == "own" && back.service == Some(service));
     }
 
     #[test]

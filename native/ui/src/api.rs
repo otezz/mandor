@@ -11,7 +11,11 @@ use futures::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
-use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
+use tokio_tungstenite::tungstenite::{
+    self, Message,
+    client::IntoClientRequest,
+    http::{HeaderMap, HeaderValue},
+};
 
 #[derive(Clone)]
 pub struct Api {
@@ -25,6 +29,7 @@ struct Inner {
     access: std::sync::RwLock<Access>,
     /// Looks up the access again, as it can change while Mandor is away.
     look_up: Option<Box<dyn Fn() -> Option<Access> + Send + Sync>>,
+    service_token: Option<ServiceToken>,
     client_id: String,
     readonly: bool,
     agent: ureq::Agent,
@@ -77,6 +82,44 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
+/// Cloudflare Access is in front of Mandor and didn't let the request through.
+#[derive(Debug)]
+pub struct Barred;
+
+impl std::fmt::Display for Barred {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "Cloudflare Access doesn't let this through. It needs a service token that it accepts.",
+        )
+    }
+}
+
+impl std::error::Error for Barred {}
+
+/// What Cloudflare Access lets a program through with, instead of somebody signing in.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ServiceToken {
+    pub id: String,
+    pub secret: String,
+}
+
+/// Whether Cloudflare Access answered instead of Mandor: it sends a browser to its sign-in page,
+/// and says no to a wrong service token.
+fn barred(status: u16, headers: &HeaderMap) -> bool {
+    let sign_in = || {
+        let to = headers.get("location")?.to_str().ok()?.split_once("://")?.1;
+        let host = to.split(['/', '?', '#', ':']).next()?.to_lowercase();
+        Some(host == "cloudflareaccess.com" || host.ends_with(".cloudflareaccess.com"))
+    };
+    let own = |names: &[&str]| names.iter().any(|name| headers.contains_key(*name));
+    match status {
+        300..=399 => sign_in().unwrap_or(false),
+        401 => own(&["cf-access-aud", "cf-access-domain"]),
+        403 => own(&["cf-access-aud", "cf-access-domain", "cf-ray"]),
+        _ => false,
+    }
+}
+
 /// In words for the user; the log has the rest.
 fn no_answer(base: &str, command: &str, e: &ureq::Error) -> anyhow::Error {
     log::warn!("{command}: {e}");
@@ -100,6 +143,8 @@ impl Api {
         let (input, input_rx) = mpsc::unbounded_channel();
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            // Mandor sends nobody elsewhere; a sign-in page would pass for its answer.
+            .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(30)))
             .build()
             .into();
@@ -107,6 +152,7 @@ impl Api {
             inner: Arc::new(Inner {
                 access: std::sync::RwLock::new((base.trim_end_matches('/').to_owned(), token)),
                 look_up: None,
+                service_token: None,
                 client_id: format!("mandor-native-{}", uuid::Uuid::new_v4()),
                 readonly,
                 agent,
@@ -127,6 +173,34 @@ impl Api {
             inner.look_up = Some(Box::new(look_up));
         }
         self
+    }
+
+    /// Sends this along for Cloudflare Access. Only before it is cloned.
+    pub fn with_service_token(mut self, token: Option<ServiceToken>) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.service_token = token;
+        }
+        self
+    }
+
+    pub fn service_token(&self) -> Option<&ServiceToken> {
+        self.inner.service_token.as_ref()
+    }
+
+    /// What every request says of who asks.
+    fn credentials(&self, token: &str) -> Vec<(&'static str, String)> {
+        let mut all = vec![("Authorization", format!("Bearer {token}"))];
+        if let Some(t) = &self.inner.service_token {
+            all.push(("CF-Access-Client-Id", t.id.clone()));
+            all.push(("CF-Access-Client-Secret", t.secret.clone()));
+        }
+        all
+    }
+
+    fn post(&self, url: &str, token: &str) -> ureq::RequestBuilder<ureq::typestate::WithBody> {
+        let post = self.inner.agent.post(url);
+        let all = self.credentials(token).into_iter();
+        all.fold(post, |post, (name, value)| post.header(name, value))
     }
 
     fn access(&self) -> Access {
@@ -180,13 +254,13 @@ impl Api {
         let (base, token) = self.access();
         let url = format!("{base}/api/invoke/{command}");
         let mut res = self
-            .inner
-            .agent
-            .post(&url)
-            .header("Authorization", &format!("Bearer {token}"))
+            .post(&url, &token)
             .send_json(&args)
             .map_err(|e| no_answer(&base, command, &e))?;
         let status = res.status().as_u16();
+        if barred(status, res.headers()) {
+            return Err(Barred.into());
+        }
         let body: Value = res.body_mut().read_json().unwrap_or(Value::Null);
         if status == 200 {
             Ok(body)
@@ -254,13 +328,13 @@ impl Api {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let (base, token) = self.access();
         let mut res = self
-            .inner
-            .agent
-            .post(format!("{base}/api/upload"))
+            .post(&format!("{base}/api/upload"), &token)
             .query("name", name)
-            .header("Authorization", &format!("Bearer {token}"))
             .send(&bytes[..])
             .map_err(|e| no_answer(&base, "upload", &e))?;
+        if barred(res.status().as_u16(), res.headers()) {
+            return Err(Barred.into());
+        }
         let body: Value = res.body_mut().read_json().unwrap_or(Value::Null);
         match body["path"].as_str() {
             Some(path) => Ok(path.to_owned()),
@@ -311,7 +385,7 @@ impl Api {
         &self,
         on_event: impl Fn(Event) + Send + 'static,
         on_connect: impl Fn() + Send + 'static,
-        on_lost: impl Fn() + Send + 'static,
+        on_lost: impl Fn(&anyhow::Error) + Send + 'static,
     ) {
         let api = self.clone();
         let mut input_rx = self
@@ -346,7 +420,7 @@ impl Api {
                             }
                             Err(e) => {
                                 log::warn!("can't connect: {e:#}");
-                                on_lost();
+                                on_lost(&e);
                                 api.look_again();
                             }
                         }
@@ -370,13 +444,18 @@ impl Api {
             self.inner.client_id
         );
         let mut req = url.into_client_request()?;
-        req.headers_mut().insert(
-            "Authorization",
-            HeaderValue::from_str(&format!("Bearer {token}"))?,
-        );
+        for (name, value) in self.credentials(&token) {
+            req.headers_mut()
+                .insert(name, HeaderValue::from_str(&value)?);
+        }
         let connecting = tokio_tungstenite::connect_async(req);
-        let (ws, _) = tokio::time::timeout(PATIENCE, connecting).await??;
-        Ok(ws)
+        match tokio::time::timeout(PATIENCE, connecting).await? {
+            Ok((ws, _)) => Ok(ws),
+            Err(tungstenite::Error::Http(res)) if barred(res.status().as_u16(), res.headers()) => {
+                Err(Barred.into())
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 }
 
@@ -432,8 +511,6 @@ async fn run_socket(
 
 #[cfg(test)]
 mod tests {
-    use tokio_tungstenite::tungstenite;
-
     use super::*;
 
     #[test]
@@ -446,7 +523,7 @@ mod tests {
         api.start_events(
             |_| {},
             move || connected.send("connected").unwrap_or(()),
-            move || lost.send("lost").unwrap_or(()),
+            move |_| lost.send("lost").unwrap_or(()),
         );
         let next = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
         let socket = tungstenite::accept(server.accept().unwrap().0).unwrap();
@@ -484,6 +561,84 @@ mod tests {
         assert_eq!(told(), format!("Can't reach Mandor at {base}."));
     }
 
+    /// Answers each request with the next of `answers`, and tells what was asked.
+    fn answering(answers: &'static [&str]) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{Read as _, Write as _};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for answer in answers {
+                let mut socket = server.accept().unwrap().0;
+                let mut asked = Vec::new();
+                let whole = |asked: &[u8]| {
+                    let get = asked.starts_with(b"GET") && asked.ends_with(b"\r\n\r\n");
+                    get || asked.ends_with(b"{}")
+                };
+                while !whole(&asked) {
+                    let mut part = [0; 4096];
+                    let n = socket.read(&mut part).unwrap();
+                    asked.extend_from_slice(&part[..n]);
+                }
+                let asked = String::from_utf8(asked).unwrap().to_lowercase();
+                tx.send(asked).unwrap();
+                write!(socket, "HTTP/1.1 {answer}\r\nConnection: close\r\n\r\n").unwrap();
+            }
+        });
+        (base, rx)
+    }
+
+    #[test]
+    fn a_service_token_goes_with_every_request() {
+        let (base, asked) = answering(&["200 OK\r\nContent-Length: 0", "500 Oops"]);
+        let service = ServiceToken {
+            id: "id.access".into(),
+            secret: "secret".into(),
+        };
+        let api = Api::new(base, "own".into(), false).with_service_token(Some(service));
+        api.invoke("app_info", json!({})).unwrap();
+        api.start_events(|_| {}, || {}, |_| {});
+        for _ in 0..2 {
+            let asked = asked.recv_timeout(Duration::from_secs(10)).unwrap();
+            for header in [
+                "authorization: bearer own",
+                "cf-access-client-id: id.access",
+                "cf-access-client-secret: secret",
+            ] {
+                assert!(asked.contains(header), "{header}");
+            }
+        }
+        api.close();
+    }
+
+    #[test]
+    fn cloudflare_access_does_not_pass_for_mandor() {
+        let sign_in = "302 Found\r\nLocation: https://team.cloudflareaccess.com/cdn-cgi/access/login/x\r\nContent-Length: 0";
+        let (base, _asked) = answering(Box::leak(Box::new([
+            sign_in,
+            "403 Forbidden\r\ncf-ray: 1\r\nContent-Length: 0",
+            "401 Unauthorized\r\ncf-access-aud: a\r\nContent-Length: 0",
+            "401 Unauthorized\r\nContent-Length: 0",
+            "302 Found\r\nLocation: https://cloudflareaccess.com.example/\r\nContent-Length: 0",
+            sign_in,
+        ])));
+        let api = Api::new(base, "t".into(), false);
+        let why = || api.invoke("app_info", json!({})).unwrap_err();
+        for _ in 0..3 {
+            assert!(why().is::<Barred>());
+        }
+        assert!(why().is::<Refused>());
+        assert!(!why().is::<Barred>());
+        let (tx, rx) = std::sync::mpsc::channel();
+        api.start_events(
+            |_| {},
+            || {},
+            move |e| tx.send(e.is::<Barred>()).unwrap_or(()),
+        );
+        assert!(rx.recv_timeout(Duration::from_secs(10)).unwrap());
+        api.close();
+    }
+
     #[test]
     fn a_connection_that_ended_unnoticed_is_found_when_checked_and_closing_ends_it() {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -492,7 +647,7 @@ mod tests {
             "t".into(),
             true,
         );
-        api.start_events(|_| {}, || {}, || {});
+        api.start_events(|_| {}, || {}, |_| {});
         // Never read from again, so it answers nothing.
         let _silent = tungstenite::accept(server.accept().unwrap().0).unwrap();
         let began = std::time::Instant::now();
@@ -517,7 +672,7 @@ mod tests {
         let api = Api::new(old, "t".into(), true)
             .following(move || Some((found.clone(), "other".into())));
         let (tx, rx) = std::sync::mpsc::channel();
-        api.start_events(|_| {}, move || tx.send(()).unwrap_or(()), || {});
+        api.start_events(|_| {}, move || tx.send(()).unwrap_or(()), |_| {});
         let _socket = tungstenite::accept(server.accept().unwrap().0).unwrap();
         rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert_eq!(api.access(), (new, "other".into()));
