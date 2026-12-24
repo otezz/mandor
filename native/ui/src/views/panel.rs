@@ -63,17 +63,24 @@ fn names(app: &App, ui: &Ui, section: &Section, s: &Session, current: bool) -> [
         id: s.id.clone(),
     };
     let path = short_path(app.folder_of(&at));
-    let line = path_line(ui, &path, app.branch_of(&at));
-    let line = match current {
-        true => path_button(ui, line, "Open or copy the folder")
-            .key(PATH)
-            .on_press(move |a: &mut App| a.open_programs(&at, From::Key(PATH))),
-        false => line,
+    let path = match path.rsplit_once('/') {
+        Some((_, own)) if ui.narrow && !own.is_empty() => own,
+        _ => &path,
     };
-    [
-        tile(ui, tile_for(s, &section.list)),
-        title_with(title(ui, group, s.title()), line),
-    ]
+    let line = path_line(ui, path, app.branch_of(&at));
+    let title = title(ui, group, s.title());
+    let opens = |what: El, label: &str| {
+        path_button(ui, what, label)
+            .key(PATH)
+            .on_press(move |a: &mut App| a.open_programs(&at, From::Key(PATH)))
+    };
+    const LABEL: &str = "Open or copy the folder";
+    let names = match (current, ui.narrow) {
+        (true, true) => opens(title_with(title, line), &format!("{}. {LABEL}", s.title())),
+        (true, false) => title_with(title, opens(line, LABEL)),
+        (false, _) => title_with(title, line),
+    };
+    [tile(ui, tile_for(s, &section.list)), names]
 }
 
 fn menu(ui: &Ui, at: &SessionRef) -> El {

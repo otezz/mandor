@@ -246,7 +246,11 @@ pub fn path_line(ui: &Ui, path: &str, branch: &str) -> El {
             .gap(space::S1)
             .center_y()
             .child(small_icon(i, ui.c.faint))
-            .child(words.min_w(0.0).shrink().truncate())
+            .child(if ui.narrow {
+                words.min_w(0.0).shrink().truncate_middle()
+            } else {
+                words.min_w(0.0).shrink().truncate()
+            })
     };
     let branch = (!branch.is_empty()).then(|| part(&BRANCH, branch));
     row()
@@ -258,8 +262,13 @@ pub fn path_line(ui: &Ui, path: &str, branch: &str) -> El {
         .children(branch)
 }
 
-/// Makes a `path_line` something to press.
+/// Makes a `path_line` something to press, or with a finger all of the `title_with` it is in.
 pub fn path_button(ui: &Ui, line: El, label: &str) -> El {
+    let line = if ui.narrow {
+        line.h(44.0).justify_center()
+    } else {
+        line
+    };
     line.px(space::S1)
         .ml(-space::S1)
         .radius(radius::SMALL)
