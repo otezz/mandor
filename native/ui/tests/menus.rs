@@ -327,3 +327,24 @@ fn a_mandor_that_is_gone_can_be_started_from_here() {
     assert!(!has(&lost(true, true), "start-mandor"), "it is on its way");
     assert!(!has(&lost(false, false), "start-mandor"), "it is elsewhere");
 }
+
+#[test]
+fn the_folder_is_easy_to_press_with_a_finger() {
+    for (width, least, most) in [(402.0, 44.0, 56.0), (1240.0, 10.0, 30.0)] {
+        let mut app = demo::app();
+        app.open(demo::here("stream"));
+        let env = Env::new(true, 1.0);
+        let mut rt = Runtime::new(app, views::root, (width, 874.0), env);
+        rt.frame(0.0);
+        rt.frame(0.02);
+        let elements = rt.elements();
+        let path = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("session-path"));
+        let [_, _, _, h] = path.unwrap().rect;
+        assert!((least..=most).contains(&h), "{h} at {width}");
+        rt.click("session-path");
+        rt.frame(0.02);
+        assert!(rt.state.context.is_some());
+    }
+}
