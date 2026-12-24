@@ -115,9 +115,11 @@ impl App {
         };
         c.servers.begin(server);
         let server = server.to_owned();
-        self.link.work(move |link, api| {
+        self.link.work(async move |link, api| {
             let args = json!({ "id": at.id, "request": request });
-            let sent = api.invoke_on(at.place.machine.as_ref(), "chat_control", args);
+            let sent = api
+                .invoke_on(at.place.machine.as_ref(), "chat_control", args)
+                .await;
             let sent = sent.map(|id| id.as_str().unwrap_or_default().to_owned());
             link.chat(&at, ChatMsg::ServerCall(server, sent));
         });

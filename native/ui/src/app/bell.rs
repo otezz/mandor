@@ -48,11 +48,13 @@ fn play(file: &Path) -> Result<()> {
 }
 
 /// Puts the sound in `folder`, as the players take files.
-fn fetch(api: &Api, chosen: &str, folder: &Path) -> Result<PathBuf> {
+async fn fetch(api: &Api, chosen: &str, folder: &Path) -> Result<PathBuf> {
     let (bytes, kind) = match chosen {
         "" => (OWN.to_vec(), "mp3"),
         path => {
-            let data = api.invoke("read_audio_data", json!({ "path": path }))?;
+            let data = api
+                .invoke("read_audio_data", json!({ "path": path }))
+                .await?;
             let data = data.as_str().context("no sound came back")?;
             let kind = Path::new(path).extension().and_then(|e| e.to_str());
             let known = SOUNDS.iter().find(|s| Some(**s) == kind);
@@ -100,15 +102,18 @@ impl App {
         let Some(folder) = self.own_folder() else {
             return;
         };
-        self.link.work(move |link, api| {
-            let silent = || {
-                let info = api.invoke("app_info", json!({})).unwrap_or_default();
+        self.link.work(async move |link, api| {
+            let silent = async || {
+                let info = api.invoke("app_info", json!({})).await.unwrap_or_default();
                 info["window"] == false
             };
-            if !anyway && !silent() {
+            if !anyway && !silent().await {
                 return;
             }
-            if let Err(e) = fetch(api, &chosen, &folder).and_then(|file| play(&file)) {
+            if let Err(e) = fetch(api, &chosen, &folder)
+                .await
+                .and_then(|file| play(&file))
+            {
                 log::warn!("{e:#}");
                 if anyway {
                     link.post(Msg::Trouble(format!("{e:#}")));

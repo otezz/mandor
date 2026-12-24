@@ -28,10 +28,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use anyhow::Result;
 use rune::edit::TextEdit;
+use rune::time::{SystemTime, UNIX_EPOCH};
 use rune::{Cx, El, ImageCache, PopupMenuRequest, Tx, Waker};
 use serde_json::{Value, json};
 
@@ -162,8 +163,8 @@ impl Link {
     ) {
         let Some(api) = self.api.clone() else { return };
         let link = self.clone();
-        std::thread::spawn(move || {
-            if let Some(msg) = then(api.invoke(command, args)) {
+        crate::task::run(async move || {
+            if let Some(msg) = then(api.invoke(command, args).await) {
                 link.post(msg);
             }
         });
@@ -176,8 +177,8 @@ impl Link {
 
     fn change_on(&self, machine: Option<String>, command: &'static str, args: Value) {
         let Some(api) = self.api.clone() else { return };
-        std::thread::spawn(move || {
-            if let Err(e) = api.invoke_on(machine.as_ref(), command, args) {
+        crate::task::run(async move || {
+            if let Err(e) = api.invoke_on(machine.as_ref(), command, args).await {
                 log::warn!("{e:#}");
             }
         });
@@ -185,22 +186,27 @@ impl Link {
 }
 
 /// Every profile's sessions on one computer, the default profile first.
-fn read_lists(api: &Api, machine: Option<&String>) -> Result<Vec<ProfileList>> {
-    let list = |args: Value| -> Result<_> {
-        let list = api.invoke_on(machine, "session_list", args)?;
+async fn read_lists(api: &Api, machine: Option<&String>) -> Result<Vec<ProfileList>> {
+    let list = async |args: Value| -> Result<_> {
+        let list = api.invoke_on(machine, "session_list", args).await?;
         Ok(serde_json::from_value(list)?)
     };
-    let mut lists = vec![(None, String::new(), list(json!({}))?)];
+    let mut lists = vec![(None, String::new(), list(json!({})).await?)];
     // An older Mandor can't list its profiles; its default one will do.
     let profiles = api
         .invoke_on(machine, "get_profiles", json!({}))
+        .await
         .unwrap_or_default();
     for p in profiles.as_array().into_iter().flatten() {
         let Some(id) = p["id"].as_str().filter(|id| !id.is_empty()) else {
             continue;
         };
         let name = p["name"].as_str().unwrap_or("Profile").to_owned();
-        lists.push((Some(id.to_owned()), name, list(json!({ "profileId": id }))?));
+        lists.push((
+            Some(id.to_owned()),
+            name,
+            list(json!({ "profileId": id })).await?,
+        ));
     }
     Ok(lists)
 }
@@ -755,8 +761,8 @@ impl App {
         }
         self.loading.insert(machine.clone(), false);
         let link = self.link.clone();
-        std::thread::spawn(move || {
-            let lists = read_lists(&api, machine.as_ref());
+        crate::task::run(async move || {
+            let lists = read_lists(&api, machine.as_ref()).await;
             link.post(Msg::Lists(machine, lists));
         });
     }

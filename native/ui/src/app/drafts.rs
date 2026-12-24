@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::App;
 use crate::conversation::{Attachment, Draft};
+use crate::keep;
 use crate::sessions::SessionRef;
 
 /// The most kept of pictures, in bytes of base64. The text is always kept.
@@ -73,7 +74,10 @@ impl Written {
 
 impl App {
     fn drafts_file(&self) -> Option<PathBuf> {
-        let (look, _) = self.kept.as_ref().filter(|_| self.phone)?;
+        let (look, _) = self
+            .kept
+            .as_ref()
+            .filter(|_| self.phone || cfg!(target_arch = "wasm32"))?;
         Some(look.with_file_name("drafts.json"))
     }
 
@@ -97,10 +101,7 @@ impl App {
         }
         let write = || {
             let bytes = serde_json::to_vec(&Kept { address, drafts })?;
-            std::fs::create_dir_all(file.parent().unwrap_or(&file))?;
-            let new = file.with_extension("new");
-            std::fs::write(&new, bytes)?;
-            std::fs::rename(&new, &file)
+            keep::write(&file, &bytes)
         };
         if let Err(e) = write() {
             log::warn!("{}: {e}", file.display());
@@ -112,7 +113,7 @@ impl App {
         let (Some(file), Some(address)) = (self.drafts_file(), self.address()) else {
             return;
         };
-        let kept = std::fs::read(file).ok();
+        let kept = keep::read(&file);
         let kept: Kept = kept
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
@@ -127,7 +128,7 @@ impl App {
 
     pub(super) fn forget_drafts(&self) {
         if let Some(file) = self.drafts_file() {
-            let _ = std::fs::remove_file(file);
+            keep::remove(&file);
         }
     }
 }

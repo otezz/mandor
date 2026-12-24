@@ -128,12 +128,14 @@ pub(super) fn with_profile(at: &SessionRef, mut args: Value) -> Value {
     args
 }
 
-fn read(api: &Api, at: &SessionRef, cwd: &str, now_ms: u64) -> Result<Loaded> {
+async fn read(api: &Api, at: &SessionRef, cwd: &str, now_ms: u64) -> Result<Loaded> {
     let machine = at.place.machine.as_ref();
     let id = json!({ "id": at.id });
-    let history = api.invoke_on(machine, "chat_history", with_profile(at, id.clone()))?;
+    let history = api
+        .invoke_on(machine, "chat_history", with_profile(at, id.clone()))
+        .await?;
     // A session that isn't running has no snapshot, only its transcript.
-    let snapshot = api.invoke_on(machine, "chat_snapshot", id).ok();
+    let snapshot = api.invoke_on(machine, "chat_snapshot", id).await.ok();
     let mut model = ChatModel::new(cwd, now_ms);
     model.load_history(history.as_array().map_or(&[], Vec::as_slice));
     if let Some(snapshot) = &snapshot {
@@ -162,18 +164,21 @@ impl Link {
     }
 
     /// Runs `work` off the window's thread.
-    pub(super) fn work(&self, work: impl FnOnce(&Link, &Api) + Send + 'static) {
+    pub(super) fn work(&self, work: impl AsyncFnOnce(&Link, &Api) + Send + 'static) {
         let Some(api) = self.api.clone() else { return };
         let link = self.clone();
-        std::thread::spawn(move || work(&link, &api));
+        crate::task::run(async move || work(&link, &api).await);
     }
 
     /// A change to a session, whose failure shows in its conversation.
     fn on_chat(&self, at: &SessionRef, command: &'static str, mut args: Value) {
         let at = at.clone();
         args["id"] = json!(at.id);
-        self.work(move |link, api| {
-            if let Err(e) = api.invoke_on(at.place.machine.as_ref(), command, args) {
+        self.work(async move |link, api| {
+            if let Err(e) = api
+                .invoke_on(at.place.machine.as_ref(), command, args)
+                .await
+            {
                 link.chat(&at, ChatMsg::Failed(format!("{e:#}")));
             }
         });
@@ -320,8 +325,8 @@ impl App {
         }
         for (at, n) in read_now {
             let cwd = find(&self.sections, &at).map_or(String::new(), |(_, s)| s.cwd.clone());
-            self.link.work(move |link, api| {
-                let loaded = read(api, &at, &cwd, now);
+            self.link.work(async move |link, api| {
+                let loaded = read(api, &at, &cwd, now).await;
                 link.chat(&at, ChatMsg::Loaded(n, loaded));
             });
         }
@@ -414,9 +419,12 @@ impl App {
         };
         let args = json!({ "id": at.id, "cwd": session.cwd });
         let at = at.clone();
-        self.link.work(move |link, api| {
+        self.link.work(async move |link, api| {
             // An older Mandor can't tell; the session's folder will do.
-            if let Ok(l) = api.invoke_on(at.place.machine.as_ref(), "chat_location", args) {
+            if let Ok(l) = api
+                .invoke_on(at.place.machine.as_ref(), "chat_location", args)
+                .await
+            {
                 let text = |key: &str| l[key].as_str().unwrap_or_default().to_owned();
                 let location = Location {
                     cwd: text("cwd"),
@@ -549,10 +557,13 @@ impl App {
             return;
         }
         let (at, key) = (at.clone(), key.to_owned());
-        self.link.work(move |link, api| {
+        self.link.work(async move |link, api| {
             let mut args = with_profile(&at, which);
             args["id"] = json!(at.id);
-            match api.invoke_on(at.place.machine.as_ref(), "chat_image", args) {
+            match api
+                .invoke_on(at.place.machine.as_ref(), "chat_image", args)
+                .await
+            {
                 Ok(image) => link.chat(&at, ChatMsg::Image(key, image)),
                 Err(e) => {
                     log::warn!("{e:#}");
@@ -624,23 +635,26 @@ impl App {
         let on_the_way = (at.clone(), sending, draft.clone());
         self.chats.on_the_way.push(on_the_way);
         tx.scroll_to_bottom(transcript_key(&at));
-        self.link.work(move |link, api| {
+        self.link.work(async move |link, api| {
             let machine = at.place.machine.as_ref();
-            let run = |command: &str, args: Value| api.invoke_on(machine, command, args);
-            let start = || match running {
-                true => Ok(Value::Null),
-                false => run("session_resume", with_profile(&at, json!({ "id": at.id }))),
-            };
-            let send = || match command {
-                Some(command) => run("chat_bash", json!({ "id": at.id, "command": command })),
-                None => {
-                    let images = attachments(&draft.images);
-                    let args = json!({ "id": at.id, "text": text, "images": images });
-                    run("chat_send", args)
+            let sent = async || -> Result<()> {
+                if !running {
+                    let args = with_profile(&at, json!({ "id": at.id }));
+                    api.invoke_on(machine, "session_resume", args).await?;
                 }
+                let (what, args) = match command {
+                    Some(command) => ("chat_bash", json!({ "id": at.id, "command": command })),
+                    None => {
+                        let images = attachments(&draft.images);
+                        let args = json!({ "id": at.id, "text": text, "images": images });
+                        ("chat_send", args)
+                    }
+                };
+                api.invoke_on(machine, what, args).await?;
+                Ok(())
             };
-            let told = match start().and_then(|_| send()) {
-                Ok(_) => ChatMsg::Sent(sending),
+            let told = match sent().await {
+                Ok(()) => ChatMsg::Sent(sending),
                 Err(e) => ChatMsg::NotSent(sending, draft, format!("{e:#}")),
             };
             link.chat(&at, told);
@@ -666,10 +680,11 @@ impl App {
             return;
         };
         let uuid = uuid.to_owned();
-        self.link.work(move |link, api| {
+        self.link.work(async move |link, api| {
             let args = json!({ "id": at.id, "uuid": uuid });
             let images = api
                 .invoke_on(at.place.machine.as_ref(), "chat_queued_images", args)
+                .await
                 .unwrap_or_default();
             let image = |i: &Value| {
                 let media_type = i["media_type"].as_str()?;

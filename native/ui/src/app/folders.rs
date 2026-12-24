@@ -36,19 +36,25 @@ impl App {
             _ => &[],
         };
         let args = json!({ "path": path, "files": files });
-        self.look_into(what, move |call| call("browse_dir", args));
+        self.look_into(what, None, args);
     }
 
-    fn look_into(
-        &mut self,
-        what: PickFor,
-        look: impl FnOnce(&dyn Fn(&str, Value) -> Result<Value>) -> Result<Value> + Send + 'static,
-    ) {
+    /// Makes a folder first if there is something in `make`, and looks into that one then.
+    fn look_into(&mut self, what: PickFor, make: Option<Value>, look: Value) {
         let place = self.place_of(&what);
-        self.link.work(move |link, api| {
-            let call = |command: &str, args| api.invoke_on(place.machine.as_ref(), command, args);
-            let folder = look(&call).and_then(|f| Ok(serde_json::from_value(f)?));
-            link.post(Msg::Folder(what, folder));
+        self.link.work(async move |link, api| {
+            let machine = place.machine.as_ref();
+            let folder = async || -> Result<Folder> {
+                let look = match make {
+                    Some(args) => {
+                        json!({ "path": api.invoke_on(machine, "create_dir", args).await? })
+                    }
+                    None => look,
+                };
+                let found = api.invoke_on(machine, "browse_dir", look).await?;
+                Ok(serde_json::from_value(found)?)
+            };
+            link.post(Msg::Folder(what, folder().await));
         });
     }
 
@@ -119,10 +125,7 @@ impl App {
             return;
         }
         let args = json!({ "path": picking.folder.path, "name": name });
-        self.look_into(picking.what.clone(), move |call| {
-            let made = call("create_dir", args)?;
-            call("browse_dir", json!({ "path": made }))
-        });
+        self.look_into(picking.what.clone(), Some(args), Value::Null);
     }
 
     pub fn take_folder(&mut self) {

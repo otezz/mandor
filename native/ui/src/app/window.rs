@@ -4,13 +4,16 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[cfg(not(target_arch = "wasm32"))]
 use rune::login_item::{self, LoginItemOptions, LoginItemStatus};
 use rune::{CloseResponse, Key, KeyEvent, SelectionChange, Tx, WindowPlacement};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+#[cfg(not(target_arch = "wasm32"))]
 use super::settings::SettingsMsg;
 use super::{App, Msg, Shown};
+use crate::keep;
 use crate::sessions::{Filter, Place, SessionRef, find};
 
 const ZOOMS: [f32; 11] = [0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5];
@@ -50,7 +53,7 @@ pub struct Frame {
 impl Frame {
     /// The one kept in `file`.
     pub fn kept_in(file: &Path) -> Option<WindowPlacement> {
-        let look: Look = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+        let look: Look = serde_json::from_slice(&keep::read(file)?).ok()?;
         let f = look.frame.filter(|f| f.size.0 > 0 && f.size.1 > 0)?;
         Some(WindowPlacement {
             position: f.position,
@@ -126,7 +129,7 @@ impl App {
 
     /// Takes up the look kept in `file`, and keeps it there from now on.
     pub fn remember_in(&mut self, file: PathBuf) {
-        let kept = std::fs::read(&file).ok();
+        let kept = keep::read(&file);
         let kept: Look = kept
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
@@ -206,7 +209,7 @@ impl App {
 
     /// Whether the window kept in `file` stays in the tray when it is closed.
     pub fn stays_in_tray(file: &Path) -> bool {
-        let kept = std::fs::read(file).ok();
+        let kept = keep::read(file);
         let look = kept.and_then(|b| serde_json::from_slice::<Look>(&b).ok());
         look.is_some_and(|l| l.tray)
     }
@@ -225,9 +228,10 @@ impl App {
     }
 
     /// Asks the system whether it starts this window at login, or has it do so first.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn at_login(&self, start: Option<bool>) {
         let link = self.link.clone();
-        std::thread::spawn(move || {
+        crate::task::run(async move || {
             let how = LoginItemOptions::new()
                 .app_id(LOGIN_ID)
                 .display_name("Mandor Native")
@@ -245,6 +249,9 @@ impl App {
             link.post(Msg::Settings(SettingsMsg::AtLogin(starts)));
         });
     }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn at_login(&self, _: Option<bool>) {}
 
     pub fn start_at_login(&mut self, on: bool) {
         self.at_login(Some(on));
@@ -285,9 +292,8 @@ impl App {
         if *kept == look {
             return;
         }
-        let folder = file.parent().map_or(Ok(()), std::fs::create_dir_all);
         let bytes = serde_json::to_vec(&look).unwrap_or_default();
-        if let Err(e) = folder.and_then(|()| std::fs::write(&*file, bytes)) {
+        if let Err(e) = keep::write(file, &bytes) {
             log::warn!("{}: {e}", file.display());
         }
         *kept = look;

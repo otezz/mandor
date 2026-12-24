@@ -126,23 +126,25 @@ impl App {
     pub(super) fn act(
         &mut self,
         place: &Place,
-        work: impl FnOnce(&Api, &Place) -> anyhow::Result<Option<Msg>> + Send + 'static,
+        work: impl AsyncFnOnce(&Api, &Place) -> anyhow::Result<Option<Msg>> + Send + 'static,
     ) {
         if !self.link.can_write() {
             self.say_trouble("This window only looks, it changes nothing".into());
             return;
         }
         let place = place.clone();
-        self.link.work(move |link, api| match work(api, &place) {
-            Ok(Some(msg)) => link.post(msg),
-            Ok(None) => {}
-            Err(e) => link.post(Msg::Trouble(format!("{e:#}"))),
-        });
+        self.link
+            .work(async move |link, api| match work(api, &place).await {
+                Ok(Some(msg)) => link.post(msg),
+                Ok(None) => {}
+                Err(e) => link.post(Msg::Trouble(format!("{e:#}"))),
+            });
     }
 
     pub(super) fn act_simply(&mut self, place: &Place, command: &'static str, args: Value) {
-        self.act(place, move |api, place| {
-            api.invoke_on(place.machine.as_ref(), command, profiled(place, args))?;
+        self.act(place, async move |api, place| {
+            api.invoke_on(place.machine.as_ref(), command, profiled(place, args))
+                .await?;
             Ok(None)
         });
     }
@@ -220,10 +222,11 @@ impl App {
     /// Looks for a worktree that could go with it, then asks.
     pub fn ask_close(&mut self, at: &SessionRef) {
         let session = at.clone();
-        self.act(&at.place, move |api, place| {
+        self.act(&at.place, async move |api, place| {
             let args = profiled(place, json!({ "id": session.id }));
             let worktree = api
                 .invoke_on(place.machine.as_ref(), "session_worktree", args)
+                .await
                 .ok()
                 .and_then(|w| serde_json::from_value(w).ok());
             Ok(Some(Msg::AskClose(session, worktree)))
@@ -264,12 +267,14 @@ impl App {
             }
         }
         let worktree = worktree.filter(|w| remove && !w.dirty);
-        self.act(&at.place.clone(), move |api, place| {
+        self.act(&at.place.clone(), async move |api, place| {
             let machine = place.machine.as_ref();
             let args = profiled(place, json!({ "id": at.id }));
-            api.invoke_on(machine, "session_close", args)?;
+            api.invoke_on(machine, "session_close", args).await?;
             let Some(w) = worktree else { return Ok(None) };
-            let removed = api.invoke_on(machine, "remove_worktree", json!({ "path": w.path }));
+            let removed = api
+                .invoke_on(machine, "remove_worktree", json!({ "path": w.path }))
+                .await;
             Ok(Some(Msg::Say(match removed {
                 Ok(_) => format!("Removed the worktree {}", w.path),
                 Err(e) => format!("The worktree is still there: {e:#}"),

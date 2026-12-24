@@ -21,12 +21,18 @@ impl App {
     /// Those asked before this window was there to hear it.
     pub(super) fn load_approvals(&mut self) {
         self.approvals.clear();
-        self.link.work(|link, api| {
-            let profiles = api.invoke("get_profiles", json!({})).unwrap_or_default();
+        self.link.work(async |link, api| {
+            let profiles = api
+                .invoke("get_profiles", json!({}))
+                .await
+                .unwrap_or_default();
             let own = profiles.as_array().into_iter().flatten();
             let all = own.map(|p| p["id"].clone()).filter(|id| *id != "");
             for id in [Value::Null].into_iter().chain(all) {
-                match api.invoke("pending_approvals", json!({ "profileId": id })) {
+                match api
+                    .invoke("pending_approvals", json!({ "profileId": id }))
+                    .await
+                {
                     Ok(list) => link.post(Msg::Approvals(list)),
                     Err(e) => log::warn!("{e:#}"),
                 }

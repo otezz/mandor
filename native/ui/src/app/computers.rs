@@ -147,9 +147,9 @@ pub(super) fn forget() -> Result<(), CredentialError> {
 /// A computer's name for itself, and the ids of what it has, which are made up at random.
 type Marks = (String, HashSet<String>);
 
-fn marks(api: &Api, machine: Option<&String>) -> Result<Marks> {
-    let info = api.invoke_on(machine, "app_info", json!({}))?;
-    let list = api.invoke_on(machine, "session_list", json!({}))?;
+async fn marks(api: &Api, machine: Option<&String>) -> Result<Marks> {
+    let info = api.invoke_on(machine, "app_info", json!({})).await?;
+    let list = api.invoke_on(machine, "session_list", json!({})).await?;
     let list: SessionList = serde_json::from_value(list)?;
     let groups = list.groups.into_iter().map(|g| g.id);
     let ids = groups.chain(list.sessions.into_iter().map(|s| s.id));
@@ -169,7 +169,7 @@ fn same(a: &Marks, b: &Marks) -> Option<bool> {
 impl App {
     pub(super) fn load_computers(&self) {
         let link = self.link.clone();
-        std::thread::spawn(move || link.post(Msg::Computers(read())));
+        crate::task::run(async move || link.post(Msg::Computers(read())));
     }
 
     pub(super) fn take_computers(&mut self, kept: Result<Vec<Kept>>) -> bool {
@@ -226,7 +226,7 @@ impl App {
         };
         *TO_KEEP.lock().unwrap() = Some(bytes);
         let link = self.link.clone();
-        std::thread::spawn(move || {
+        crate::task::run(async move || {
             if let Err(e) = keep() {
                 log::warn!("{e}");
                 let words = "This phone can't keep its other computers. It forgets the change.";
@@ -491,23 +491,27 @@ impl App {
         }
         self.computers.comparing = Some(false);
         let link = self.link.clone();
-        std::thread::spawn(move || {
+        crate::task::run(async move || {
             let mut known = HashMap::new();
-            let mut ask = |other: &Other| -> Option<Marks> {
+            let mut ask = async |other: &Other| -> Option<Marks> {
                 let id = match other {
                     Other::Main => None,
                     Other::Machine(m) => Some(m.id.clone()),
                     Other::Computer(id) => Some(id.clone()),
                 };
-                let found = known.entry(id).or_insert_with_key(|id| {
-                    let found = marks(&main, id.as_ref());
-                    found.map_err(|e| log::warn!("{e:#}")).ok()
-                });
-                found.clone()
+                if let Some(found) = known.get(&id) {
+                    return Option::clone(found);
+                }
+                let found = marks(&main, id.as_ref()).await;
+                let found = found.map_err(|e| log::warn!("{e:#}")).ok();
+                known.insert(id, found.clone());
+                found
             };
             for p in &mut pairs {
-                let own = ask(&Other::Computer(p.id.clone()));
-                p.same = own.and_then(|own| same(&own, &ask(&p.other)?));
+                let own = ask(&Other::Computer(p.id.clone())).await;
+                if let Some(own) = own {
+                    p.same = ask(&p.other).await.and_then(|other| same(&own, &other));
+                }
             }
             link.post(Msg::Same(pairs));
         });
