@@ -1,8 +1,9 @@
 //! The whole of the phone programs, which only start it.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 
-use rune::{AppSpec, ColorScheme};
+use rune::{AppSpec, ColorScheme, Tx};
 
 use crate::api::Api;
 use crate::app::App;
@@ -51,6 +52,18 @@ fn load() -> App {
     app
 }
 
+/// Has the phone draw its clock and battery to be read on the chosen theme.
+fn match_bars(app: &App, tx: &mut Tx) {
+    thread_local!(static TOLD: Cell<Option<bool>> = const { Cell::new(None) });
+    let dark = app.ui(0.0).dark;
+    if TOLD.replace(Some(dark)) != Some(dark) {
+        tx.set_color_scheme(match dark {
+            true => ColorScheme::Dark,
+            false => ColorScheme::Light,
+        });
+    }
+}
+
 pub fn run() {
     rune::App::new(AppSpec::<App> {
         families: (style::SANS, style::MONO),
@@ -59,7 +72,11 @@ pub fn run() {
                 app.start(waker);
             }
         }),
-        poll: Some(App::poll),
+        poll: Some(|app, clock, tx| {
+            let changed = app.poll(clock, tx);
+            match_bars(app, tx);
+            changed
+        }),
         ..AppSpec::new("Mandor", (393.0, 852.0), load, views::root)
     })
     // As the first theme is. Android's window isn't there yet when the app tells it at first.

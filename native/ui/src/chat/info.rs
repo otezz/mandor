@@ -11,6 +11,8 @@ pub const MODES: [(&str, &str); 4] = [
     ("plan", "Plan"),
     ("auto", "Auto"),
 ];
+/// How a session runs that was started to skip permission requests: not a choice in the menu.
+const SKIPS: (&str, &str) = ("bypassPermissions", "Skip requests");
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -205,8 +207,11 @@ impl Info {
     }
 
     pub fn mode_label(&self) -> &str {
-        let known = MODES.iter().find(|(v, _)| *v == self.mode);
-        known.map_or(MODES[0].1, |(_, label)| label)
+        if self.mode.is_empty() {
+            return MODES[0].1;
+        }
+        let known = MODES.iter().chain([&SKIPS]).find(|(v, _)| *v == self.mode);
+        known.map_or(&self.mode, |(_, label)| label)
     }
 
     /// The model in a word or two, or nothing when it isn't known.
@@ -320,6 +325,16 @@ mod tests {
             ],
         }));
         info
+    }
+
+    #[test]
+    fn a_mode_that_is_no_choice_is_not_called_ask() {
+        let mut i = Info::default();
+        assert_eq!(i.mode_label(), "Ask");
+        i.turn(&json!({"permissionMode": "bypassPermissions"}));
+        assert_eq!(i.mode_label(), "Skip requests");
+        i.turn(&json!({"permissionMode": "dontAsk"}));
+        assert_eq!(i.mode_label(), "dontAsk");
     }
 
     #[test]

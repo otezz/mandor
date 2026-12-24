@@ -196,7 +196,7 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
     items.push(menu_divider(ui));
     items.push(toggle("Mute notifications", "muted", s.muted));
     items.push(toggle("Pin session", "noSuspend", s.no_suspend));
-    items.push(toggle("Skip permission requests", "wantYolo", s.want_yolo));
+    items.push(toggle("Skip permissions", "wantYolo", s.want_yolo));
     items.push(menu_divider(ui));
     items.extend(remote);
     if s.live {
