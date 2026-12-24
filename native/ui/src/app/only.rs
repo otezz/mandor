@@ -1,5 +1,6 @@
 //! A window about one session, one profile or one machine, next to the one with everything.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
@@ -8,7 +9,12 @@ use super::{App, Msg, Shown};
 use crate::sessions::{Filter, Place, SessionRef, find};
 
 /// Tells a program it starts which window it is.
+#[cfg(not(target_arch = "wasm32"))]
 const WINDOW: &str = "MANDOR_WINDOW";
+
+/// The same for a tab of a browser, in its address.
+#[cfg(target_arch = "wasm32")]
+const WINDOW: &str = "#window=";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,8 +26,16 @@ pub enum Only {
 
 impl Only {
     /// What this program was started for, if not for everything.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn asked_for() -> Option<Self> {
         serde_json::from_str(&std::env::var(WINDOW).ok()?).ok()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn asked_for() -> Option<Self> {
+        let hash = web_sys::window()?.location().hash().ok()?;
+        let which = js_sys::decode_uri_component(hash.strip_prefix(WINDOW)?).ok()?;
+        serde_json::from_str(&String::from(which)).ok()
     }
 
     pub fn size(&self) -> (f32, f32) {
@@ -40,6 +54,7 @@ impl Only {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// This program, also after a newer one took its place on disk.
 fn this_program() -> std::io::Result<std::path::PathBuf> {
     let path = std::env::current_exe()?;
@@ -63,7 +78,20 @@ impl App {
         self.leave_out();
     }
 
+    /// Opens a tab for that.
+    #[cfg(target_arch = "wasm32")]
+    pub fn pop_out(&mut self, what: &Only) {
+        let which = serde_json::to_string(what).unwrap_or_default();
+        let which = js_sys::encode_uri_component(&which);
+        let page = self.address().unwrap_or_default();
+        if let Err(e) = rune::web::open_url(&format!("{page}/{WINDOW}{which}")) {
+            let why = format!("No tab can be opened: {e}");
+            self.link.post(Msg::Trouble(why));
+        }
+    }
+
     /// Opens another window for that, as a program of its own.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn pop_out(&mut self, what: &Only) {
         let which = serde_json::to_string(what).unwrap_or_default();
         let started = this_program().and_then(|program| {

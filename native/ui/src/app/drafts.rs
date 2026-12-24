@@ -82,7 +82,7 @@ impl App {
     }
 
     /// Writes down what isn't sent yet.
-    pub(super) fn keep_drafts(&self) {
+    pub(crate) fn keep_drafts(&self) {
         let (Some(file), Some(address)) = (self.drafts_file(), self.address()) else {
             return;
         };

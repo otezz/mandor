@@ -13,4 +13,9 @@ rune=$(ls -d ~/.cargo/git/checkouts/rune-*/"$rev" | head -1)
 flags=()
 [ "${1:-release}" = release ] || flags+=(--dev)
 "$rune/scripts/web-build.sh" mandor-web --out "$out" "${flags[@]}"
+# Dark from the first moment, and the token doesn't stay in the address.
+sed -i \
+    -e 's|<title>.*|<title>Mandor</title>\n<link rel="icon" href="/favicon.png">|' \
+    -e 's|<style>|<style>html{background:#080808;color:#a0a0a0}|' \
+    -e 's|^<script type="module">|&\nhistory.replaceState(null, "", location.pathname + location.hash);|' "$out/index.html"
 echo "$out"

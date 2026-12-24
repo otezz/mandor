@@ -78,9 +78,9 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         ),
         _ => screen(&ui),
     };
-    // A phone has no window to move, and its screen is small.
-    let title_bar =
-        (!app.phone).then(|| title_bar(&ui, cx.chrome_insets(), window_buttons(app, &ui)));
+    // A phone has no window to move, and its screen is small, also in a browser.
+    let small = app.phone || (cfg!(target_arch = "wasm32") && ui.narrow);
+    let title_bar = (!small).then(|| title_bar(&ui, cx.chrome_insets(), window_buttons(app, &ui)));
     screen
         .children(title_bar)
         .children(lost.map(|why| {
