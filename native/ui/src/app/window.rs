@@ -315,6 +315,8 @@ impl App {
             }
             self.see_current();
             self.look_for_update();
+        } else {
+            self.keep_drafts();
         }
     }
 

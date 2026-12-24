@@ -94,6 +94,7 @@ impl App {
     pub(super) fn take_access(&mut self, access: Option<Access>, unkept: Option<String>) -> bool {
         match access {
             Some((url, token)) => {
+                self.keep_drafts();
                 self.start_over();
                 self.link.api = Some(Api::new(url, token, false));
                 self.listen();
@@ -151,6 +152,7 @@ impl App {
 
     /// Forgets the Mandor and its token.
     pub(super) fn forget_access(&mut self) {
+        self.forget_drafts();
         self.start_over();
         self.current_before = None;
         self.split_before.clear();

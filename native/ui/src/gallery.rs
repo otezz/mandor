@@ -518,6 +518,13 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
         .gap(space::S5)
         .child(one("Several questions", several))
         .child(one(
+            "Suggested message",
+            message_box(ui, "suggested", false, BoxFor::Message).child(field_with(
+                resting_field(ui, "What claude suggests", ""),
+                take_button(ui, "Use"),
+            )),
+        ))
+        .child(one(
             "Message box",
             dock(ui)
                 .child(

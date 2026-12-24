@@ -5,7 +5,20 @@ use jiff::tz::TimeZone;
 
 /// "14:32" today, "Dec 23, 14:32" before that, with the year when it is another one.
 pub fn clock_text(at_ms: u64, now_ms: u64) -> String {
-    in_zone(at_ms, now_ms, &TimeZone::system())
+    in_zone(at_ms, now_ms, &zone())
+}
+
+#[cfg(not(target_os = "ios"))]
+fn zone() -> TimeZone {
+    TimeZone::system()
+}
+
+/// Apps can't see there which zone the system's files stand for, only ask by name.
+#[cfg(target_os = "ios")]
+fn zone() -> TimeZone {
+    let name = iana_time_zone::get_timezone().ok();
+    name.and_then(|name| TimeZone::get(&name).ok())
+        .unwrap_or_else(TimeZone::system)
 }
 
 fn in_zone(at_ms: u64, now_ms: u64, zone: &TimeZone) -> String {

@@ -30,6 +30,8 @@ pub struct Chats {
     pub(super) recent: Vec<SessionRef>,
     pub draft: Draft,
     pub(super) drafts: HashMap<SessionRef, Draft>,
+    /// What is being sent, by the number it shows under, until it is known to have arrived.
+    pub(super) on_the_way: Vec<(SessionRef, u64, Draft)>,
     /// A queued message being taken back to edit, with its pictures.
     editing: Option<(String, Vec<Attachment>)>,
     /// How far back in the sent messages the box is.
@@ -59,6 +61,8 @@ pub enum Menu {
     Mode,
     Model,
     Effort,
+    /// Where to add something to the message from.
+    Add,
     /// Those of the new session dialog.
     Place,
     Folder,
@@ -84,6 +88,7 @@ impl Menu {
             Self::Mode => "pick-mode",
             Self::Model => "pick-model",
             Self::Effort => "pick-effort",
+            Self::Add => "add-files",
             Self::Place => "pick-place",
             Self::Folder => "pick-folder",
             Self::Group => "pick-group",
@@ -228,7 +233,9 @@ impl App {
         }
         let current = self.current.as_ref();
         let kept = current.and_then(|at| self.chats.drafts.remove(at));
-        self.put_draft(kept.unwrap_or_default());
+        let mut kept = kept.unwrap_or_default();
+        kept.decode(self.pictures.as_deref());
+        self.put_draft(kept);
     }
 
     pub(super) fn show_session(&mut self) {
@@ -420,6 +427,23 @@ impl App {
     }
 
     pub(super) fn chat_msg(&mut self, at: SessionRef, msg: ChatMsg) -> bool {
+        let ended = match &msg {
+            ChatMsg::Sent(id) | ChatMsg::NotSent(id, ..) => Some(*id),
+            _ => None,
+        };
+        let Some(id) = ended else {
+            return self.take_chat_msg(at, msg);
+        };
+        let way = &mut self.chats.on_the_way;
+        if let Some(i) = way.iter().position(|(a, n, _)| *a == at && *n == id) {
+            way.remove(i);
+        }
+        let changed = self.take_chat_msg(at, msg);
+        self.keep_drafts();
+        changed
+    }
+
+    fn take_chat_msg(&mut self, at: SessionRef, msg: ChatMsg) -> bool {
         let now = self.now_ms();
         let on_screen = self.on_screen(&at);
         let Some(c) = self.chats.open.get_mut(&at) else {
@@ -544,6 +568,11 @@ impl App {
     /// Sends what is in the box: a message, a shell command (`!ls`), or what to do instead of
     /// the thing claude asks to do.
     pub fn send(&mut self, tx: &mut Tx) {
+        self.send_draft(tx);
+        self.keep_drafts();
+    }
+
+    fn send_draft(&mut self, tx: &mut Tx) {
         let Some(at) = self.current.clone() else {
             return;
         };
@@ -591,6 +620,8 @@ impl App {
         else {
             return;
         };
+        let on_the_way = (at.clone(), sending, draft.clone());
+        self.chats.on_the_way.push(on_the_way);
         tx.scroll_to_bottom(transcript_key(&at));
         self.link.work(move |link, api| {
             let machine = at.place.machine.as_ref();
@@ -803,16 +834,18 @@ impl App {
         true
     }
 
+    /// What claude suggests to write, while the box is empty.
+    pub fn suggested(&self) -> Option<&str> {
+        let model = &self.conversation()?.model;
+        let free = !model.busy && model.asks.is_empty() && self.chats.draft.is_empty();
+        (free && !model.suggestion.is_empty()).then_some(&model.suggestion)
+    }
+
     /// Writes what claude suggests into the empty box.
     pub fn take_suggestion(&mut self) -> bool {
-        let Some(c) = self.conversation() else {
+        let Some(suggestion) = self.suggested().map(str::to_owned) else {
             return false;
         };
-        let suggestion = c.model.suggestion.clone();
-        let free = !c.model.busy && c.model.asks.is_empty() && self.chats.draft.is_empty();
-        if suggestion.is_empty() || !free {
-            return false;
-        }
         let end = suggestion.len();
         self.chats.draft.text.replace_text(suggestion);
         self.chats.draft.text.set_caret(end);
@@ -901,5 +934,28 @@ mod tests {
         rt.invalidate();
         rt.frame(0.02);
         assert!(rt.find("jump").is_none());
+    }
+
+    #[test]
+    fn a_phone_takes_a_suggestion_and_adds_photos_by_touch() {
+        let mut app = demo::app();
+        app.on_phone();
+        app.shown = crate::app::Shown::Session;
+        let at = app.current.clone().unwrap();
+        let model = &mut app.chats.open.get_mut(&at).unwrap().model;
+        (model.busy, model.suggestion) = (false, "Run the tests".into());
+        let env = rune::Env::new(true, 1.0);
+        let mut rt = rune::Runtime::new(app, crate::views::root, (393.0, 800.0), env);
+        rt.frame(0.0);
+        rt.click("take-suggestion");
+        rt.frame(0.02);
+        assert_eq!(rt.state.chats.draft.text.text, "Run the tests");
+        assert!(rt.find("take-suggestion").is_none());
+        rt.click(Menu::Add.key());
+        rt.frame(0.02);
+        assert!(rt.find("add-Files").is_some());
+        rt.click("add-Photos");
+        rt.frame(0.02);
+        assert!(rt.state.menu.is_none());
     }
 }

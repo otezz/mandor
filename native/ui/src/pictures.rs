@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::Result;
 use base64::Engine as _;
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, ImageFormat, ImageReader};
+use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader};
 
 use crate::conversation::Attachment;
 
@@ -47,15 +47,25 @@ fn png(picture: &DynamicImage) -> Result<Vec<u8>> {
     Ok(out.into_inner())
 }
 
-/// A picture as claude takes it, made smaller only when it is too big, with a small preview.
+/// A picture as claude takes it, upright and with nothing else in the file, made smaller only when
+/// it is too big, with a small preview.
 /// Slow for large ones.
 pub fn prepare(bytes: &[u8]) -> Result<Attachment> {
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
-    let known = reader.format().and_then(media_type);
-    let picture = reader.decode()?;
+    let format = reader.format();
+    let mut decoder = reader.into_decoder()?;
+    let turned = decoder.orientation()?;
+    // Such as where a photo was taken.
+    let tells_more = decoder.exif_metadata()?.is_some()
+        || decoder.xmp_metadata()?.is_some()
+        || decoder.iptc_metadata()?.is_some();
+    let mut picture = DynamicImage::from_decoder(decoder)?;
+    picture.apply_orientation(turned);
     let thumb = jpeg(&picture.thumbnail(THUMB_EDGE, THUMB_EDGE), 75)?;
-    let fits = bytes.len() <= MOST_BYTES && picture.width().max(picture.height()) <= MOST_EDGE;
-    let (kind, data) = match known {
+    let fits = bytes.len() <= MOST_BYTES
+        && picture.width().max(picture.height()) <= MOST_EDGE
+        && !tells_more;
+    let (kind, data) = match format.and_then(media_type) {
         Some(kind) if fits => (kind, base64(bytes)),
         _ => {
             let smaller = if picture.width().max(picture.height()) > MOST_EDGE {
@@ -63,11 +73,14 @@ pub fn prepare(bytes: &[u8]) -> Result<Attachment> {
             } else {
                 picture
             };
-            let sharp = png(&smaller)?;
-            if sharp.len() <= MOST_BYTES {
-                ("image/png", base64(&sharp))
-            } else {
-                ("image/jpeg", base64(&jpeg(&smaller, 85)?))
+            let sharp = match format {
+                // Already lossy, and many times larger without that.
+                Some(ImageFormat::Jpeg) => None,
+                _ => Some(png(&smaller)?).filter(|png| png.len() <= MOST_BYTES),
+            };
+            match sharp {
+                Some(png) => ("image/png", base64(&png)),
+                None => ("image/jpeg", base64(&jpeg(&smaller, 85)?)),
             }
         }
     };
@@ -121,5 +134,58 @@ mod tests {
     fn paths_with_spaces_are_quoted() {
         let paths = ["/a/b".to_owned(), "/a/b c".to_owned()];
         assert_eq!(quote_paths(&paths), "/a/b \"/a/b c\"");
+    }
+
+    /// A JPEG with a red, a green, a blue and a white quarter, and how to turn it.
+    fn photo(orientation: u8) -> Vec<u8> {
+        let quarters = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]];
+        let picture = image::RgbImage::from_fn(64, 32, |x, y| {
+            image::Rgb(quarters[(x / 32 + y / 16 * 2) as usize])
+        });
+        let plain = jpeg(&picture.into(), 95).unwrap();
+        let mut exif = *b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x01\0\0\0\0\0\0\0";
+        exif[28] = orientation;
+        [&plain[..2], &exif, &plain[2..]].concat()
+    }
+
+    fn sent(a: &Attachment) -> Vec<u8> {
+        let bytes = base64::engine::general_purpose::STANDARD.decode(&*a.data);
+        bytes.unwrap()
+    }
+
+    #[test]
+    fn photos_are_sent_upright_and_without_what_else_is_in_the_file() {
+        let shown = [
+            "RGBW", "GRWB", "WBGR", "BWRG", "RBGW", "BRWG", "WGBR", "GWRB",
+        ];
+        for (orientation, shown) in (1..).zip(shown) {
+            let photo = photo(orientation);
+            assert!(photo.windows(4).any(|w| w == b"Exif"));
+            let bytes = sent(&prepare(&photo).unwrap());
+            assert!(!bytes.windows(4).any(|w| w == b"Exif"), "{orientation}");
+            let picture = image::load_from_memory(&bytes).unwrap().to_rgb8();
+            let (w, h) = picture.dimensions();
+            assert_eq!((w, h), if orientation < 5 { (64, 32) } else { (32, 64) });
+            let name = |x, y| match picture.get_pixel(x, y).0.map(|c| c > 127) {
+                [true, false, false] => 'R',
+                [false, true, false] => 'G',
+                [false, false, true] => 'B',
+                _ => 'W',
+            };
+            let (left, right, top, bottom) = (w / 4, w * 3 / 4, h / 4, h * 3 / 4);
+            let quarters = [(left, top), (right, top), (left, bottom), (right, bottom)];
+            let quarters: String = quarters.map(|(x, y)| name(x, y)).iter().collect();
+            assert_eq!(quarters, shown, "{orientation}");
+        }
+    }
+
+    #[test]
+    fn a_picture_with_transparency_keeps_it() {
+        let clear = image::RgbaImage::from_pixel(MOST_EDGE + 100, 8, image::Rgba([9, 9, 9, 0]));
+        let sent = prepare(&png(&clear.into()).unwrap()).unwrap();
+        assert_eq!(&*sent.media_type, "image/png");
+        let bytes = self::sent(&sent);
+        let picture = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        assert_eq!(picture.get_pixel(0, 0).0[3], 0);
     }
 }

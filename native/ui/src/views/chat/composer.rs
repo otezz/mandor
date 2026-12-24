@@ -66,6 +66,19 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
         ),
         false => resting_field(ui, hint, &draft.text.text),
     };
+    // A phone's keyboard has no Tab to take it with.
+    let field = match current && app.phone && app.suggested().is_some() {
+        true => {
+            let take = take_button(ui, "Use").key("take-suggestion");
+            field_with(
+                field,
+                take.on_press(|a: &mut App| {
+                    a.take_suggestion();
+                }),
+            )
+        }
+        false => field,
+    };
     let foot = foot(app, ui, c, draft, what, current);
     let inside = inside.child(field).child(foot);
     let mut dock = dock(ui).child(inside);
@@ -183,8 +196,11 @@ fn foot(app: &App, ui: &Ui, c: &Conversation, draft: &Draft, what: BoxFor, curre
         }
     });
     let add = icon_button(ui, &CLIP, "Add pictures or files")
-        .key("add-files")
-        .on_press(|a: &mut App, tx: &mut Tx| a.pick_files(tx));
+        .key(Menu::Add.key())
+        .on_press(|a: &mut App, tx: &mut Tx| match a.phone {
+            true => a.menu = Some(Menu::Add),
+            false => a.pick_files(tx),
+        });
     let buttons = [add].into_iter().chain(stop).chain(send);
     foot.child(spacer()).children(buttons)
 }
@@ -355,6 +371,21 @@ pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
             let efforts = info.efforts();
             let one = |(v, l): &(String, String)| item(v, l, "", *v == info.effort);
             ("Effort", efforts.iter().map(one).collect())
+        }
+        Menu::Add => {
+            let from = |label: &str, pick: fn(&mut App, &mut Tx)| {
+                menu_item(ui, label, "", false)
+                    .key(format!("add-{label}"))
+                    .on_press(move |a: &mut App, tx: &mut Tx| {
+                        a.menu = None;
+                        pick(a, tx);
+                    })
+            };
+            let places = [
+                from("Photos", App::pick_photos),
+                from("Files", App::pick_files),
+            ];
+            ("", places.into())
         }
         _ => return None,
     };

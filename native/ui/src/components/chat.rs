@@ -193,6 +193,8 @@ fn copyable<S: 'static>(ui: &Ui, shown: El, code: &str, copy: Copier<S>) -> El {
         .hover_fill(ui.c.control)
         .group_opacity(ui.pick(0.0, 1.0), 1.0)
         .on_press(move |s: &mut S, tx: &mut Tx| copy(s, &code, tx));
+    // One line alone is lower than a button for a finger.
+    let shown = shown.min_h(ui.pick(0.0, 60.0)).justify_center();
     col().w_full().hover_group().child(shown).child(button)
 }
 
@@ -724,6 +726,27 @@ mod tests {
 
     use super::*;
     use crate::theme::{DEFAULT_THEME, builtin};
+
+    #[test]
+    fn a_copy_button_stays_inside_a_single_line() {
+        fn view(_: &(), _: &mut Cx<()>) -> El {
+            let ui = Ui::new(&builtin()[DEFAULT_THEME], 390.0);
+            let code = code_block::<()>(&ui, "one line", |_, _, _| {});
+            col()
+                .w_full()
+                .child(code)
+                .child(el().key("after").size(10.0, 10.0))
+        }
+        let mut rt = Runtime::new((), view, (390.0, 600.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let rect = |key: &str| {
+            let found = elements.iter().find(|e| e.key.as_deref() == Some(key));
+            found.unwrap().rect
+        };
+        let [_, y, _, h] = rect("copy-code");
+        assert!(y + h < rect("after")[1], "{y} {h}");
+    }
 
     #[test]
     fn long_code_scrolls_under_its_button() {

@@ -6,6 +6,7 @@ mod bell;
 mod chats;
 mod compose;
 mod connect;
+mod drafts;
 mod find;
 mod folders;
 mod mcp;
@@ -383,6 +384,7 @@ impl App {
     }
 
     fn listen(&mut self) {
+        self.restore_drafts();
         let Some(api) = &self.link.api else { return };
         let (events, connects, losses) = (self.link.clone(), self.link.clone(), self.link.clone());
         api.start_events(

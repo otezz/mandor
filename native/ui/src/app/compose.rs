@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use rune::{ClipboardContent, Tx};
+use rune::{ClipboardContent, FileHandle, PhotoPickerOptions, Tx};
 
 use super::{App, Msg};
 use crate::chat::info::{Command, slash_word};
@@ -34,6 +34,7 @@ pub struct Added {
 enum Source {
     File(PathBuf),
     Picture(std::sync::Arc<[u8]>),
+    Photo(FileHandle),
 }
 
 impl App {
@@ -169,6 +170,17 @@ impl App {
         });
     }
 
+    pub fn pick_photos(&mut self, tx: &mut Tx) {
+        let options = PhotoPickerOptions::new().unlimited();
+        tx.pick_photos(options, |a: &mut App, picked, _| match picked {
+            Ok(photos) => {
+                let photos = photos.into_iter().flatten();
+                a.add(photos.map(Source::Photo).collect());
+            }
+            Err(e) => a.say_trouble(format!("Can't add photos: {e}")),
+        });
+    }
+
     fn add_files(&mut self, paths: &[PathBuf]) {
         self.add(paths.iter().cloned().map(Source::File).collect());
     }
@@ -182,15 +194,24 @@ impl App {
         std::thread::spawn(move || {
             let mut added = Added::default();
             for source in sources {
-                let path = match source {
-                    Source::Picture(png) => {
-                        match prepare(&png) {
-                            Ok(picture) => added.images.push(picture),
-                            Err(e) => added.failed.push(format!("Can't add the picture: {e:#}")),
-                        }
+                let picture = match source {
+                    Source::Picture(png) => Ok(prepare(&png)),
+                    Source::Photo(photo) => Ok(photo
+                        .read_bytes()
+                        .map_err(Into::into)
+                        .and_then(|bytes| prepare(&bytes))),
+                    Source::File(path) => Err(path),
+                };
+                let path = match picture {
+                    Ok(Ok(picture)) => {
+                        added.images.push(picture);
                         continue;
                     }
-                    Source::File(path) => path,
+                    Ok(Err(e)) => {
+                        added.failed.push(format!("Can't add the picture: {e:#}"));
+                        continue;
+                    }
+                    Err(path) => path,
                 };
                 let picture = is_picture(&path)
                     .then(|| std::fs::read(&path).ok())
