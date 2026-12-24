@@ -6,6 +6,7 @@ use std::path::Path;
 use anyhow::Result;
 use base64::Engine as _;
 use image::codecs::jpeg::JpegEncoder;
+use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader};
 
 use crate::conversation::Attachment;
@@ -54,11 +55,14 @@ pub fn prepare(bytes: &[u8]) -> Result<Attachment> {
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let format = reader.format();
     let mut decoder = reader.into_decoder()?;
-    let turned = decoder.orientation()?;
-    // Such as where a photo was taken.
-    let tells_more = decoder.exif_metadata()?.is_some()
-        || decoder.xmp_metadata()?.is_some()
-        || decoder.iptc_metadata()?.is_some();
+    let turned = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    // Such as where a photo was taken. What can't be read may tell it too.
+    let more = [
+        decoder.exif_metadata(),
+        decoder.xmp_metadata(),
+        decoder.iptc_metadata(),
+    ];
+    let tells_more = more.iter().any(|found| !matches!(found, Ok(None)));
     let mut picture = DynamicImage::from_decoder(decoder)?;
     picture.apply_orientation(turned);
     let thumb = jpeg(&picture.thumbnail(THUMB_EDGE, THUMB_EDGE), 75)?;
@@ -177,6 +181,17 @@ mod tests {
             let quarters: String = quarters.map(|(x, y)| name(x, y)).iter().collect();
             assert_eq!(quarters, shown, "{orientation}");
         }
+    }
+
+    #[test]
+    fn damaged_extras_go_and_the_photo_stays() {
+        let mut photo = photo(6);
+        // Its list of extras now begins far past the end.
+        photo[16..20].fill(0xff);
+        let bytes = sent(&prepare(&photo).unwrap());
+        assert!(!bytes.windows(4).any(|w| w == b"Exif"));
+        let picture = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((picture.width(), picture.height()), (64, 32));
     }
 
     #[test]
