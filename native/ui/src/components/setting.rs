@@ -2,6 +2,7 @@ use rune::edit::TextEdit;
 use rune::{El, auto_grow, col, el, row, text, text_input};
 
 use super::composer::button;
+use super::icons::{CHEVRON_RIGHT, small_icon};
 use super::layout::hairline;
 use crate::style::{COLUMN_W, Ui, radius, space};
 
@@ -38,6 +39,7 @@ pub fn settings_tabs(ui: &Ui, tabs: impl IntoIterator<Item = El>) -> El {
 /// A setting: its name, what it does, and what changes it.
 pub fn setting_row(ui: &Ui, name: &str, about: &str, control: El) -> El {
     let mut words = col()
+        .key(format!("words-{name}"))
         .grow(1.0)
         .min_w(ui.pick(0.0, 150.0))
         .gap(2.0)
@@ -57,11 +59,34 @@ pub fn setting_row(ui: &Ui, name: &str, about: &str, control: El) -> El {
         .center_y()
         .child(words)
         .child(control);
+    // With large text there isn't always room for both.
+    let line = if ui.narrow {
+        line.flex_wrap().justify_end()
+    } else {
+        line
+    };
     col()
         .key(format!("setting-{name}"))
         .w_full()
         .child(line)
         .child(hairline(ui))
+}
+
+/// Names the settings under it.
+pub fn setting_head(ui: &Ui, words: &str) -> El {
+    row().w_full().pt(space::S5).pb(space::S1).child(
+        text(words)
+            .font(ui.heading())
+            .color(ui.c.text)
+            .wrap_anywhere(),
+    )
+}
+
+/// Opens a page of settings.
+pub fn setting_link(ui: &Ui, name: &str, about: &str) -> El {
+    setting_row(ui, name, about, small_icon(&CHEVRON_RIGHT, ui.c.quiet))
+        .role("button")
+        .label(name)
 }
 
 /// What a `setting_row` offers to do, when that is several things.

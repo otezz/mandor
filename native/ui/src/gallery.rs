@@ -846,6 +846,8 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         ui,
         [
             settings_tabs(ui, [tab(ui, "General", None, true)]),
+            setting_head(ui, "Some settings"),
+            setting_link(ui, "More of them", "On a page of their own"),
             setting_row(ui, "On", "What it does.", switch(ui, "On", true)),
             setting_row(ui, "Off", "", switch(ui, "Off", false)),
             setting_row(

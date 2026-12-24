@@ -87,6 +87,8 @@ pub struct Profile {
 pub enum Section {
     #[default]
     General,
+    /// The first page on a phone, which has the others on it.
+    Computers,
     Appearance,
     Sessions,
     Notifications,
@@ -97,6 +99,7 @@ pub enum Section {
     About,
 }
 
+/// Those of the computer.
 pub const SECTIONS: [(Section, &str); 9] = [
     (Section::General, "General"),
     (Section::Appearance, "Appearance"),

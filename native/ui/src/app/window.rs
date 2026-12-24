@@ -35,6 +35,9 @@ pub struct Look {
     /// The groups and places folded in this window only.
     pub collapsed: HashSet<String>,
     pub copy_on_select: bool,
+    /// The name of the computer that a phone is connected to.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub host: String,
     pub tray: bool,
     pub frame: Option<Frame>,
 }
@@ -88,6 +91,7 @@ impl Default for Look {
             current: None,
             collapsed: HashSet::new(),
             copy_on_select: false,
+            host: String::new(),
             tray: false,
             frame: None,
         }
@@ -116,6 +120,10 @@ impl App {
             current: self.current_before.clone().or(self.current.clone()),
             collapsed: self.collapsed.clone(),
             copy_on_select: self.copy_on_select,
+            host: match self.phone {
+                true => self.host.clone(),
+                false => String::new(),
+            },
             tray: self.tray,
             frame: match (self.frame, self.drawn.get()) {
                 (Some(frame), _) => Some(frame),
@@ -140,6 +148,7 @@ impl App {
         self.current_before = kept.current;
         self.collapsed = kept.collapsed;
         self.copy_on_select = kept.copy_on_select;
+        self.host = kept.host;
         self.tray = kept.tray;
         let frame = kept.frame;
         self.kept = Some((
@@ -302,7 +311,7 @@ impl App {
     /// One step back towards the list, for a swipe from the edge.
     pub fn go_back(&mut self) {
         if self.settings.is_some() {
-            self.close_settings();
+            self.leave_settings();
         } else {
             self.shown = Shown::List;
         }
@@ -370,7 +379,7 @@ impl App {
                 return self.name_pointed(tx);
             }
             Key::Escape if self.settings.is_some() && self.nothing_over() => {
-                self.close_settings();
+                self.leave_settings();
             }
             Key::Escape if self.start.page && self.nothing_over() => self.close_start(),
             Key::Escape if self.phone && self.nothing_over() => return self.step_back(tx),

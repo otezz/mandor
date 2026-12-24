@@ -6,6 +6,7 @@ use rune::edit::TextEdit;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::settings::SettingsMsg;
 use super::{App, Msg, computers};
 use crate::api::{Api, Barred, Refused, ServiceToken, Unreachable};
 
@@ -198,6 +199,9 @@ impl App {
         match access {
             Some(access) => {
                 self.keep_drafts();
+                if self.address().is_some_and(|before| before != access.url) {
+                    self.host.clear();
+                }
                 self.start_over();
                 self.link.api = Some(access.api());
                 self.listen();
@@ -225,6 +229,7 @@ impl App {
         fresh.filter = self.filter;
         fresh.copy_on_select = self.copy_on_select;
         fresh.focused = self.focused;
+        fresh.host = std::mem::take(&mut self.host);
         fresh.themes = std::mem::take(&mut self.themes);
         fresh.theme = std::mem::take(&mut self.theme);
         fresh.fixed_theme = self.fixed_theme.take();
@@ -237,6 +242,37 @@ impl App {
     /// Where the Mandor is that the phone talks to.
     pub fn address(&self) -> Option<String> {
         self.link.api.as_ref().map(Api::address)
+    }
+
+    /// What that computer is called, or its address while no name is known.
+    pub fn main_name(&self) -> String {
+        match self.host.is_empty() {
+            true => self.address().unwrap_or_else(|| "Mandor".into()),
+            false => self.host.clone(),
+        }
+    }
+
+    /// Whether that computer is there, and otherwise what is wrong.
+    pub fn main_state(&self) -> Result<(), String> {
+        let up = self.link.api.as_ref().is_none_or(Api::is_up);
+        match &self.trouble {
+            Some(why) => Err(why.clone()),
+            None if up => Ok(()),
+            None => Err("Connecting".into()),
+        }
+    }
+
+    pub(super) fn look_for_host(&self) {
+        if self.phone {
+            self.link.call("app_info", json!({}), |info| {
+                let info = info.ok()?;
+                let word = |key: &str| info[key].as_str().unwrap_or("").to_owned();
+                Some(Msg::Settings(SettingsMsg::About {
+                    version: word("version"),
+                    host: word("host"),
+                }))
+            });
+        }
     }
 
     /// Asks for another Mandor, or another token of this one.
@@ -257,6 +293,7 @@ impl App {
     pub(super) fn forget_access(&mut self) {
         self.forget_drafts();
         self.start_over();
+        self.host.clear();
         self.current_before = None;
         self.split_before.clear();
         self.connecting = Some(Connecting::default());

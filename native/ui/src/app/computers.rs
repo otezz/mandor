@@ -643,6 +643,27 @@ mod tests {
     }
 
     #[test]
+    fn a_computer_shows_once_in_the_settings() {
+        let mut app = phone();
+        let pairs = found(&app, "m1");
+        app.take_same(pairs);
+        app.open_settings();
+        app.host = "desk".into();
+        assert_eq!(app.main_name(), "desk");
+        let env = rune::Env::new(true, 1.0);
+        let mut rt = rune::Runtime::new(app, crate::views::root, (400.0, 3000.0), env);
+        rt.frame(0.0);
+        rt.frame(0.02);
+        for (key, there) in [("own", true), ("m1", false), ("m2", true)] {
+            let key = format!("computer-{key}");
+            assert_eq!(rt.find(&key).is_some(), there, "{key}");
+        }
+        rt.click("change-own");
+        rt.frame(0.02);
+        assert!(rt.state.connecting.is_some());
+    }
+
+    #[test]
     fn what_is_written_waits_for_its_computer() {
         let mut app = phone();
         app.chats.drafts.entry(at("m1", "a")).or_default().text = TextEdit::new("unsent");

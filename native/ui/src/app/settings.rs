@@ -41,6 +41,8 @@ pub enum Confirm {
     Quit,
     /// Turning remote access off, which this window comes in through.
     NoRemote,
+    /// A change of the remote settings that can cut off the phone it comes from.
+    Remote(Value),
     /// The phone's Mandors and their tokens.
     Forget,
     /// The phone's own connection to this computer.
@@ -70,12 +72,27 @@ impl App {
         }
         self.menu = None;
         self.context = None;
-        self.settings = Some(Page::new(&self.prefs));
+        let mut page = Page::new(&self.prefs);
+        if self.phone {
+            page.section = Section::Computers;
+        }
+        self.settings = Some(page);
         self.shown = Shown::Session;
         self.look_for_update();
         if !self.phone {
             self.at_login(None);
         }
+        self.read_settings();
+    }
+
+    /// Reads what the page needs, when it couldn't be read before too.
+    pub(super) fn read_missing_settings(&self) {
+        if self.settings.as_ref().is_some_and(|p| p.version.is_empty()) {
+            self.read_settings();
+        }
+    }
+
+    fn read_settings(&self) {
         self.link.work(async |link, api| {
             let post = |msg| link.post(Msg::Settings(msg));
             post(SettingsMsg::Profiles(read(
@@ -137,6 +154,18 @@ impl App {
         }
     }
 
+    /// From a section back to the first page of a phone, and from there to the sessions.
+    pub fn leave_settings(&mut self) {
+        let first = self
+            .settings
+            .as_ref()
+            .is_none_or(|p| p.section == Section::Computers);
+        match self.phone && !first {
+            true => self.show_section(Section::Computers),
+            false => self.close_settings(),
+        }
+    }
+
     pub fn show_section(&mut self, section: Section) {
         self.settle_lines();
         self.menu = None;
@@ -150,6 +179,11 @@ impl App {
         if let SettingsMsg::Programs(found) = msg {
             self.take_programs(found);
             return true;
+        }
+        if let SettingsMsg::About { host, .. } = &msg
+            && !host.is_empty()
+        {
+            self.host.clone_from(host);
         }
         let Some(page) = &mut self.settings else {
             return false;
@@ -406,6 +440,14 @@ impl App {
         });
     }
 
+    /// Such a change can cut off a phone, so that asks first.
+    pub fn ask_remote(&mut self, patch: Value) {
+        match self.phone {
+            true => self.dialog = Some(Dialog::Confirm(Confirm::Remote(patch))),
+            false => self.change_remote(patch),
+        }
+    }
+
     /// Changes how Mandor is reached, from its next start on.
     pub fn change_remote(&mut self, patch: Value) {
         let Some(page) = &mut self.settings else {
@@ -448,7 +490,7 @@ impl App {
             patch["token"] = json!(token);
         }
         if patch != json!({}) {
-            self.change_remote(patch);
+            self.ask_remote(patch);
         }
     }
 
@@ -469,6 +511,7 @@ impl App {
             Confirm::RemoveMachine(m) => {
                 self.act_simply(&Place::default(), "machine_delete", json!({ "id": m.id }));
             }
+            Confirm::Remote(patch) => self.change_remote(patch),
             Confirm::Forget => self.forget_access(),
             Confirm::ForgetComputer(id) => self.forget_computer(&id),
             Confirm::NoRemote => self.change_remote(json!({ "enabled": false })),
@@ -523,6 +566,36 @@ impl App {
     }
 
     pub(super) fn keep_prefs(&mut self, settings: &Value) {
-        self.prefs = Prefs::new(settings);
+        let before = std::mem::replace(&mut self.prefs, Prefs::new(settings));
+        let Some(page) = &mut self.settings else {
+            return;
+        };
+        // What isn't being changed here follows, or closing the page would put it back.
+        for line in [Line::Editor, Line::Terminal, Line::Claude] {
+            let (old, new) = (
+                before.string(line.setting()),
+                self.prefs.string(line.setting()),
+            );
+            if old != new && page.line(line).text.trim() == old {
+                *page.line(line) = TextEdit::new(new);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo;
+
+    #[test]
+    fn closing_the_page_keeps_what_was_changed_elsewhere() {
+        let mut app = demo::app();
+        app.open_settings();
+        app.settings_line(Line::Editor).insert("vim");
+        app.apply_settings(&json!({ "claudePath": "/opt/claude", "editorCommand": "zed" }));
+        app.close_settings();
+        assert_eq!(app.prefs.string("claudePath"), "/opt/claude");
+        assert_eq!(app.prefs.string("editorCommand"), "vim");
     }
 }

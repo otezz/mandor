@@ -1,11 +1,11 @@
 //! The settings page.
 
+mod phone;
+
 use rune::{El, Image, Side, Tx};
 use serde_json::{Value, json};
 
-use crate::app::{
-    App, BELL_FILE, Confirm, Dialog, GroupEdit, Joins, Menu, PickFor, Way, short_path,
-};
+use crate::app::{App, BELL_FILE, Confirm, Dialog, GroupEdit, Joins, Menu, PickFor, short_path};
 use crate::components::icons::{BACK, CLOSE, CODE, TERMINAL};
 use crate::components::*;
 use crate::sessions::Place;
@@ -17,6 +17,9 @@ const HOURS: (f64, f64) = (1.0, 168.0);
 const POINTS: (f64, f64) = (6.0, 24.0);
 
 pub fn view(app: &App, ui: &Ui, page: &Page, beside_sidebar: bool) -> El {
+    if app.phone {
+        return phone::view(app, ui, page, beside_sidebar);
+    }
     let (icon, label) = if ui.narrow {
         (&BACK, "Back to sessions")
     } else {
@@ -40,21 +43,42 @@ pub fn view(app: &App, ui: &Ui, page: &Page, beside_sidebar: bool) -> El {
                 tx.scroll_into_view_in("settings-tabs", &*key);
             })
     });
-    let rows = match page.section {
-        Section::General => general(app, ui, page),
+    main_panel(ui, beside_sidebar)
+        .child(head)
+        .child(settings_tabs(ui, tabs))
+        .child(settings_page(ui, rows(app, ui, page)))
+}
+
+fn rows(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
+    match page.section {
+        Section::General | Section::Computers => general(app, ui, page),
         Section::Appearance => appearance(app, ui, page),
         Section::Sessions => sessions(app, ui),
         Section::Notifications => notifications(app, ui),
         Section::Groups => groups(app, ui),
         Section::Profiles => profiles(ui, page),
         Section::Machines => machines(app, ui, page),
-        Section::Remote => remote(ui, page),
+        Section::Remote => remote(app, ui, page),
         Section::About => about(app, ui, page),
-    };
-    main_panel(ui, beside_sidebar)
-        .child(head)
-        .child(settings_tabs(ui, tabs))
-        .child(settings_page(ui, rows))
+    }
+}
+
+/// What a phone says instead: it shows the settings of a computer elsewhere.
+fn or_phone<'a>(app: &App, desktop: &'a str, phone: &'a str) -> &'a str {
+    if app.phone { phone } else { desktop }
+}
+
+fn flag_copy(app: &App, ui: &Ui) -> El {
+    let about = "What you select in a conversation is copied at once.";
+    let desktop = format!("{about} For this window only.");
+    setting_row(
+        ui,
+        "Copy on select",
+        or_phone(app, &desktop, about),
+        switch(ui, "Copy on select", app.copy_on_select)
+            .key("set-copy-on-select")
+            .on_press(|a: &mut App| a.copy_on_select = !a.copy_on_select),
+    )
 }
 
 fn flag(app: &App, ui: &Ui, key: &'static str, name: &str, about: &str) -> El {
@@ -143,6 +167,21 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
             },
         )
     };
+    let resume = flag(
+        app,
+        ui,
+        "resumeOnStart",
+        "Resume sessions after a restart",
+        "Starts every session again when Mandor starts, one at a time.",
+    );
+    // The rest is for somebody who sits at that computer.
+    if app.phone {
+        let claude = [
+            dialog_text(ui, "Saved when you leave this page."),
+            command(Line::Claude),
+        ];
+        return vec![resume, setting_part(ui, claude)];
+    }
     let tray = app.tray;
     let mut own = vec![setting_row(
         ui,
@@ -152,9 +191,6 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
             .key("set-tray")
             .on_press(move |a: &mut App| a.keep_in_tray(!tray)),
     )];
-    if app.phone {
-        own.clear();
-    }
     own.extend(page.at_login.map(|on| {
         setting_row(
             ui,
@@ -166,13 +202,7 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
         )
     }));
     let mut rows = vec![
-        flag(
-            app,
-            ui,
-            "resumeOnStart",
-            "Resume sessions after a restart",
-            "Starts every session again when Mandor starts, one at a time.",
-        ),
+        resume,
         flag(
             app,
             ui,
@@ -180,14 +210,7 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
             "Start Mandor hidden",
             "Mandor starts in the tray, without its own window. Sessions run as usual.",
         ),
-        setting_row(
-            ui,
-            "Copy on select",
-            "What you select in a conversation is copied at once. For this window only.",
-            switch(ui, "Copy on select", app.copy_on_select)
-                .key("set-copy-on-select")
-                .on_press(|a: &mut App| a.copy_on_select = !a.copy_on_select),
-        ),
+        flag_copy(app, ui),
         setting_row(
             ui,
             "Editor",
@@ -211,55 +234,6 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
         ),
     ];
     rows.splice(2..2, own);
-    if app.phone {
-        let forget = act(ui, "forget-access", "Forget", |a| {
-            a.dialog = Some(Dialog::Confirm(Confirm::Forget));
-        });
-        let change = act(ui, "change-access", "Change", App::change_access);
-        let address = app.address().unwrap_or_default();
-        let buttons = setting_buttons([forget, change]);
-        let main = setting_row(ui, "This phone\u{2019}s Mandor", &address, buttons);
-        rows.splice(0..0, std::iter::once(main).chain(computers(app, ui)));
-    }
-    rows
-}
-
-/// The computers that the phone talks to without its Mandor.
-fn computers(app: &App, ui: &Ui) -> Vec<El> {
-    let about = "The phone connects to each by itself, so one can be off without the others.";
-    let add = act(ui, "add-computer", "Add", App::add_computer);
-    let mut rows = vec![setting_row(
-        ui,
-        "Direct connections",
-        about,
-        setting_buttons([add]),
-    )];
-    rows.extend(app.computers.iter().map(|c| {
-        let (removed, changed) = (c.id().to_owned(), c.id().to_owned());
-        let buttons = setting_buttons([
-            act(ui, &format!("forget-{}", c.id()), "Remove", move |a| {
-                let what = Confirm::ForgetComputer(removed.clone());
-                a.dialog = Some(Dialog::Confirm(what));
-            }),
-            act(ui, &format!("change-{}", c.id()), "Change", move |a| {
-                a.change_computer(&changed);
-            }),
-        ]);
-        let way = match app.way_to(c) {
-            Way::There => "Connected".to_owned(),
-            Way::Away(why) => why,
-            Way::Trying => "Connecting".to_owned(),
-        };
-        setting_row(ui, c.name(), &format!("{}\n{way}", c.address()), buttons)
-    }));
-    rows.extend(app.not_added().map(|m| {
-        let url = m.url.clone();
-        let add = act(ui, &format!("add-{}", m.id), "Add", move |a| {
-            a.add_known(&url);
-        });
-        let about = format!("{}\nNot on this phone. Its Mandor knows it.", m.url);
-        setting_row(ui, &m.name, &about, setting_buttons([add]))
-    }));
     rows
 }
 
@@ -277,13 +251,21 @@ fn appearance(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
         setting_row(
             ui,
             "Theme",
-            "For this window and Mandor's own.",
+            or_phone(
+                app,
+                "For this window and Mandor's own.",
+                "For this phone and for Mandor's own window there.",
+            ),
             pick(app, ui, Menu::Theme, "Theme", name),
         ),
         setting_row(
             ui,
             "Terminal text size",
-            "In points. Ctrl and + or \u{2212} makes all of this window larger or smaller.",
+            or_phone(
+                app,
+                "In points. Ctrl and + or \u{2212} makes all of this window larger or smaller.",
+                "In points. For this phone and for Mandor's own window there.",
+            ),
             number(ui, "terminalFontSize", points, POINTS, &points.to_string()),
         ),
         setting_row(
@@ -441,7 +423,11 @@ fn notifications(app: &App, ui: &Ui) -> Vec<El> {
             ui,
             "notifications",
             "Desktop notifications",
-            "When a session needs you and you aren't in this window or Mandor's own.",
+            or_phone(
+                app,
+                "When a session needs you and you aren't in this window or Mandor's own.",
+                "On that computer, when a session needs you and you aren't in Mandor there.",
+            ),
         ),
         flag(
             app,
@@ -455,14 +441,22 @@ fn notifications(app: &App, ui: &Ui) -> Vec<El> {
             ui,
             "pushWhileFocused",
             "Always push to phones",
-            "Even while you are at this computer. Phones are set up from the phone.",
+            or_phone(
+                app,
+                "Even while you are at this computer. Phones are set up from the phone.",
+                "To phones that use Mandor in a browser, even while you are at that computer.",
+            ),
         ),
         flag(
             app,
             ui,
             "bellSound",
             "Bell sound",
-            "When a session needs you. Mandor's own window plays it, or this one without it.",
+            or_phone(
+                app,
+                "When a session needs you. Mandor's own window plays it, or this one without it.",
+                "On that computer, when a session needs you.",
+            ),
         ),
         setting_row(ui, "Sound", &file_name(sound), setting_buttons(buttons)),
     ]
@@ -577,8 +571,13 @@ fn profiles(ui: &Ui, page: &Page) -> Vec<El> {
 }
 
 fn machines(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
-    let about = "Other computers running Mandor with remote access on. Their sessions show in the \
-                 sidebar, and sessions here can work with sessions there.";
+    let about = or_phone(
+        app,
+        "Other computers running Mandor with remote access on. Their sessions show in the \
+         sidebar, and sessions here can work with sessions there.",
+        "Other computers running Mandor that this one connects to. Their sessions show in its \
+         sidebar, and can work with those here. For this phone they are added under Computers.",
+    );
     let Some(all) = &app.machines else {
         let (why, restart) = if app.update {
             let restart = act(ui, "restart-for-machines", "Restart Mandor", |a| {
@@ -621,10 +620,12 @@ fn machines(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
         rows.push(setting_row(ui, &m.name, about, setting_buttons(buttons)));
     }
     let own = format!(
-        "This one calls itself {}. Give it that name on the others, so their sessions can answer.",
+        "{} {}. Give it that name on the others, so their sessions can answer.",
+        or_phone(app, "This one calls itself", "It calls itself"),
         page.host
     );
-    rows.push(setting_row(ui, "This computer", &own, nothing()));
+    let whose = or_phone(app, "This computer", "Its own name");
+    rows.push(setting_row(ui, whose, &own, nothing()));
     rows
 }
 
@@ -705,7 +706,7 @@ fn about(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
 }
 
 /// How Mandor is reached from elsewhere. This window comes in the same way.
-fn remote(ui: &Ui, page: &Page) -> Vec<El> {
+fn remote(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
     let Some(r) = &page.remote else {
         let about = "This Mandor can't change it from here. Its own window can.";
         return vec![setting_row(ui, "Remote access", about, nothing())];
@@ -720,7 +721,11 @@ fn remote(ui: &Ui, page: &Page) -> Vec<El> {
     let mut rows = vec![setting_row(
         ui,
         "Allow remote access",
-        "For browsers, phones and this window. By itself it reaches this computer only; a tunnel you trust, such as Tailscale, brings it elsewhere.",
+        or_phone(
+            app,
+            "For browsers, phones and this window. By itself it reaches this computer only; a tunnel you trust, such as Tailscale, brings it elsewhere.",
+            "For browsers and phones, this one too. By itself it reaches that computer only; a tunnel you trust, such as Tailscale, brings it elsewhere.",
+        ),
         on,
     )];
     let said = |words: &str, error| event_line(ui, words, error).key("remote-said");
@@ -741,7 +746,10 @@ fn remote(ui: &Ui, page: &Page) -> Vec<El> {
         "Any device on the same network can then try to connect, without a tunnel. It needs a token.",
         switch(ui, "Allow the local network", lan)
             .key("set-lan")
-            .on_press(move |a: &mut App| a.change_remote(json!({ "bindLan": !lan }))),
+            .on_press(move |a: &mut App| match lan {
+                true => a.ask_remote(json!({ "bindLan": false })),
+                false => a.change_remote(json!({ "bindLan": true })),
+            }),
     ));
     let host = if lan { &page.host } else { "127.0.0.1" };
     let address = format!("http://{host}:{}", r.port);
@@ -752,7 +760,7 @@ fn remote(ui: &Ui, page: &Page) -> Vec<El> {
     rows.push(setting_row(ui, "Address", &address, copy));
     if r.token {
         let remove = act(ui, "remove-token", "Remove", |a| {
-            a.change_remote(json!({ "token": "" }));
+            a.ask_remote(json!({ "token": "" }));
         });
         let about = "One is set. Everything that connects has to bring it.";
         rows.push(setting_row(ui, "Token", about, remove));
@@ -789,6 +797,9 @@ fn remote(ui: &Ui, page: &Page) -> Vec<El> {
 /// The menus of the page.
 pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
     let which = app.menu?;
+    if app.phone && app.settings.is_some() && app.main_state().is_err() {
+        return None;
+    }
     let set = |item: El, value: &str, key: &'static str| {
         let to: Value = json!(value);
         item.key(format!("item-{value}"))
@@ -929,13 +940,17 @@ pub fn confirm_dialog(app: &App, ui: &Ui, what: &Confirm) -> El {
         ),
         Confirm::Restart => (
             "Restart Mandor?".into(),
-            format!("{} This window connects again by itself.", stops(app)),
+            format!(
+                "{} {} connects again by itself.",
+                stops(app),
+                or_phone(app, "This window", "This phone")
+            ),
             "Restart",
         ),
         Confirm::Forget => (
             "Forget this Mandor?".into(),
             match app.computers.iter().next() {
-                Some(_) => "Its address and token are removed from this phone, and those of the direct connections too. All sessions keep running.",
+                Some(_) => "Its address and token are removed from this phone, and those of the other computers too. All sessions keep running.",
                 None => "Its address and token are removed from this phone. Its sessions keep running.",
             }
             .into(),
@@ -951,14 +966,25 @@ pub fn confirm_dialog(app: &App, ui: &Ui, what: &Confirm) -> El {
         }
         Confirm::NoRemote => (
             "Turn off remote access?".into(),
-            "Browsers, phones and this window come in through it. Once Mandor has restarted, only its own window can turn it on again.".into(),
+            or_phone(
+                app,
+                "Browsers, phones and this window come in through it. Once Mandor has restarted, only its own window can turn it on again.",
+                "This phone comes in through it. Once Mandor has restarted, the phone loses its connection, and only Mandor's own window can turn it on again.",
+            )
+            .into(),
             "Turn off",
+        ),
+        Confirm::Remote(_) => (
+            "Change how Mandor is reached?".into(),
+            "This phone can lose its connection once Mandor has restarted. You then set the new address or token under Computers, Change.".into(),
+            "Change it",
         ),
         Confirm::Quit => (
             "Quit Mandor?".into(),
             format!(
-                "{} This window has nothing to show until Mandor runs again.",
-                stops(app)
+                "{} {} has nothing to show until Mandor runs again.",
+                stops(app),
+                or_phone(app, "This window", "This phone")
             ),
             "Quit",
         ),

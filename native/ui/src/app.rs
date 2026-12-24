@@ -297,6 +297,8 @@ pub struct App {
     said: Option<Said>,
     /// What is selected in a conversation is copied at once.
     pub copy_on_select: bool,
+    /// What the computer that a phone is connected to calls itself.
+    pub(crate) host: String,
     /// There is no desktop around the app.
     pub phone: bool,
     /// Which Mandor to talk to is being asked.
@@ -385,6 +387,7 @@ impl App {
             next_second: 0.0,
             said: None,
             copy_on_select: false,
+            host: String::new(),
             phone: false,
             connecting: None,
             tray: false,
@@ -536,6 +539,8 @@ impl App {
                 self.reconnect(|at| at.place.machine.is_none() || !phone);
                 self.report_viewing();
                 self.load_approvals(None);
+                self.read_missing_settings();
+                self.look_for_host();
                 self.look_for_update();
                 self.look_for_programs();
                 false

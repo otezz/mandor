@@ -85,11 +85,13 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         .children(title_bar)
         .children(lost.map(|why| {
             let others = app.computers.iter().next().is_some();
-            let words = match app.address().filter(|_| others) {
-                Some(address) if why == UNREACHABLE => {
-                    format!("Can't reach {address}. What you see of it may be out of date; trying again.")
+            let words = match others.then(|| app.main_name()) {
+                Some(name) if why == UNREACHABLE => {
+                    format!(
+                        "Can't reach {name}. What you see of it may be out of date; trying again."
+                    )
                 }
-                Some(address) => format!("{address}: {why}"),
+                Some(name) => format!("{name}: {why}"),
                 None if why == UNREACHABLE => LOST.into(),
                 None => why.clone(),
             };

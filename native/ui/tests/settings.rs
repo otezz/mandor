@@ -252,3 +252,134 @@ fn a_section_chosen_at_the_edge_comes_whole_into_view() {
     let now = elements.iter().find(|e| e.key.as_deref() == Some(&*key));
     assert!(end(now.unwrap()) <= 400.0, "{key}");
 }
+
+fn phone(section: Section) -> Runtime<App> {
+    let mut app = demo::settings(section);
+    app.on_phone();
+    window(app, (400.0, 3000.0))
+}
+
+/// The keys of what is on the page.
+fn keys(rt: &Runtime<App>, start: &str) -> Vec<String> {
+    let elements = rt.elements();
+    let keys = elements.iter().filter_map(|e| e.key.as_deref());
+    let keys = keys.filter_map(|k| k.strip_prefix(start));
+    keys.map(str::to_owned).collect()
+}
+
+#[test]
+fn a_phone_opens_at_its_computers_and_a_desktop_does_not() {
+    for (is_phone, first) in [(true, Section::Computers), (false, Section::General)] {
+        let mut app = demo::app();
+        if is_phone {
+            app.on_phone();
+        }
+        app.open_settings();
+        let rt = window(app, (400.0, 3000.0));
+        assert_eq!(rt.state.settings.as_ref().unwrap().section, first);
+        assert_eq!(rt.find("computer-main").is_some(), is_phone);
+    }
+}
+
+#[test]
+fn a_desktop_has_its_sections_and_rows() {
+    use mandor_ui::settings::SECTIONS;
+    let rt = window(demo::settings(Section::General), (1240.0, 3000.0));
+    let labels = SECTIONS.map(|(_, label)| label.to_owned());
+    assert_eq!(keys(&rt, "section-"), labels);
+    let rows = [
+        "Resume sessions after a restart",
+        "Start Mandor hidden",
+        "Keep in the tray",
+        "Start at login",
+        "Copy on select",
+        "Editor",
+        "Terminal",
+    ];
+    assert_eq!(keys(&rt, "setting-"), rows);
+}
+
+#[test]
+fn a_phone_goes_into_a_section_and_back() {
+    let mut rt = phone(Section::Computers);
+    assert!(rt.find("set-copy-on-select").is_some());
+    click(&mut rt, "section-General");
+    assert!(rt.find("set-resumeOnStart").is_some() && rt.find("claude-path").is_some());
+    for key in ["set-startHidden", "set-copy-on-select", "editor-command"] {
+        assert!(rt.find(key).is_none(), "{key}");
+    }
+    click(&mut rt, "close-settings");
+    assert!(rt.find("computer-main").is_some());
+    click(&mut rt, "section-About");
+    rt.state.go_back();
+    rt.invalidate();
+    rt.frame(0.02);
+    assert!(rt.find("computer-main").is_some());
+    click(&mut rt, "close-settings");
+    assert!(rt.state.settings.is_none());
+}
+
+#[test]
+fn without_a_connection_a_phone_shows_only_what_is_its_own() {
+    let mut rt = phone(Section::Computers);
+    rt.state.trouble = Some("It is off.".into());
+    rt.invalidate();
+    rt.frame(0.02);
+    for key in [
+        "change-access",
+        "forget-access",
+        "add-computer",
+        "add-attic",
+    ] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    assert!(rt.find("settings-away").is_some() && rt.find("section-General").is_none());
+    let mut rt = phone(Section::Remote);
+    assert!(rt.find("set-remote").is_some());
+    rt.state.trouble = Some("It is off.".into());
+    rt.invalidate();
+    rt.frame(0.02);
+    assert!(rt.find("settings-away").is_some() && rt.find("set-remote").is_none());
+}
+
+#[test]
+fn a_phone_asks_before_it_can_cut_itself_off() {
+    let mut rt = phone(Section::Remote);
+    let asked =
+        |rt: &Runtime<App>| matches!(rt.state.dialog, Some(Dialog::Confirm(Confirm::Remote(_))));
+    click(&mut rt, "remove-token");
+    assert!(asked(&rt));
+    click(&mut rt, "dialog-cancel");
+    write(&mut rt, "remote-token", "new");
+    click(&mut rt, "save-remote");
+    assert!(asked(&rt));
+}
+
+#[test]
+fn a_known_computer_is_added_with_its_address() {
+    let mut rt = phone(Section::Computers);
+    click(&mut rt, "add-attic");
+    let page = rt.state.connecting.as_ref().unwrap();
+    assert_eq!(page.url.text, "http://attic:7420");
+    click(&mut rt, "connect-cancel");
+    assert!(rt.find("computer-main").is_some());
+}
+
+#[test]
+fn nothing_covers_the_words_with_the_largest_text() {
+    let mut app = demo::settings(Section::Computers);
+    app.on_phone();
+    // An iPhone's width, with text 1.6 times as large.
+    let rt = window(app, (251.0, 3000.0));
+    let elements = rt.elements();
+    let rect = |key: &str| {
+        let found = elements.iter().find(|e| e.key.as_deref() == Some(key));
+        found.unwrap_or_else(|| panic!("no {key}")).rect
+    };
+    for key in ["change-access", "forget-access", "add-attic"] {
+        let [x, _, w, _] = rect(key);
+        assert!(x >= 0.0 && x + w <= 251.0, "{key}");
+    }
+    let ([x, y, w, h], button) = (rect("words-Mandor"), rect("forget-access"));
+    assert!(w >= 150.0 && (x + w <= button[0] || y + h <= button[1]));
+}
