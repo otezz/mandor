@@ -29,15 +29,29 @@ const SWIPED: f32 = 60.0;
 /// While Mandor doesn't answer.
 const LOST: &str = "Can't reach Mandor. What you see may be out of date; trying again.";
 
+/// How much larger everything gets for the text size that is set on the phone. The largest ones,
+/// three times the usual, would leave no room for a line; smaller ones would be hard to touch.
+fn text_scale(system: f32) -> f32 {
+    system.clamp(0.9, 1.6)
+}
+
 pub fn root(app: &App, cx: &mut Cx<App>) -> El {
-    app.saw_window(cx.window_size(), cx.is_maximized());
-    cx.zoom(app.zoom);
+    let scale = if app.phone {
+        text_scale(cx.system_text_scale())
+    } else {
+        1.0
+    };
+    let (w, h) = cx.window_size();
+    app.saw_window((w / scale, h / scale), cx.is_maximized());
+    cx.zoom(app.zoom * scale);
     let mut ui = app.ui(cx.window_size().0);
     keyboard(&ui, cx);
     cx.caption_color(ui.c.quiet);
     ui.clear = {
         let [top, right, bottom, left] = cx.safe_area();
-        [top, right, bottom.max(cx.keyboard_inset()), left]
+        // Told as if there were no zoom.
+        let zoom = app.zoom * scale;
+        [top, right, bottom.max(cx.keyboard_inset()), left].map(|inset| inset / zoom)
     };
     if let Some(page) = &app.connecting {
         return surfaced(&ui, screen(&ui)).child(connect::page(&ui, page));

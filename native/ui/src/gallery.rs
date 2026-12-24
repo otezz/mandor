@@ -6,7 +6,8 @@ use rune::{Cx, El, col, row, text};
 use crate::app::App;
 use crate::chat::diff::diff;
 use crate::components::icons::{
-    ALL, CODE, EYE, GEAR, LAPTOP, MOON, PANEL, PEN, PICTURE, TERMINAL, icon, quiet_icon,
+    ALL, CODE, EYE, GEAR, KEYBOARD, LAPTOP, MOON, PANEL, PEN, PICTURE, TERMINAL, UP, icon,
+    quiet_icon,
 };
 use crate::components::terminal::Rows;
 use crate::components::*;
@@ -319,6 +320,18 @@ pub fn terminal(app: &App, cx: &mut Cx<App>) -> El {
             ui,
             "A note under it",
             terminal_note(ui, "Claude isn't running", Some(start)),
+        ))
+        .child(part(
+            ui,
+            "Keys that a phone's keyboard lacks",
+            key_bar(
+                ui,
+                [
+                    extra_key(ui, Cap::Word("Esc")),
+                    extra_key(ui, Cap::Icon(&UP, "Up")),
+                ],
+                [extra_key(ui, Cap::Icon(&KEYBOARD, "Show the keyboard"))],
+            ),
         ))
         .child(part(ui, "Floating", col().h(120.0).child(over)))
         .child(part(

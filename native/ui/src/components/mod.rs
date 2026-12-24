@@ -56,4 +56,4 @@ pub use status::{
     state_mark, tasks_button, tasks_mark, tile, unseen_dot, usage, usage_ring, working_mark,
     yolo_mark,
 };
-pub use terminal::{terminal_note, terminal_screen};
+pub use terminal::{Cap, extra_key, key_bar, terminal_note, terminal_screen};

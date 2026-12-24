@@ -1,9 +1,12 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use rune::{El, GridRow, ImePurpose, Span, TextDecoration, TextStyle, col, el, grid, row, text};
+use rune::{
+    El, GridRow, Icon, ImePurpose, Span, TextDecoration, TextStyle, col, el, grid, row, text,
+};
 
-use crate::style::{Ui, solid, space};
+use super::icons::icon;
+use crate::style::{Ui, radius, solid, space};
 use crate::term::{At, Cell, Colors, CursorShape, Frame, flags};
 
 /// Between the panel's edge and the first cell.
@@ -217,6 +220,58 @@ pub fn terminal_screen(
             .fill(solid(colors.selection))
     });
     screen.child(cells).children(cursor).children(composed)
+}
+
+/// What a key says: a word, or an icon with the name it has.
+pub enum Cap {
+    Word(&'static str),
+    Icon(&'static Icon, &'static str),
+}
+
+/// A key that a phone's keyboard doesn't have. Pressing it leaves the keyboard as it is.
+pub fn extra_key(ui: &Ui, cap: Cap) -> El {
+    let (name, shown) = match cap {
+        Cap::Word(word) => (word, text(word).font(ui.small()).color(ui.c.text)),
+        Cap::Icon(i, name) => (name, icon(i, ui.c.text)),
+    };
+    row()
+        .h(40.0)
+        .min_w(44.0)
+        .px(space::S2)
+        .center()
+        .radius(radius::SMALL)
+        .fill(ui.c.control)
+        .press_brightness(1.3)
+        .preserve_focus_on_press(true)
+        .role("button")
+        .label(name)
+        .child(shown)
+}
+
+/// The keys under a terminal, more of them to the side, with the `last` ones always in reach.
+pub fn key_bar(
+    ui: &Ui,
+    keys: impl IntoIterator<Item = El>,
+    last: impl IntoIterator<Item = El>,
+) -> El {
+    let keys = row().gap(space::S1).children(keys);
+    row()
+        .key("key-bar")
+        .w_full()
+        .padding(space::S1)
+        .gap(space::S1)
+        .center_y()
+        .fill(ui.c.raised)
+        .preserve_focus_on_press(true)
+        .child(
+            row()
+                .key("keys")
+                .grow(1.0)
+                .min_w(0.0)
+                .scroll_x()
+                .child(keys),
+        )
+        .children(last)
 }
 
 /// Says something about the terminal under it, with a button to do about it.

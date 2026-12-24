@@ -39,11 +39,16 @@ pub fn settings_tabs(ui: &Ui, tabs: impl IntoIterator<Item = El>) -> El {
 pub fn setting_row(ui: &Ui, name: &str, about: &str, control: El) -> El {
     let mut words = col()
         .grow(1.0)
-        .min_w(0.0)
+        .min_w(ui.pick(0.0, 150.0))
         .gap(2.0)
         .child(text(name).font(ui.body_strong()).color(ui.c.text).wrap());
     if !about.is_empty() {
-        words = words.child(text(about).font(ui.body()).color(ui.c.quiet).wrap());
+        words = words.child(
+            text(about)
+                .font(ui.body())
+                .color(ui.c.quiet)
+                .wrap_anywhere(),
+        );
     }
     let line = row()
         .w_full()
@@ -64,6 +69,7 @@ pub fn setting_buttons(buttons: impl IntoIterator<Item = El>) -> El {
     row()
         .gap(space::S2)
         .flex_wrap()
+        .shrink()
         .justify_end()
         .children(buttons)
 }
