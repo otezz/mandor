@@ -12,7 +12,7 @@ is the one agreed in `design/README.md` and `design/mockup.html`.
   `MANDOR_DEMO=1` shows made-up sessions, `MANDOR_DEMO=long` a long conversation. `ios/touch/touch.sh`
   taps, types and swipes in it, and takes pictures. `ios/phone.sh` signs it
   and installs it on a paired iPhone.
-- `android/` (`mandor-android`): the same on an Android phone, not built yet. Both phone programs
+- `android/` (`mandor-android`): the same on an Android phone, tried in the emulator only so far (`android/build.sh`). Both phone programs
   only call `mandor_ui::phone::run`.
 
 ## Run
