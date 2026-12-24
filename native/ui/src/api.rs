@@ -1,6 +1,7 @@
 //! Client for a running Mandor's remote API (docs/api.md): `invoke` over HTTP and
 //! one WebSocket for events and terminal input.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
 use futures::{SinkExt as _, StreamExt as _};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
@@ -38,6 +40,17 @@ struct Inner {
     /// Has the socket's thread look whether it is still connected, or closed.
     nudge: Notify,
     closed: AtomicBool,
+    up: AtomicBool,
+    /// It is one of the `directs` of another.
+    direct: bool,
+    /// The other computers there is a connection of their own to, by their id.
+    directs: std::sync::RwLock<HashMap<String, Direct>>,
+}
+
+struct Direct {
+    api: Api,
+    /// What this Mandor calls that computer, when it can pass things on to it.
+    relay: Option<String>,
 }
 
 /// The commands a read-only client may call: they never change the server's state.
@@ -50,6 +63,8 @@ const PATIENCE: Duration = Duration::from_secs(15);
 const HASTE: Duration = Duration::from_secs(2);
 /// The least time from one try to connect to the next.
 const PAUSE: Duration = Duration::from_secs(1);
+/// That time for another computer that stays away, which may well be off.
+const LONG_PAUSE: Duration = Duration::from_secs(15);
 
 const READ_COMMANDS: &[&str] = &[
     "session_list",
@@ -97,7 +112,7 @@ impl std::fmt::Display for Barred {
 impl std::error::Error for Barred {}
 
 /// What Cloudflare Access lets a program through with, instead of somebody signing in.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceToken {
     pub id: String,
     pub secret: String,
@@ -160,6 +175,9 @@ impl Api {
                 input_rx: std::sync::Mutex::new(Some(input_rx)),
                 nudge: Notify::new(),
                 closed: AtomicBool::new(false),
+                up: AtomicBool::new(false),
+                direct: false,
+                directs: std::sync::RwLock::default(),
             }),
         }
     }
@@ -181,6 +199,65 @@ impl Api {
             inner.service_token = token;
         }
         self
+    }
+
+    /// Reaches the computer `id` over `api` from now on, whenever that is connected.
+    pub fn add_direct(&self, id: &str, mut api: Api) -> Api {
+        if let Some(inner) = Arc::get_mut(&mut api.inner) {
+            inner.direct = true;
+            inner.client_id.clone_from(&self.inner.client_id);
+        }
+        let direct = Direct {
+            api: api.clone(),
+            relay: None,
+        };
+        let old = self
+            .inner
+            .directs
+            .write()
+            .unwrap()
+            .insert(id.to_owned(), direct);
+        old.into_iter().for_each(|old| old.api.close());
+        api
+    }
+
+    pub fn drop_direct(&self, id: &str) {
+        let old = self.inner.directs.write().unwrap().remove(id);
+        old.into_iter().for_each(|old| old.api.close());
+    }
+
+    /// This Mandor can pass things on to the computer `id`, which it calls `relay`.
+    pub fn relay_direct(&self, id: &str, relay: Option<String>) {
+        if let Some(direct) = self.inner.directs.write().unwrap().get_mut(id) {
+            direct.relay = relay;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pretend_up(&self, up: bool) {
+        self.inner.up.store(up, Ordering::Relaxed);
+    }
+
+    pub fn is_up(&self) -> bool {
+        self.inner.up.load(Ordering::Relaxed)
+    }
+
+    /// The Mandor to ask for something on `machine`, and what it calls that computer if it has
+    /// to pass it on. Each request goes one way only: it may have been done even if it fails.
+    pub fn reach(&self, machine: Option<&str>) -> (Api, Option<String>) {
+        let Some(id) = machine else {
+            return (self.clone(), None);
+        };
+        let directs = self.inner.directs.read().unwrap();
+        match directs.get(id) {
+            None => (self.clone(), Some(id.to_owned())),
+            Some(d) => match &d.relay {
+                Some(relay) if self.is_up() && !d.api.is_up() => {
+                    (self.clone(), Some(relay.clone()))
+                }
+                _ => (d.api.clone(), None),
+            },
+        }
     }
 
     pub fn service_token(&self) -> Option<&ServiceToken> {
@@ -230,12 +307,16 @@ impl Api {
     /// comes back from the background with one that ended unnoticed.
     pub fn check(&self) {
         self.inner.nudge.notify_one();
+        let directs = self.inner.directs.read().unwrap();
+        directs.values().for_each(|d| d.api.check());
     }
 
     /// Ends the connection for good.
     pub fn close(&self) {
         self.inner.closed.store(true, Ordering::Relaxed);
         self.inner.nudge.notify_one();
+        let directs = self.inner.directs.read().unwrap();
+        directs.values().for_each(|d| d.api.close());
     }
 
     fn closed(&self) -> bool {
@@ -278,9 +359,10 @@ impl Api {
 
     /// Runs a command on another machine, or here for `None`. Blocking, like `invoke`.
     pub fn invoke_on(&self, machine: Option<&String>, command: &str, args: Value) -> Result<Value> {
-        match machine {
-            None => self.invoke(command, args),
-            Some(m) => self.invoke(
+        let (api, relay) = self.reach(machine.map(String::as_str));
+        match relay {
+            None => api.invoke(command, args),
+            Some(m) => api.invoke(
                 "machine_invoke",
                 json!({ "machine": m, "command": command, "args": args }),
             ),
@@ -290,20 +372,21 @@ impl Api {
     /// Where a file of this computer is for a session on `machine`: copied there first unless
     /// it is this computer. Blocking.
     pub fn place_file(&self, machine: Option<&String>, path: &Path) -> Result<String> {
-        let here = self.is_here();
+        let (api, machine) = self.reach(machine.map(String::as_str));
+        let here = api.is_here();
         if machine.is_none() && here {
             return Ok(path.to_string_lossy().into_owned());
         }
         let path = if here {
             path.to_string_lossy().into_owned()
         } else {
-            self.upload(path)?
+            api.upload(path)?
         };
         let Some(machine) = machine else {
             return Ok(path);
         };
         let args = json!({ "machine": machine, "path": path });
-        let there = self.invoke("machine_upload", args)?;
+        let there = api.invoke("machine_upload", args)?;
         there
             .as_str()
             .map(str::to_owned)
@@ -352,15 +435,27 @@ impl Api {
     }
 
     /// Asks for these machines' events, and for those of these sessions on them, until the
-    /// socket closes.
+    /// socket closes. Of each machine only over the way it is reached now.
     pub fn watch_machines<'a>(
         &self,
         ids: &[String],
         show: impl Iterator<Item = (&'a str, &'a str)>,
     ) {
-        let show = show.map(|(machine, session)| json!({ "machine": machine, "session": session }));
-        let show: Vec<Value> = show.collect();
-        let msg = json!({ "machines": { "watch": ids, "show": show } }).to_string();
+        let show: Vec<_> = show.collect();
+        let (mut watch, mut relayed) = (Vec::new(), Vec::new());
+        for id in ids {
+            let own = show.iter().filter(|(machine, _)| machine == id);
+            let own = own.map(|(_, session)| *session);
+            match self.reach(Some(id)) {
+                (_, Some(relay)) => {
+                    relayed.extend(own.map(|s| json!({ "machine": relay, "session": s })));
+                    watch.push(relay);
+                }
+                (api, None) if api.is_up() => api.show(own),
+                _ => {}
+            }
+        }
+        let msg = json!({ "machines": { "watch": watch, "show": relayed } }).to_string();
         let _ = self.inner.input.send(msg);
     }
 
@@ -370,17 +465,19 @@ impl Api {
             return;
         }
         let mut input = json!({ "id": id, "data": data });
-        if let Some(machine) = machine {
+        let (api, relay) = self.reach(machine);
+        if let Some(machine) = relay {
             input["machine"] = json!(machine);
         }
         let msg = json!({ "input": input }).to_string();
-        let _ = self.inner.input.send(msg);
+        let _ = api.inner.input.send(msg);
     }
 
     /// Runs the socket on its own thread and calls `on_event` there for each server event.
     /// Reconnects with a short backoff; `on_connect` runs after every (re)connect so the
     /// caller can reload state, since events are not replayed. `on_lost` runs whenever trying to
-    /// connect fails, not when a connection that ends can be made again at once.
+    /// connect fails, not when a connection that ends can be made again at once; for one of the
+    /// `directs` also then, as there may be another way meanwhile.
     pub fn start_events(
         &self,
         on_event: impl Fn(Event) + Send + 'static,
@@ -404,6 +501,9 @@ impl Api {
                     .expect("tokio runtime");
                 rt.block_on(async move {
                     let nudge = &api.inner.nudge;
+                    let up = |up| api.inner.up.store(up, Ordering::Relaxed);
+                    let most = if api.inner.direct { LONG_PAUSE } else { PAUSE };
+                    let mut pause = PAUSE;
                     while !api.closed() {
                         let began = Instant::now();
                         let connected = tokio::select! {
@@ -412,10 +512,17 @@ impl Api {
                         };
                         match connected {
                             Ok(ws) => {
+                                pause = PAUSE;
+                                up(true);
                                 on_connect();
-                                match run_socket(ws, &api, &mut input_rx, &on_event).await {
+                                let ended = run_socket(ws, &api, &mut input_rx, &on_event).await;
+                                up(false);
+                                match &ended {
                                     Ok(()) => log::info!("socket closed"),
                                     Err(e) => log::warn!("socket error: {e:#}"),
+                                }
+                                if api.inner.direct && !api.closed() {
+                                    on_lost(&anyhow!("the connection ended"));
                                 }
                             }
                             Err(e) => {
@@ -425,8 +532,10 @@ impl Api {
                             }
                         }
                         tokio::select! {
-                            () = tokio::time::sleep_until(began + PAUSE) => {}
-                            () = nudge.notified() => {}
+                            () = tokio::time::sleep_until(began + pause) => {
+                                pause = (pause * 2).min(most);
+                            }
+                            () = nudge.notified() => pause = PAUSE,
                         }
                     }
                 });
@@ -453,6 +562,9 @@ impl Api {
             Ok((ws, _)) => Ok(ws),
             Err(tungstenite::Error::Http(res)) if barred(res.status().as_u16(), res.headers()) => {
                 Err(Barred.into())
+            }
+            Err(tungstenite::Error::Http(res)) if res.status().as_u16() == 401 => {
+                Err(Refused.into())
             }
             Err(e) => Err(e.into()),
         }
@@ -573,7 +685,7 @@ mod tests {
                 let mut asked = Vec::new();
                 let whole = |asked: &[u8]| {
                     let get = asked.starts_with(b"GET") && asked.ends_with(b"\r\n\r\n");
-                    get || asked.ends_with(b"{}")
+                    get || asked.ends_with(b"}")
                 };
                 while !whole(&asked) {
                     let mut part = [0; 4096];
@@ -609,6 +721,37 @@ mod tests {
             }
         }
         api.close();
+    }
+
+    #[test]
+    fn a_request_goes_one_way_only_and_a_token_only_to_its_own_computer() {
+        const OK: &str = "200 OK\r\nContent-Length: 0";
+        let (main, passed_on) = answering(&[OK]);
+        let (there, direct) = answering(&["500 Oops\r\nContent-Length: 0", OK]);
+        let main = Api::new(main, "main-token".into(), false);
+        let id = "own".to_owned();
+        let api = main.add_direct(&id, Api::new(there, "own-token".into(), false));
+        main.relay_direct(&id, Some("m1".into()));
+        let send = || main.invoke_on(Some(&id), "chat_send", json!({}));
+
+        main.pretend_up(true);
+        api.pretend_up(true);
+        assert!(send().is_err());
+        let asked = direct.recv().unwrap();
+        assert!(asked.contains("/chat_send") && asked.contains("bearer own-token"));
+        assert!(passed_on.try_recv().is_err(), "it may have been done");
+
+        api.pretend_up(false);
+        send().unwrap();
+        let asked = passed_on.recv().unwrap();
+        assert!(asked.contains("/machine_invoke") && asked.contains("bearer main-token"));
+        assert!(asked.contains("\"m1\"") && !asked.contains("own-token"));
+
+        main.pretend_up(false);
+        send().unwrap();
+        assert!(direct.recv().unwrap().contains("/chat_send"));
+        main.drop_direct(&id);
+        assert!(api.closed() && main.reach(Some(&id)).1.is_some());
     }
 
     #[test]

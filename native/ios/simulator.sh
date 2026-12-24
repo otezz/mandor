@@ -9,7 +9,9 @@ out=${OUT:-$target/ios-trial}
 id=com.otezz.mandor-native.trial
 cd "$here"
 
-cargo build -p mandor-ios --locked --target aarch64-apple-ios-sim
+# Without an identity of its own the app gets no keychain, and forgets its connections.
+cargo rustc -p mandor-ios --locked --target aarch64-apple-ios-sim -- \
+    -C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$here/ios/simulator.entitlements"
 rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]\{7\}\).*/\1/p' Cargo.toml)
 rune=$(ls -d ~/.cargo/git/checkouts/rune-*/"$rev" | head -1)
 "$rune/scripts/ios-app" --manifest-path "$here/Cargo.toml" -p mandor-ios --name Mandor \

@@ -295,12 +295,13 @@ impl App {
         api.watch_machines(&self.machine_ids(), away);
     }
 
-    /// The socket is new: nothing was sent since the last one closed.
-    pub(super) fn reconnect_chats(&mut self) {
+    /// The socket to where these are is new: nothing was sent since the last one closed.
+    pub(super) fn reconnect_chats(&mut self, there: &impl Fn(&SessionRef) -> bool) {
         let panes = self.panes().to_vec();
-        self.chats.recent.retain(|at| panes.contains(at));
-        self.chats.open.retain(|at, _| panes.contains(at));
-        for c in self.chats.open.values_mut() {
+        let stays = |at: &SessionRef| panes.contains(at) || !there(at);
+        self.chats.recent.retain(stays);
+        self.chats.open.retain(|at, _| stays(at));
+        for (_, c) in self.chats.open.iter_mut().filter(|(at, _)| there(at)) {
             c.reload();
         }
         self.show_streams();

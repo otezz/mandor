@@ -167,7 +167,8 @@ impl App {
         let claim = std::mem::take(&mut t.claim);
         let at = at.clone();
         self.link.work(move |link, api| {
-            let tell = |rows: usize| match &at.place.machine {
+            let (api, relay) = api.reach(at.place.machine.as_deref());
+            let tell = |rows: usize| match &relay {
                 None => api.invoke(
                     "resize_pty",
                     json!({
@@ -182,7 +183,7 @@ impl App {
                 ),
             };
             let told = || -> Result<Value> {
-                if claim && at.place.machine.is_none() {
+                if claim && relay.is_none() {
                     let args = json!({ "id": at.id, "clientId": api.client_id() });
                     api.invoke("claim_control", args)?;
                 }
@@ -256,11 +257,12 @@ impl App {
         self.on_screen(&at)
     }
 
-    /// The socket is new: the server forgot the sizes, and output was missed.
-    pub(super) fn reconnect_terminals(&mut self) {
+    /// The socket to where these are is new: the server forgot the sizes, and output was missed.
+    pub(super) fn reconnect_terminals(&mut self, there: &impl Fn(&SessionRef) -> bool) {
         let panes = self.panes().to_vec();
-        self.terminals.open.retain(|at, _| panes.contains(at));
-        for t in self.terminals.open.values_mut() {
+        let open = &mut self.terminals.open;
+        open.retain(|at, _| panes.contains(at) || !there(at));
+        for (_, t) in open.iter_mut().filter(|(at, _)| there(at)) {
             t.shown = false;
             t.redraw = true;
         }
