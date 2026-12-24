@@ -53,11 +53,17 @@ impl Push {
 /// A change of `Push`, or why it can't be made.
 type Changed = anyhow::Result<Push>;
 
+/// An address that ends like this asks for a session: a notification's, or a link from another
+/// Mandor.
+const TOLD: &str = "#session=";
+
 /// The page around the app.
 pub struct Page {
     url: String,
     /// There is an entry in the browser's history for what Back would leave.
     entered: bool,
+    /// The address still has the session it asked for, which a reload shouldn't go back to.
+    asked: bool,
     pub push: Push,
 }
 
@@ -65,11 +71,19 @@ impl App {
     /// The app is a page of a browser, at `url`.
     pub fn in_page(&mut self, url: String, touch: bool) {
         self.touch = touch;
+        let (url, told) = match url.split_once(TOLD) {
+            Some((url, id)) => (url.to_owned(), Some(id.to_owned())),
+            None => (url, None),
+        };
         self.page = Some(Page {
             url,
             entered: false,
+            asked: told.is_some(),
             push: Push::Unknown,
         });
+        if let Some(id) = told {
+            self.open_told(&id);
+        }
     }
 
     /// Whether Back has something to close or to leave in here, on a small screen.
@@ -82,6 +96,11 @@ impl App {
     pub(super) fn follow_history(&mut self, tx: &mut Tx) {
         let wanted = self.can_step_back();
         let Some(page) = &mut self.page else { return };
+        if std::mem::take(&mut page.asked)
+            && let Err(e) = tx.replace_url(&page.url)
+        {
+            log::warn!("the address stays as it is: {e}");
+        }
         if wanted == page.entered {
             return;
         }
@@ -93,9 +112,14 @@ impl App {
         }
     }
 
-    /// The browser went back, which took the entry away.
-    pub fn went_back(&mut self, _: &str, tx: &mut Tx) {
+    /// The address changed: to a session's, or the browser went back, which took the entry away.
+    pub fn address_changed(&mut self, url: &str, tx: &mut Tx) {
         let Some(page) = &mut self.page else { return };
+        if let Some((_, id)) = url.split_once(TOLD) {
+            page.asked = true;
+            self.open_told(id);
+            return self.follow_history(tx);
+        }
         if !std::mem::take(&mut page.entered) || !self.can_step_back() {
             return;
         }

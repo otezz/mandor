@@ -10,7 +10,7 @@ fn page(mut app: App, w: f32) -> Runtime<App> {
     app.in_page(URL.into(), w < 700.0);
     let mut rt = Runtime::new(app, views::root, (w, 800.0), Env::new(true, 1.0));
     rt.poll = Some(App::poll);
-    rt.hooks.on_url_change = Some(App::went_back);
+    rt.hooks.on_url_change = Some(App::address_changed);
     rt.set_current_url(Some(URL));
     rest(&mut rt);
     rt
@@ -103,4 +103,17 @@ fn a_browser_hands_over_what_is_pasted_by_itself() {
     assert!(!app.terminal_typed(&key('v'), &mut Tx::default()));
     assert!(app.terminal_key(&key('v'), &mut Tx::default()), "a button");
     assert!(app.terminal_typed(&key('l'), &mut Tx::default()));
+}
+
+#[test]
+fn an_address_can_ask_for_a_session() {
+    let mut rt = page(on_the_list(), 390.0);
+    rt.notify_popstate(&format!("{URL}#session=titles"));
+    rest(&mut rt);
+    assert_eq!(rt.state.current, Some(demo::here("titles")));
+    assert_eq!(rt.state.shown, Shown::Session);
+
+    let mut app = on_the_list();
+    app.in_page(format!("{URL}#session=config"), false);
+    assert_eq!(app.current, Some(demo::here("config")));
 }
