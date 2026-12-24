@@ -76,7 +76,7 @@ async fn run(app: AppHandle, config: RemoteConfig) -> Result<(), String> {
     }
     let token = config.token.trim().to_string();
     let cookie = token_cookie_name(config.port);
-    let router = crate::new_page::mount(Router::new());
+    let router = crate::page::mount(Router::new());
     let router = crate::webeditor::mount(router, editor_proxy)
         .route("/ws", get(ws_handler))
         // Above the 2 MB default: a chat message can carry pasted images.
@@ -200,6 +200,7 @@ async fn check_token(
 /// page's query string, so they can't carry the token. They're static and hold
 /// nothing private.
 fn is_install_asset(path: &str) -> bool {
+    let path = path.strip_prefix("/old").unwrap_or(path);
     !path.contains("..")
         && (path == "/manifest.webmanifest" || path == "/sw.js" || path.starts_with("/icons/"))
 }
@@ -215,8 +216,11 @@ fn query_param<'q>(query: &'q str, key: &str) -> Option<&'q str> {
 // --- static assets (the same ui/ the desktop webview loads) ---
 
 async fn asset_handler(uri: Uri, headers: HeaderMap) -> Response {
-    let path = uri.path().trim_start_matches('/');
-    let path = if path.is_empty() { "index.html" } else { path };
+    asset(uri.path().trim_start_matches('/'), &headers)
+}
+
+/// A file of the old window's page.
+pub fn asset(path: &str, headers: &HeaderMap) -> Response {
     let Some(file) = UiAssets::get(path) else {
         return (StatusCode::NOT_FOUND, "not found").into_response();
     };
@@ -228,7 +232,7 @@ async fn asset_handler(uri: Uri, headers: HeaderMap) -> Response {
         (header::ETAG, etag.clone()),
         (header::CACHE_CONTROL, "no-cache".to_string()),
     ];
-    if etag_matches(&headers, &etag) {
+    if etag_matches(headers, &etag) {
         return (StatusCode::NOT_MODIFIED, cache).into_response();
     }
     let mime = mime_guess::from_path(path).first_or_octet_stream();
@@ -1364,6 +1368,9 @@ mod tests {
         assert!(is_install_asset("/manifest.webmanifest"));
         assert!(is_install_asset("/sw.js"));
         assert!(is_install_asset("/icons/icon-192.png"));
+        assert!(is_install_asset("/old/sw.js"));
+        assert!(!is_install_asset("/old/"));
+        assert!(!is_install_asset("/old/app.js"));
         assert!(!is_install_asset("/"));
         assert!(!is_install_asset("/index.html"));
         assert!(!is_install_asset("/api/invoke/write_pty"));

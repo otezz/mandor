@@ -2,7 +2,8 @@
 
 A native desktop client of a running Mandor, drawn with
 [Rune](https://github.com/anomalyco/rune). It talks to the remote API
-(`docs/api.md`) only, so the Tauri app is untouched and either can be used. The look
+(`docs/api.md`) only. Where it is installed beside Mandor and Remote access is on, starting
+Mandor opens this window, and `mandor --old-window` the one before it. The look
 is the one agreed in `design/README.md` and `design/mockup.html`.
 
 - `ui/` (`mandor-ui`): everything on screen, with no platform code.
@@ -48,8 +49,8 @@ mandor-native --scene gallery --snap out.png --settle --size 1240x1000
 
 ## In a browser
 
-The same interface as a page. Mandor serves it at `/new/`, beside its own page, when it was
-packed before Mandor was built:
+The same interface as a page. Mandor serves it at `/`, and the page before it at `/old/`, when it
+was packed before Mandor was built. Without it the old one is at `/` too:
 
 ```bash
 native/web/build.sh                       # prints the folder with the page
@@ -57,13 +58,17 @@ bun native/web/pack.ts <folder>           # into native/web/dist, for the next b
 bun native/web/serve.ts <folder>          # or on its own: http://127.0.0.1:7430
 ```
 
-It takes the place of Mandor's own page once it has terminals and notifications too.
 `serve.ts` passes everything but the page's own files on to Mandor, which checks the token as it
 does for its own page: open `http://127.0.0.1:7430/?token=...` once, a cookie does the rest. The
 build needs the `wasm32-unknown-unknown` target and `wasm-bindgen` in the version of `Cargo.lock`.
 
-- Not there: notifications while the page is closed, the terminal view (its emulator doesn't build for a browser), the tray, launch at
-  login, and direct connections to other computers, which go through Mandor.
+- Not there: the tray, launch at login, and direct connections to other computers, which go
+  through Mandor.
+- It can be put on a phone's home screen. "Notify this device" in the settings has Mandor tell the
+  browser what needs you while the page is closed. That needs https, and on an iPhone the home
+  screen. Real delivery to a phone hasn't been tried with this page.
+- The terminal's emulator is a copy of `alacritty_terminal` in `vendor/`, without the parts that
+  start programs, which don't build for a browser.
 - "Open in a new window" opens a tab. Drafts and the look are kept in the browser's own storage.
 - Drawn with WebGPU over https or on localhost, where there is a graphics card for it, and on the
   processor otherwise.

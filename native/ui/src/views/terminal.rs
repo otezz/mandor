@@ -41,7 +41,7 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> Vec<El> {
         .on_focus_change(|a: &mut App, focused, _| a.terminals.focused = focused)
         .on_key(App::terminal_key)
         .on_wheel(move |a: &mut App, w, _: &mut Tx| a.terminal_wheel(&wheel, w));
-    let screen = match app.phone {
+    let screen = match app.touch {
         true => fingers(screen, at),
         false => screen.focus_on_press().on_drag(App::terminal_drag),
     };
@@ -54,7 +54,7 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> Vec<El> {
     std::iter::once(screen.children(jump))
         .chain(state(app, ui, at, t))
         .chain(
-            (app.phone && t.running && (app.can_write() || app.is_made_up()))
+            (app.touch && t.running && (app.can_write() || app.is_made_up()))
                 .then(|| keys(app, ui, t)),
         )
         .collect()

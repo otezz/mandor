@@ -60,9 +60,9 @@ impl App {
         self.write_in(START_NAME, tx);
     }
 
-    /// Takes the keyboard to a field, but not on a phone, where it would cover what else there is.
+    /// Takes the keyboard to a field, but not where one is on the screen: it would cover what else there is.
     fn write_in(&self, field: &'static str, tx: &mut Tx) {
-        if !self.phone {
+        if !self.touch {
             tx.focus_when_shown(field, false);
         }
     }

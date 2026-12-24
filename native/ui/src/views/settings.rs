@@ -435,7 +435,16 @@ fn notifications(app: &App, ui: &Ui) -> Vec<El> {
     });
     let hear = act(ui, "try-sound", "Play", App::try_bell);
     let buttons = usual.into_iter().chain([choose, hear]);
-    vec![
+    let here = app.push().map(|push| {
+        let name = "Notify this device";
+        let switch = push.switch().map_or_else(spacer, |on| {
+            switch(ui, name, on)
+                .key("set-push")
+                .on_press(move |a: &mut App| a.set_push(!on))
+        });
+        setting_row(ui, name, push.about(), switch)
+    });
+    let rows = vec![
         flag(
             app,
             ui,
@@ -477,7 +486,8 @@ fn notifications(app: &App, ui: &Ui) -> Vec<El> {
             ),
         ),
         setting_row(ui, "Sound", &file_name(sound), setting_buttons(buttons)),
-    ]
+    ];
+    here.into_iter().chain(rows).collect()
 }
 
 fn groups(app: &App, ui: &Ui) -> Vec<El> {

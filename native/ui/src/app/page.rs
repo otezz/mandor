@@ -1,0 +1,189 @@
+//! What is different for the app as a page: the browser's Back, and notifications while the page
+//! is closed.
+
+use rune::Tx;
+
+#[cfg(target_arch = "wasm32")]
+use super::Msg;
+use super::{App, Shown};
+#[cfg(target_arch = "wasm32")]
+use crate::browser;
+use crate::sessions::SessionRef;
+
+/// Whether this browser rings for Mandor while the page is closed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Push {
+    #[default]
+    Unknown,
+    On,
+    Off,
+    Insecure,
+    /// An iPhone only offers it to a page on the home screen.
+    HomeScreenFirst,
+    Unsupported,
+    Blocked,
+}
+
+impl Push {
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::Unknown => "Looking whether this browser can.",
+            Self::On | Self::Off => {
+                "Tells this device when a session needs you and nobody is at the computer."
+            }
+            Self::Insecure => "Needs a secure connection: open Mandor at an https:// address.",
+            Self::HomeScreenFirst => {
+                "First choose Share, then Add to Home Screen, and turn it on in the app from there."
+            }
+            Self::Unsupported => "This browser can't.",
+            Self::Blocked => "Blocked for this page in the browser's own settings.",
+        }
+    }
+
+    /// Whether it is on, where that can be changed.
+    pub fn switch(self) -> Option<bool> {
+        match self {
+            Self::On => Some(true),
+            Self::Off => Some(false),
+            _ => None,
+        }
+    }
+}
+
+/// A change of `Push`, or why it can't be made.
+type Changed = anyhow::Result<Push>;
+
+/// The page around the app.
+pub struct Page {
+    url: String,
+    /// There is an entry in the browser's history for what Back would leave.
+    entered: bool,
+    pub push: Push,
+}
+
+impl App {
+    /// The app is a page of a browser, at `url`.
+    pub fn in_page(&mut self, url: String, touch: bool) {
+        self.touch = touch;
+        self.page = Some(Page {
+            url,
+            entered: false,
+            push: Push::Unknown,
+        });
+    }
+
+    /// Whether Back has something to close or to leave in here, on a small screen.
+    fn can_step_back(&self) -> bool {
+        let inside = self.shown == Shown::Session && !self.only_session();
+        self.is_narrow() && (inside || !self.nothing_over())
+    }
+
+    /// Keeps an entry in the browser's history as long as Back has something to do here.
+    pub(super) fn follow_history(&mut self, tx: &mut Tx) {
+        let wanted = self.can_step_back();
+        let Some(page) = &mut self.page else { return };
+        if wanted == page.entered {
+            return;
+        }
+        page.entered = wanted;
+        if !wanted {
+            tx.history_back();
+        } else if let Err(e) = tx.push_url(&page.url) {
+            log::warn!("no entry for Back: {e}");
+        }
+    }
+
+    /// The browser went back, which took the entry away.
+    pub fn went_back(&mut self, _: &str, tx: &mut Tx) {
+        let Some(page) = &mut self.page else { return };
+        if !std::mem::take(&mut page.entered) || !self.can_step_back() {
+            return;
+        }
+        if self.nothing_over() {
+            self.step_back(tx);
+        } else {
+            self.menu = None;
+            self.context = None;
+            self.viewing = None;
+            self.renaming = None;
+            self.text_menu = None;
+            match self.picking.is_some() {
+                true => self.picking = None,
+                false => self.dialog = None,
+            }
+        }
+        self.follow_history(tx);
+    }
+
+    /// Opens the session a notification was about, once it is known.
+    pub fn open_told(&mut self, id: &str) {
+        let known = self.sections.iter().filter(|s| s.place.machine.is_none());
+        let at = known
+            .flat_map(|s| s.list.sessions.iter().map(move |one| (s, one)))
+            .find(|(_, one)| one.id == id)
+            .map(|(s, one)| SessionRef {
+                place: s.place.clone(),
+                id: one.id.clone(),
+            });
+        match at {
+            Some(at) => self.open(at),
+            None => self.told = Some(id.to_owned()),
+        }
+    }
+
+    pub fn push(&self) -> Option<Push> {
+        self.page.as_ref().map(|p| p.push)
+    }
+
+    pub(super) fn push_changed(&mut self, to: Changed) {
+        let Some(page) = &mut self.page else { return };
+        match to {
+            Ok(push) => page.push = push,
+            Err(e) => {
+                if page.push == Push::Unknown {
+                    page.push = Push::Unsupported;
+                }
+                self.say_trouble(format!("Notifications: {e:#}"));
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn look_for_push(&self) {}
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_push(&mut self, _: bool) {}
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn look_for_push(&self) {
+        self.link
+            .work(async |link, api| link.post(Msg::Push(browser::look(api).await)));
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn hear_notifications(&self) {
+        let link = self.link.clone();
+        browser::on_notification(move |id| link.post(Msg::OpenTold(id)));
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn set_push(&mut self, on: bool) {
+        let asking = match on.then(browser::ask).transpose() {
+            Ok(asking) => asking,
+            Err(e) => return self.push_changed(Err(e)),
+        };
+        self.link.work(async move |link, api| {
+            link.post(Msg::Push(match asking {
+                Some(asking) => browser::turn_on(api, asking).await,
+                None => browser::turn_off(api).await,
+            }));
+        });
+    }
+
+    /// After a list was read.
+    pub(super) fn open_told_before(&mut self) {
+        if let Some(id) = self.told.take() {
+            self.open_told(&id);
+        }
+    }
+}

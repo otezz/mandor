@@ -9,8 +9,9 @@ mod client_store;
 mod machine_link;
 mod machines;
 mod mcp;
-mod new_page;
+mod native_window;
 mod notifier;
+mod page;
 mod pty;
 mod pull_requests;
 mod push;
@@ -947,6 +948,14 @@ fn window_state_flags() -> StateFlags {
     }
 }
 
+/// Opens the native window where there is one, and else the main window.
+fn show_window(app: &tauri::AppHandle) {
+    match native_window::program() {
+        Some(native) => native_window::show(&native),
+        None => show_main(app),
+    }
+}
+
 /// Reveal and focus the main window (from the tray or a second-instance launch).
 /// Callable from any thread (the single-instance callback runs on a D-Bus
 /// thread): building the window off the main thread deadlocks on the
@@ -1045,7 +1054,16 @@ fn main() {
 
     let relaunched = std::env::var_os(RELAUNCH_ENV).is_some();
     let hidden_arg = std::env::args().any(|a| a == "--hidden");
-    let headless = std::env::args().any(|a| a == "--headless");
+    let mut headless = std::env::args().any(|a| a == "--headless");
+    let old_window = std::env::args().any(|a| a == native_window::OLD_WINDOW);
+    if let (false, false, Some(native)) = (headless, old_window, native_window::program()) {
+        headless = true;
+        // By this process even when Mandor runs already: the desktop lets the
+        // program it has just started take the focus, and what that starts.
+        if !(relaunched || hidden_arg || launched_by_gnome_autostart()) {
+            native_window::show(&native);
+        }
+    }
     HEADLESS.store(headless, Ordering::Relaxed);
     std::env::remove_var(RELAUNCH_ENV); // keep it out of session PTYs
 
@@ -1063,8 +1081,12 @@ fn main() {
     tauri::Builder::default()
         // Must be first: focus the existing window instead of launching a duplicate.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            // Another headless launch (a login item, say) has nothing to show.
-            if !argv.iter().any(|a| a == "--headless") {
+            // Another headless launch (a login item, say) has nothing to show,
+            // and one that opens the native window has done so itself.
+            let asks = |flag: &str| argv.iter().any(|a| a == flag);
+            if asks(native_window::OLD_WINDOW)
+                || !asks("--headless") && native_window::program().is_none()
+            {
                 show_main(app);
             }
         }))
@@ -1139,7 +1161,7 @@ fn main() {
                 .menu(&menu)
                 .show_menu_on_left_click(menu_on_left_click)
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => show_main(app),
+                    "show" => show_window(app),
                     "quit" => {
                         save_window_geometry(app);
                         app.exit(0);
@@ -1156,7 +1178,7 @@ fn main() {
                         ..
                     } = event
                     {
-                        show_main(tray.app_handle());
+                        show_window(tray.app_handle());
                     }
                 })
                 .build(app)?;

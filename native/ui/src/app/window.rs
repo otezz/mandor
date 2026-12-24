@@ -389,7 +389,7 @@ impl App {
 
     /// Android's Back, which comes as Escape. In a session it must not get to the message box,
     /// where Escape stops claude. On the list it isn't used, so the system leaves the app.
-    fn step_back(&mut self, tx: &mut Tx) -> bool {
+    pub(super) fn step_back(&mut self, tx: &mut Tx) -> bool {
         if self.close_suggestions() {
             return true;
         }
@@ -412,7 +412,12 @@ impl App {
         }
         self.report_viewing();
         if focused {
-            if let Some(api) = self.link.api.as_ref().filter(|_| self.phone) {
+            if let Some(api) = self
+                .link
+                .api
+                .as_ref()
+                .filter(|_| self.phone || self.page.is_some())
+            {
                 api.check();
             }
             self.see_current();

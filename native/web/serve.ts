@@ -38,7 +38,8 @@ const server = Bun.serve<Link>({
         ? undefined
         : new Response("not a WebSocket", { status: 400 });
     }
-    const file = pathname !== "/" && (await own(pathname));
+    const file =
+      pathname.startsWith("/app/") && (await own(pathname.slice(4)));
     if (file) return new Response(file);
     const answer = await fetch(mandor + path, {
       method: req.method,

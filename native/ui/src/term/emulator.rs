@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -8,12 +9,31 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::Colors as Changed;
 use alacritty_terminal::term::{Config, Term, TermMode, viewport_to_point};
 use alacritty_terminal::vte::ansi::{
-    Color, CursorShape as ACursor, NamedColor, Processor, Rgb as ARgb, StdSyncHandler,
+    Color, CursorShape as ACursor, NamedColor, Processor, Rgb as ARgb, Timeout,
 };
 
 use super::{At, Cell, Colors, CursorShape, Frame, Modes, Rgb, SelectKind, flags};
 
 const SCROLLBACK: usize = 10_000;
+
+/// Whether a program holds the screen back until it has drawn all of it. Without a clock, which
+/// a browser has none of here: it ends when the program says so or has written too much.
+#[derive(Default)]
+struct Held(bool);
+
+impl Timeout for Held {
+    fn set_timeout(&mut self, _: Duration) {
+        self.0 = true;
+    }
+
+    fn clear_timeout(&mut self) {
+        self.0 = false;
+    }
+
+    fn pending_timeout(&self) -> bool {
+        self.0
+    }
+}
 
 #[derive(Clone, Default)]
 struct Listener(Arc<Mutex<ListenerState>>);
@@ -67,7 +87,7 @@ impl Dimensions for Size {
 
 pub struct Emulator {
     term: Term<Listener>,
-    parser: Processor<StdSyncHandler>,
+    parser: Processor<Held>,
     listener: Listener,
     colors: Colors,
 }

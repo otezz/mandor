@@ -13,6 +13,8 @@ use crate::api::access;
 
 /// Has Mandor run without the window of its own.
 const NO_WINDOW: &str = "--headless";
+/// Has it show that window rather than this one.
+const OLD_WINDOW: &str = "--old-window";
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
@@ -54,7 +56,7 @@ pub fn start() -> Result<()> {
 
 /// Shows Mandor's own window, starting Mandor when it doesn't run.
 pub fn show_window() -> Result<()> {
-    launch(&[])
+    launch(&[OLD_WINDOW])
 }
 
 fn launch(args: &[&str]) -> Result<()> {

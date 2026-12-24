@@ -217,7 +217,7 @@ Each message replaces the last, and ends with the socket. Mandor answers with `{
 
 ## Running without a window
 
-`mandor --headless` starts the backend with no desktop window, for a machine reached only through this API (another Mandor, a phone, a native client): WebKit doesn't run, which saves its memory. "Resume sessions on start" still applies, done by the backend. Opening Mandor again (the tray, or launching `mandor` without the flag) opens the window; closing it then closes the page, though WebKit keeps part of its memory until a restart. Quit stops the backend.
+`mandor --headless` starts the backend with no desktop window, for a machine reached only through this API (another Mandor, a phone, a native client): WebKit doesn't run, which saves its memory. "Resume sessions on start" still applies, done by the backend. Where `mandor-native` is installed beside it and Remote access is on, `mandor` always runs like this and opens that window instead; `mandor --old-window` opens its own. Elsewhere, opening Mandor again (the tray, or launching `mandor` without the flag) opens its own window; closing it then closes the page, though WebKit keeps part of its memory until a restart. Quit stops the backend.
 
 ## Store
 

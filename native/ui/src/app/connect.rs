@@ -182,6 +182,7 @@ impl App {
     /// The app runs on a phone: Mandor is elsewhere, and there is no desktop around it.
     pub fn on_phone(&mut self) {
         self.phone = true;
+        self.touch = true;
     }
 
     /// Whether it shows a demo, which has a clock of its own.
@@ -223,6 +224,7 @@ impl App {
         let mut fresh = Self::new(None);
         fresh.link.waker = self.link.waker.clone();
         fresh.phone = self.phone;
+        fresh.touch = self.touch;
         fresh.pictures = self.pictures.take();
         fresh.kept = self.kept.take();
         fresh.zoom = self.zoom;

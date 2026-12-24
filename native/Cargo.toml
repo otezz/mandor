@@ -1,6 +1,7 @@
 [workspace]
 members = ["ui", "desktop", "ios", "android", "web"]
 default-members = ["ui", "desktop"]
+exclude = ["vendor"]
 resolver = "3"
 
 [workspace.package]

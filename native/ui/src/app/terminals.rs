@@ -16,7 +16,7 @@ use crate::components::terminal::{cell_at, fit, lines};
 use crate::pictures::quote_paths;
 use crate::sessions::{SessionRef, find};
 use crate::term::keys::{self, Clipboard};
-use crate::term::{self, At, Colors};
+use crate::term::{At, Colors};
 use crate::terminal::Terminal;
 
 pub const TERMINAL: &str = "terminal";
@@ -97,7 +97,7 @@ impl App {
         let panes = self.panes().to_vec();
         self.terminals.places.retain(|at, _| panes.contains(at));
         self.fit_terminal(at);
-        if !live && term::WORKS {
+        if !live {
             self.start_terminal(at);
         }
     }
@@ -158,7 +158,7 @@ impl App {
         let Some(t) = self.terminals.open.get_mut(at) else {
             return;
         };
-        if !term::WORKS || !t.shown || !placed || !t.running || !self.link.can_write() {
+        if !t.shown || !placed || !t.running || !self.link.can_write() {
             return;
         }
         if t.telling {
@@ -298,7 +298,7 @@ impl App {
     }
 
     fn send_to(&self, at: &SessionRef, data: &str) {
-        if let Some(api) = self.link.api.as_ref().filter(|_| term::WORKS) {
+        if let Some(api) = self.link.api.as_ref() {
             api.send_input(at.place.machine.as_deref(), &at.id, data);
         }
     }

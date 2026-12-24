@@ -14,6 +14,7 @@ mod mcp;
 mod menus;
 mod naming;
 mod only;
+mod page;
 mod settings;
 mod split;
 mod start;
@@ -62,6 +63,7 @@ pub use mcp::{Act, Servers};
 pub use menus::{Context, Dialog, From, Part, Target, Worktree};
 pub use naming::{Joins, NAME, NAME_HERE};
 pub use only::Only;
+pub use page::Push;
 use settings::SettingsMsg;
 pub use settings::{Confirm, GroupEdit};
 pub use split::{pane_key, transcript_key};
@@ -130,6 +132,9 @@ pub enum Msg {
     /// What the user asked for went wrong.
     Trouble(String),
     /// To close a session, once it is known whether it has a worktree.
+    /// A notification about this session was pressed.
+    OpenTold(String),
+    Push(Result<Push>),
     AskClose(SessionRef, Option<Worktree>),
     /// A folder looked into.
     Folder(PickFor, Result<Folder>),
@@ -306,6 +311,12 @@ pub struct App {
     pub(crate) host: String,
     /// There is no desktop around the app.
     pub phone: bool,
+    /// It is used with fingers, and the keyboard is on the screen: no Escape, no Tab.
+    pub touch: bool,
+    /// The app is a page of a browser.
+    page: Option<page::Page>,
+    /// The session of a notification, until it is known.
+    told: Option<String>,
     /// Which Mandor to talk to is being asked.
     pub connecting: Option<Connecting>,
     /// The window goes to the tray when it is closed.
@@ -401,6 +412,9 @@ impl App {
             copy_on_select: false,
             host: String::new(),
             phone: false,
+            touch: false,
+            page: None,
+            told: None,
             connecting: None,
             tray: false,
             show_tray: None,
@@ -471,6 +485,7 @@ impl App {
             tx.quit();
         }
         self.open_pages(tx);
+        self.follow_history(tx);
         if let Some(left) = self.watch_login(clock) {
             tx.wake_after(Duration::from_secs_f64(left));
         }
@@ -567,6 +582,7 @@ impl App {
                 self.look_for_host();
                 self.look_for_update();
                 self.look_for_programs();
+                self.look_for_push();
                 false
             }
             Msg::Lost(None, why) => {
@@ -591,6 +607,7 @@ impl App {
                         }
                         self.leave_out();
                         self.restore_current();
+                        self.open_told_before();
                         self.settle_split();
                         self.keep_view();
                         self.see_current();
@@ -611,6 +628,14 @@ impl App {
             }
             Msg::Trouble(words) => {
                 self.say_trouble(words);
+                true
+            }
+            Msg::OpenTold(id) => {
+                self.open_told(&id);
+                true
+            }
+            Msg::Push(push) => {
+                self.push_changed(push);
                 true
             }
             Msg::AskClose(at, worktree) => self.answer_close(at, worktree),

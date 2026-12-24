@@ -1,0 +1,20 @@
+[package]
+name = "alacritty_terminal"
+version = "0.26.0"
+edition = "2024"
+license = "Apache-2.0"
+# Mandor's copy of alacritty_terminal 0.26.0 (https://github.com/alacritty/alacritty, Apache-2.0),
+# without what starts programs (`event_loop`, `thread`, `tty`): that doesn't build for a browser,
+# and Mandor runs the programs. Nothing else is changed. Drop it for the released crate once that
+# builds for wasm32.
+[features]
+serde = ["dep:serde", "bitflags/serde", "vte/serde"]
+[dependencies]
+base64 = "0.22.0"
+bitflags = "2.4.1"
+log = "0.4"
+parking_lot = "0.12.0"
+regex-automata = "0.4.3"
+serde = { version = "1", features = ["derive", "rc"], optional = true }
+unicode-width = "0.2.0"
+vte = { version = "0.15.0", default-features = false, features = ["std", "ansi"] }

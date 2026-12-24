@@ -13,9 +13,14 @@ rune=$(ls -d ~/.cargo/git/checkouts/rune-*/"$rev" | head -1)
 flags=()
 [ "${1:-release}" = release ] || flags+=(--dev)
 "$rune/scripts/web-build.sh" mandor-web --out "$out" "${flags[@]}"
-# Dark from the first moment, and the token doesn't stay in the address.
+# The page is at `/` and its files at `/app/`. Dark from the first moment. The token doesn't stay in
+# the address, except where a page put on the home screen starts from it, without this one's cookies.
 sed -i \
-    -e 's|<title>.*|<title>Mandor</title>\n<link rel="icon" href="/favicon.png">|' \
+    -e 's|<meta charset="utf-8">|&\n<base href="/app/">|' \
+    -e 's|\(<meta name="viewport" content="\)[^"]*|\1width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover|' \
+    -e "/<title>/{r $native/web/head.html
+d}" \
     -e 's|<style>|<style>html{background:#080808;color:#a0a0a0}|' \
-    -e 's|^<script type="module">|&\nhistory.replaceState(null, "", location.pathname + location.hash);|' "$out/index.html"
+    -e 's|^<script type="module">|&\nif (!("standalone" in navigator)) history.replaceState(null, "", location.pathname + location.hash);|' "$out/index.html"
+grep -q 'rel="manifest"' "$out/index.html"
 echo "$out"
