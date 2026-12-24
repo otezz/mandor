@@ -12,7 +12,8 @@ is the one agreed in `design/README.md` and `design/mockup.html`.
   in a simulator. A debug build takes `MANDOR_URL` and `MANDOR_TOKEN` instead of asking.
   `MANDOR_DEMO=1` shows made-up sessions, `MANDOR_DEMO=long` a long conversation. `ios/touch/touch.sh`
   taps, types and swipes in it, and takes pictures. `ios/phone.sh` signs it
-  and installs it on a paired iPhone.
+  and installs it on a paired iPhone, and `ios/renew.sh on` has this Mac do that again every
+  fifth night.
 - `android/` (`mandor-android`): the same on an Android phone, tried in the emulator only so far (`android/build.sh`). Both phone programs
   only call `mandor_ui::phone::run`.
 
