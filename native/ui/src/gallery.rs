@@ -417,6 +417,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 &"All of the message.".into(),
                 Seek::default(),
                 App::copy,
+                app.links(),
             )
         });
         peer_card(ui, peer_head(ui, "api", "How it starts", open), body)
@@ -456,6 +457,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                     unwrapped: vec![],
                     flip: Some(std::rc::Rc::new(|_, _| {})),
                 },
+                app.links(),
             ),
         ))
         .child(one(
@@ -651,6 +653,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                     |_| None,
                     App::view_picture,
                     CodeActions::copy(App::copy),
+                    app.links(),
                 ),
             ])
         }))

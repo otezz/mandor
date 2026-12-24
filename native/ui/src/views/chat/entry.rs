@@ -143,7 +143,7 @@ fn kind(
             let folds = [(&*row, false)];
             let body = open.then(|| {
                 m.in_prose(body, "body", &folds, |seek| {
-                    small_prose::<App>(ui, &body.as_str().into(), seek, App::copy)
+                    small_prose::<App>(ui, &body.as_str().into(), seek, App::copy, app.links())
                 })
             });
             peer_card(ui, toggles(head, row), body)
@@ -165,6 +165,7 @@ fn kind(
                 pictures,
                 App::view_picture,
                 code,
+                app.links(),
             )
         }),
         Kind::Thought(t) => {

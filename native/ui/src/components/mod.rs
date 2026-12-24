@@ -20,10 +20,11 @@ pub use button::{
     tab,
 };
 pub use chat::{
-    CodeActions, FOUND, Seek, ToolLine, answers_card, bubble, bubble_foot, code_block, diff_block,
-    disclosure, event_line, event_with, live_line, mark_found, nest, nothing, peer_card, peer_head,
-    picture, picture_viewer, prose, small_prose, stack, thought, thought_step, thumbnail,
-    todo_list, tool_row, transcript, transcript_row, under_bubble, under_reply,
+    CodeActions, FOUND, Links, Seek, ToolLine, answers_card, bubble, bubble_foot, code_block,
+    diff_block, disclosure, event_line, event_with, live_line, mark_found, nest, nothing,
+    peer_card, peer_head, picture, picture_viewer, prose, small_prose, stack, thought,
+    thought_step, thumbnail, todo_list, tool_row, transcript, transcript_row, under_bubble,
+    under_reply,
 };
 pub use composer::{
     BoxFor, above_box, ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row,

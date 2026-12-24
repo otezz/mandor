@@ -322,6 +322,8 @@ pub struct App {
     /// The user has put the update off.
     /// Where sessions work now, as far as it was asked for.
     pub locations: HashMap<SessionRef, Location>,
+    /// The link in a conversation that the pointer is on.
+    pub over_link: Option<String>,
     /// The Mandor to talk to is the one on this computer, so it can be started.
     pub own_mandor: bool,
     /// It was started and isn't there yet.
@@ -407,6 +409,7 @@ impl App {
             over: false,
             rung: HashSet::new(),
             locations: HashMap::new(),
+            over_link: None,
             own_mandor: false,
             starting: false,
             frame: None,

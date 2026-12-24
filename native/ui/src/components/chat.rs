@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use rune::{
-    El, GrowthSpec, Icon, Image, KeyboardDismissMode, Pixels, ScrollSpec, SurfaceFit,
+    DragItem, El, GrowthSpec, Icon, Image, KeyboardDismissMode, Pixels, ScrollSpec, SurfaceFit,
     TextHighlight, Tx, col, el, row, text,
 };
 use rune_kit::{Case, CodeFrame, Highlight, Markdown};
@@ -268,11 +268,38 @@ fn code_card<S: 'static>(
         .child(card)
 }
 
+/// The links in Markdown, which can be dragged to another program, such as a browser.
+pub struct Links<S> {
+    /// The one the pointer is on.
+    pub over: Option<String>,
+    /// Is told when that changes.
+    pub enter: fn(&mut S, Option<&str>),
+}
+
+/// Has the text with the link `url` carry it when it is dragged. All of the text would be, so
+/// this is only for while the pointer is on that link: elsewhere a drag selects.
+fn carries_link(mut el: El, url: &str) -> El {
+    let has = |el: &El| {
+        let links = el.text.as_ref().map(|t| &t.cold.links);
+        links.is_some_and(|links| links.iter().any(|l| &*l.id == url))
+    };
+    el.children = std::mem::take(&mut el.children)
+        .into_iter()
+        .map(|child| carries_link(child, url))
+        .collect();
+    if !has(&el) {
+        return el;
+    }
+    let url = url.to_owned();
+    el.drag_out_any(move || Some(DragItem::new().url(&url)))
+}
+
 fn markdown<S: 'static>(
     ui: &Ui,
     source: &Arc<str>,
     streaming: bool,
     code: CodeActions<S>,
+    enter: fn(&mut S, Option<&str>),
 ) -> Markdown {
     let look = *ui;
     let (copy, flip, unwrapped) = (code.copy, code.flip, code.unwrapped);
@@ -286,11 +313,20 @@ fn markdown<S: 'static>(
         .selectable(true)
         .streaming(streaming)
         .scroll_wide(true)
+        .on_link_hover(move |s: &mut S, url, _, _| enter(s, url))
+        .on_link_hover_key(())
         .on_link_tx(|_: &mut S, url, tx: &mut Tx| {
             if let Err(e) = tx.open_url(url) {
                 log::warn!("{url}: {e:?}");
             }
         })
+}
+
+fn linked<S>(prose: El, links: &Links<S>) -> El {
+    col().w_full().child(match &links.over {
+        Some(url) => carries_link(prose, url),
+        None => prose,
+    })
 }
 
 /// What claude says, as Markdown.
@@ -302,25 +338,32 @@ pub fn prose<S: 'static>(
     pictures: impl Fn(&str) -> Option<Image> + 'static,
     open: fn(&mut S, &str),
     code: CodeActions<S>,
+    links: Links<S>,
 ) -> El {
-    let prose = markdown::<S>(ui, source, streaming, code)
+    let prose = markdown::<S>(ui, source, streaming, code, links.enter)
         .images(pictures)
         .image_frame(move |picture, frame| {
             let source = frame.src.to_owned();
             picture.on_press(move |s: &mut S| open(s, &source))
         });
     let marked = seek.mark(ui, source, prose);
-    col().w_full().child(marked.render(&ui.prose()))
+    linked(marked.render(&ui.prose()), &links)
 }
 
 /// Markdown in a card or a panel, at the size of the text around it.
-pub fn small_prose<S: 'static>(ui: &Ui, source: &Arc<str>, seek: Seek, copy: Copier<S>) -> El {
+pub fn small_prose<S: 'static>(
+    ui: &Ui,
+    source: &Arc<str>,
+    seek: Seek,
+    copy: Copier<S>,
+    links: Links<S>,
+) -> El {
     let marked = seek.mark(
         ui,
         source,
-        markdown::<S>(ui, source, false, CodeActions::copy(copy)),
+        markdown::<S>(ui, source, false, CodeActions::copy(copy), links.enter),
     );
-    col().w_full().child(marked.render(&ui.small_prose()))
+    linked(marked.render(&ui.small_prose()), &links)
 }
 
 /// Words to mark, the `now`th more than the others.

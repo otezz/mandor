@@ -9,6 +9,7 @@ mod client_store;
 mod machine_link;
 mod machines;
 mod mcp;
+mod new_page;
 mod notifier;
 mod pty;
 mod pull_requests;

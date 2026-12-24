@@ -48,18 +48,21 @@ mandor-native --scene gallery --snap out.png --settle --size 1240x1000
 
 ## In a browser
 
-The same interface as a page, a trial for now: Mandor itself doesn't serve it yet.
+The same interface as a page. Mandor serves it at `/new/`, beside its own page, when it was
+packed before Mandor was built:
 
 ```bash
 native/web/build.sh                       # prints the folder with the page
-bun native/web/serve.ts <folder>          # http://127.0.0.1:7430, for this computer only
+bun native/web/pack.ts <folder>           # into native/web/dist, for the next build of Mandor
+bun native/web/serve.ts <folder>          # or on its own: http://127.0.0.1:7430
 ```
 
+It takes the place of Mandor's own page once it has terminals and notifications too.
 `serve.ts` passes everything but the page's own files on to Mandor, which checks the token as it
 does for its own page: open `http://127.0.0.1:7430/?token=...` once, a cookie does the rest. The
 build needs the `wasm32-unknown-unknown` target and `wasm-bindgen` in the version of `Cargo.lock`.
 
-- Not there: the terminal view (its emulator doesn't build for a browser), the tray, launch at
+- Not there: notifications while the page is closed, the terminal view (its emulator doesn't build for a browser), the tray, launch at
   login, and direct connections to other computers, which go through Mandor.
 - "Open in a new window" opens a tab. Drafts and the look are kept in the browser's own storage.
 - Drawn with WebGPU over https or on localhost, where there is a graphics card for it, and on the
@@ -127,6 +130,7 @@ Then what the web interface has besides:
       while Mandor can't be reached, limits and MCP servers in view under the message box
 - [x] Settings: general, appearance (theme, custom themes), sessions, notifications, groups,
       profiles, machines, claude executable, remote access (Mandor never tells the token)
+- [x] A link is dragged out of a reply to another program, such as a browser
 - [x] The folder and branch under the session's name; a press opens the folder in any editor
       or terminal found, and the one used last has a button of its own
 - [x] Folder picker: typed and pasted paths, new folders, recent ones, on other machines too

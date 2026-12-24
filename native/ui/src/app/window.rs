@@ -13,6 +13,7 @@ use serde_json::json;
 #[cfg(not(target_arch = "wasm32"))]
 use super::settings::SettingsMsg;
 use super::{App, Msg, Shown};
+use crate::components::Links;
 use crate::keep;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::own;
@@ -340,6 +341,13 @@ impl App {
         if title != self.title {
             tx.set_title(title.as_str());
             self.title = title;
+        }
+    }
+
+    pub fn links(&self) -> Links<Self> {
+        Links {
+            over: self.over_link.clone(),
+            enter: |a, url| a.over_link = url.map(str::to_owned),
         }
     }
 

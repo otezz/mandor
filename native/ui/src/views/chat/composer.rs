@@ -36,7 +36,7 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
     };
     let mut inside = message_box(ui, box_key(at), focused, what);
     if let Some(ask) = ask {
-        inside = inside.child(asked(ui, c, ask)).child(divider(ui));
+        inside = inside.child(asked(app, ui, c, ask)).child(divider(ui));
     }
     inside = inside.children(attached(ui, draft));
     let hint = match ask.map(|a| &a.kind) {
@@ -230,7 +230,7 @@ pub fn attached(ui: &Ui, draft: &Draft) -> Option<El> {
     any.then(|| attachment_row(pictures.chain(files)))
 }
 
-fn asked(ui: &Ui, c: &Conversation, ask: &Ask) -> El {
+fn asked(app: &App, ui: &Ui, c: &Conversation, ask: &Ask) -> El {
     let waiting = c.model.asks.len();
     let count = if waiting > 1 {
         format!("1 of {waiting}")
@@ -260,7 +260,7 @@ fn asked(ui: &Ui, c: &Conversation, ask: &Ask) -> El {
         AskKind::Plan(plan) => ask_panel(ui, &ask.title, &count, &ask.about)
             .child(ask_detail(
                 ui,
-                small_prose(ui, plan, Seek::default(), App::copy),
+                small_prose(ui, plan, Seek::default(), App::copy, app.links()),
             ))
             .child(
                 ask_actions()

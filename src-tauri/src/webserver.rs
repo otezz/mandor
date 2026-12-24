@@ -76,7 +76,8 @@ async fn run(app: AppHandle, config: RemoteConfig) -> Result<(), String> {
     }
     let token = config.token.trim().to_string();
     let cookie = token_cookie_name(config.port);
-    let router = crate::webeditor::mount(Router::new(), editor_proxy)
+    let router = crate::new_page::mount(Router::new());
+    let router = crate::webeditor::mount(router, editor_proxy)
         .route("/ws", get(ws_handler))
         // Above the 2 MB default: a chat message can carry pasted images.
         .route(
@@ -239,12 +240,12 @@ async fn asset_handler(uri: Uri, headers: HeaderMap) -> Response {
         .into_response()
 }
 
-fn asset_etag(hash: &[u8; 32]) -> String {
+pub fn asset_etag(hash: &[u8; 32]) -> String {
     let hex: String = hash[..16].iter().map(|b| format!("{b:02x}")).collect();
     format!("\"{hex}\"")
 }
 
-fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
+pub fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
     headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())

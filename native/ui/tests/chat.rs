@@ -1,6 +1,7 @@
 //! Drives a conversation and its message box without a window.
 
 use mandor_ui::app::{App, COMPOSER, Menu};
+use mandor_ui::chat::model::Kind;
 use mandor_ui::{demo, views};
 use rune::{Env, Key, Runtime};
 
@@ -287,4 +288,57 @@ fn a_message_shows_before_mandor_has_it() {
         all.any(|e| e.label.as_deref() == Some(words) || e.text.as_deref() == Some(words))
     };
     assert!(texts(&rt, "On its way") && texts(&rt, "Sending"));
+}
+
+const PAGE: &str = "https://example.com/docs";
+
+fn with_a_link() -> Runtime<App> {
+    let mut app = demo::app();
+    let entries = &mut app.conversation_mut().unwrap().model.entries;
+    let last = entries
+        .iter_mut()
+        .rev()
+        .find_map(|e| match &mut e.kind {
+            Kind::Reply { text, .. } => Some(text),
+            _ => None,
+        })
+        .unwrap();
+    *last = format!("It is all in [the documents]({PAGE}), which say more than this.").into();
+    let mut rt = window(app);
+    rt.set_os_drag(true);
+    rt
+}
+
+fn drag(rt: &mut Runtime<App>, (x, y): (f32, f32)) {
+    rt.pointer_move(x, y);
+    rt.frame(0.02);
+    rt.pointer_down(x, y);
+    rt.frame(0.02);
+    for by in [4.0, 12.0, 60.0] {
+        rt.pointer_move(x + by, y);
+    }
+}
+
+#[test]
+fn a_link_is_dragged_out_to_another_program() {
+    let mut rt = with_a_link();
+    let at = rt.find(PAGE).expect("the link");
+    drag(&mut rt, at);
+    let carried = rt.take_drag_out().expect("a drag");
+    assert_eq!(carried.item.url_str(), Some(PAGE));
+}
+
+#[test]
+fn a_drag_beside_a_link_still_selects() {
+    let mut rt = with_a_link();
+    let (x, y) = rt.find(PAGE).expect("the link");
+    drag(&mut rt, (x, y));
+    drop(rt.take_drag_out());
+    rt.pointer_up(x + 60.0, y);
+    rt.frame(0.02);
+    drag(&mut rt, (x + 90.0, y));
+    assert!(rt.take_drag_out().is_none());
+    rt.pointer_up(x + 150.0, y);
+    rt.frame(0.02);
+    assert!(rt.selected_text().is_some_and(|t| !t.is_empty()));
 }
