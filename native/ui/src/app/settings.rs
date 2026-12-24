@@ -76,18 +76,18 @@ impl App {
         if !self.phone {
             self.at_login(None);
         }
-        self.link.work(|link, api| {
+        self.link.work(async |link, api| {
             let post = |msg| link.post(Msg::Settings(msg));
             post(SettingsMsg::Profiles(read(
-                api.invoke("get_profiles", json!({})),
+                api.invoke("get_profiles", json!({})).await,
             )));
-            let info = api.invoke("app_info", json!({})).unwrap_or_default();
+            let info = api.invoke("app_info", json!({})).await.unwrap_or_default();
             let word = |key: &str| info[key].as_str().unwrap_or("").to_owned();
             post(SettingsMsg::About {
                 version: word("version"),
                 host: word("host"),
             });
-            let remote = api.invoke("remote_config", json!({})).ok();
+            let remote = api.invoke("remote_config", json!({})).await.ok();
             let remote = remote.and_then(|r| serde_json::from_value(r).ok());
             post(SettingsMsg::Remote(remote));
         });
@@ -95,11 +95,11 @@ impl App {
     }
 
     pub(super) fn look_for_programs(&self) {
-        self.link.work(|link, api| {
-            let programs = |command| read(api.invoke(command, json!({})));
+        self.link.work(async |link, api| {
+            let programs = async |command| read(api.invoke(command, json!({})).await);
             link.post(Msg::Settings(SettingsMsg::Programs(Programs {
-                editors: programs("detect_editors"),
-                terminals: programs("detect_terminals"),
+                editors: programs("detect_editors").await,
+                terminals: programs("detect_terminals").await,
             })));
         });
     }
@@ -308,13 +308,14 @@ impl App {
             return;
         }
         let (copy, renamed) = (page.copy_login, page.profile.clone());
-        self.act(&Place::default(), move |api, _| {
+        self.act(&Place::default(), async move |api, _| {
             let post = |msg| Ok(Some(Msg::Settings(msg)));
-            let save = || -> anyhow::Result<Value> {
+            let save = async || -> anyhow::Result<Value> {
                 if renamed.is_none() {
-                    api.invoke("create_profile", json!({ "id": id, "copyLogin": copy }))?;
+                    api.invoke("create_profile", json!({ "id": id, "copyLogin": copy }))
+                        .await?;
                 }
-                let all = api.invoke("get_profiles", json!({}))?;
+                let all = api.invoke("get_profiles", json!({})).await?;
                 let mut all: Vec<Value> = serde_json::from_value(all)?;
                 match renamed {
                     Some(id) => {
@@ -325,8 +326,9 @@ impl App {
                     None => all.push(json!({ "id": id, "name": name })),
                 }
                 api.invoke("save_profiles", json!({ "profiles": all }))
+                    .await
             };
-            match save() {
+            match save().await {
                 Ok(_) => post(SettingsMsg::Added),
                 Err(e) => post(SettingsMsg::Failed(format!("{e:#}"))),
             }
@@ -334,12 +336,13 @@ impl App {
     }
 
     fn delete_profile(&mut self, id: String) {
-        self.act(&Place::default(), move |api, _| {
-            let all = api.invoke("get_profiles", json!({}))?;
+        self.act(&Place::default(), async move |api, _| {
+            let all = api.invoke("get_profiles", json!({})).await?;
             let mut all: Vec<Value> = serde_json::from_value(all)?;
             all.retain(|p| p["id"] != id.as_str());
-            api.invoke("save_profiles", json!({ "profiles": all }))?;
-            api.invoke("delete_profile", json!({ "id": id }))?;
+            api.invoke("save_profiles", json!({ "profiles": all }))
+                .await?;
+            api.invoke("delete_profile", json!({ "id": id })).await?;
             Ok(Some(Msg::Settings(SettingsMsg::Added)))
         });
     }
@@ -375,8 +378,10 @@ impl App {
         page.trouble.clear();
         let machine = json!({ "id": page.machine, "name": name, "url": url, "token": token });
         page.saving = self.link.can_write();
-        self.act(&Place::default(), move |api, _| {
-            let saved = api.invoke("machine_save", json!({ "machine": machine }));
+        self.act(&Place::default(), async move |api, _| {
+            let saved = api
+                .invoke("machine_save", json!({ "machine": machine }))
+                .await;
             Ok(Some(Msg::Settings(match saved {
                 Ok(_) => SettingsMsg::Added,
                 Err(e) => SettingsMsg::Failed(format!("{e:#}")),
@@ -389,8 +394,8 @@ impl App {
         if let Some(page) = &mut self.settings {
             page.checked.insert(id.clone(), "Checking".into());
         }
-        self.act(&Place::default(), move |api, _| {
-            let found = match api.invoke("machine_check", json!({ "id": id })) {
+        self.act(&Place::default(), async move |api, _| {
+            let found = match api.invoke("machine_check", json!({ "id": id })).await {
                 Ok(info) => {
                     let word = |key: &str| info[key].as_str().unwrap_or("").to_owned();
                     format!("Works: {} with Mandor {}", word("host"), word("version"))
@@ -411,8 +416,10 @@ impl App {
         }
         page.trouble.clear();
         page.saving = self.link.can_write();
-        self.act(&Place::default(), move |api, _| {
-            let saved = api.invoke("remote_config_update", json!({ "patch": patch }));
+        self.act(&Place::default(), async move |api, _| {
+            let saved = api
+                .invoke("remote_config_update", json!({ "patch": patch }))
+                .await;
             let saved = saved.and_then(|r| Ok(serde_json::from_value(r)?));
             Ok(Some(Msg::Settings(match saved {
                 Ok(remote) => SettingsMsg::RemoteSaved(remote),

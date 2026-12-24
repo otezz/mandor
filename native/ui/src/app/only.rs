@@ -72,7 +72,7 @@ impl App {
         });
         let link = self.link.clone();
         match started {
-            Ok(mut window) => drop(std::thread::spawn(move || window.wait())),
+            Ok(mut window) => drop(crate::task::run(async move || drop(window.wait()))),
             Err(e) => link.post(Msg::Trouble(format!("No window can be opened: {e}"))),
         }
     }

@@ -96,17 +96,21 @@ impl App {
             groups.find(|g| Some(g.id.as_str()) == group)
         });
         self.start = Start::new(place, group, visit);
-        self.read_start(|api, place| {
-            let store = api.invoke_on(
-                place.machine.as_ref(),
-                "get_store",
-                with_place(place, json!({})),
-            );
+        self.read_start(async |api, place| {
+            let store = api
+                .invoke_on(
+                    place.machine.as_ref(),
+                    "get_store",
+                    with_place(place, json!({})),
+                )
+                .await;
             StartMsg::Store(store.unwrap_or_default())
         });
-        self.read_start(|api, place| {
+        self.read_start(async |api, place| {
             let args = with_place(place, json!({}));
-            let list = api.invoke_on(place.machine.as_ref(), "list_sessions", args);
+            let list = api
+                .invoke_on(place.machine.as_ref(), "list_sessions", args)
+                .await;
             StartMsg::Earlier(
                 list.ok()
                     .and_then(|l| serde_json::from_value(l).ok())
@@ -115,10 +119,13 @@ impl App {
         });
     }
 
-    fn read_start(&self, read: impl FnOnce(&crate::api::Api, &Place) -> StartMsg + Send + 'static) {
+    fn read_start(
+        &self,
+        read: impl AsyncFnOnce(&crate::api::Api, &Place) -> StartMsg + Send + 'static,
+    ) {
         let (visit, place) = (self.start.visit, self.start.place.clone());
-        self.link.work(move |link, api| {
-            link.post(Msg::Start(visit, read(api, &place)));
+        self.link.work(async move |link, api| {
+            link.post(Msg::Start(visit, read(api, &place).await));
         });
     }
 
@@ -173,9 +180,11 @@ impl App {
         }
         self.start.starting = true;
         self.start.trouble.clear();
-        self.read_start(move |api, place| {
+        self.read_start(async move |api, place| {
             let args = with_place(place, json!({ "options": options }));
-            let created = api.invoke_on(place.machine.as_ref(), "session_create", args);
+            let created = api
+                .invoke_on(place.machine.as_ref(), "session_create", args)
+                .await;
             StartMsg::Started(created.and_then(|record| {
                 let mut session: Session =
                     serde_json::from_value(record).context("an unknown answer")?;

@@ -16,7 +16,7 @@ use crate::components::terminal::{cell_at, fit, lines};
 use crate::pictures::quote_paths;
 use crate::sessions::{SessionRef, find};
 use crate::term::keys::{self, Clipboard};
-use crate::term::{At, Colors};
+use crate::term::{self, At, Colors};
 use crate::terminal::Terminal;
 
 pub const TERMINAL: &str = "terminal";
@@ -97,7 +97,7 @@ impl App {
         let panes = self.panes().to_vec();
         self.terminals.places.retain(|at, _| panes.contains(at));
         self.fit_terminal(at);
-        if !live {
+        if !live && term::WORKS {
             self.start_terminal(at);
         }
     }
@@ -110,9 +110,12 @@ impl App {
             t.trouble = None;
         }
         let at = at.clone();
-        self.link.work(move |link, api| {
+        self.link.work(async move |link, api| {
             let args = with_profile(&at, json!({ "id": at.id }));
-            if let Err(e) = api.invoke_on(at.place.machine.as_ref(), "session_resume", args) {
+            if let Err(e) = api
+                .invoke_on(at.place.machine.as_ref(), "session_resume", args)
+                .await
+            {
                 link.post(Msg::Terminal(at, TerminalMsg::Failed(format!("{e:#}"))));
             }
         });
@@ -155,7 +158,7 @@ impl App {
         let Some(t) = self.terminals.open.get_mut(at) else {
             return;
         };
-        if !t.shown || !placed || !t.running || !self.link.can_write() {
+        if !term::WORKS || !t.shown || !placed || !t.running || !self.link.can_write() {
             return;
         }
         if t.telling {
@@ -166,34 +169,37 @@ impl App {
         let (nudge, (cols, rows)) = (std::mem::take(&mut t.redraw), t.size);
         let claim = std::mem::take(&mut t.claim);
         let at = at.clone();
-        self.link.work(move |link, api| {
+        self.link.work(async move |link, api| {
             let (api, relay) = api.reach(at.place.machine.as_deref());
-            let tell = |rows: usize| match &relay {
+            let tell =
+                async |rows: usize| {
+                    match &relay {
                 None => api.invoke(
                     "resize_pty",
                     json!({
                         "id": at.id, "cols": cols, "rows": rows, "clientId": api.client_id(),
                     }),
-                ),
+                ).await,
                 Some(m) => api.invoke(
                     "machine_resize",
                     json!({
                         "machine": m, "id": at.id, "cols": cols, "rows": rows, "claim": claim,
                     }),
-                ),
-            };
-            let told = || -> Result<Value> {
+                ).await,
+            }
+                };
+            let told = async || -> Result<Value> {
                 if claim && relay.is_none() {
                     let args = json!({ "id": at.id, "clientId": api.client_id() });
-                    api.invoke("claim_control", args)?;
+                    api.invoke("claim_control", args).await?;
                 }
                 if nudge {
-                    tell(rows - 1)?;
-                    std::thread::sleep(NUDGE);
+                    tell(rows - 1).await?;
+                    crate::task::sleep(NUDGE).await;
                 }
-                tell(rows)
+                tell(rows).await
             };
-            if let Err(e) = told() {
+            if let Err(e) = told().await {
                 log::warn!("{e:#}");
             }
             link.post(Msg::Terminal(at.clone(), TerminalMsg::Told));
@@ -290,7 +296,7 @@ impl App {
     }
 
     fn send_to(&self, at: &SessionRef, data: &str) {
-        if let Some(api) = &self.link.api {
+        if let Some(api) = self.link.api.as_ref().filter(|_| term::WORKS) {
             api.send_input(at.place.machine.as_deref(), &at.id, data);
         }
     }
@@ -371,11 +377,16 @@ impl App {
             return;
         };
         let paths = paths.to_vec();
-        self.link.work(move |link, api| {
-            let place =
-                |p: &PathBuf| api.place_file(at.place.machine.as_ref(), &FileHandle::from_path(p));
-            let placed: Result<Vec<String>> = paths.iter().map(place).collect();
-            let msg = match placed {
+        self.link.work(async move |link, api| {
+            let place = async || -> Result<Vec<String>> {
+                let mut placed = Vec::new();
+                for path in &paths {
+                    let file = FileHandle::from_path(path);
+                    placed.push(api.place_file(at.place.machine.as_ref(), &file).await?);
+                }
+                Ok(placed)
+            };
+            let msg = match place().await {
                 Ok(paths) => TerminalMsg::Paste(format!("{} ", quote_paths(&paths))),
                 Err(e) => TerminalMsg::Failed(format!("Can't add the files: {e:#}")),
             };

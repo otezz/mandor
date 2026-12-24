@@ -11,4 +11,4 @@ workspace = true
 
 [dependencies]
 mandor-ui = { path = "../ui" }
-rune.workspace = true
+rune = { workspace = true, features = ["default"] }

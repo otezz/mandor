@@ -1,6 +1,13 @@
 //! Client for a running Mandor's remote API (docs/api.md): `invoke` over HTTP and
 //! one WebSocket for events and terminal input.
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "api/native.rs"]
+mod net;
+#[cfg(target_arch = "wasm32")]
+#[path = "api/web.rs"]
+mod net;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -8,17 +15,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
-use futures::{SinkExt as _, StreamExt as _};
 use rune::FileHandle;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
-use tokio::time::Instant;
-use tokio_tungstenite::tungstenite::{
-    self, Message,
-    client::IntoClientRequest,
-    http::{HeaderMap, HeaderValue},
-};
 
 #[derive(Clone)]
 pub struct Api {
@@ -35,7 +35,7 @@ struct Inner {
     service_token: Option<ServiceToken>,
     client_id: String,
     readonly: bool,
-    agent: ureq::Agent,
+    client: net::Client,
     input: mpsc::UnboundedSender<String>,
     input_rx: std::sync::Mutex<Option<mpsc::UnboundedReceiver<String>>>,
     /// Has the socket's thread look whether it is still connected, or closed.
@@ -55,17 +55,12 @@ struct Direct {
 }
 
 /// The commands a read-only client may call: they never change the server's state.
-type Socket =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-
 /// How long a connection may take, and stay silent although it was asked for a sign of life.
 const PATIENCE: Duration = Duration::from_secs(15);
 /// The same while somebody waits for it.
 const HASTE: Duration = Duration::from_secs(2);
 /// The least time from one try to connect to the next.
 const PAUSE: Duration = Duration::from_secs(1);
-/// That time for another computer that stays away, which may well be off.
-const LONG_PAUSE: Duration = Duration::from_secs(15);
 
 const READ_COMMANDS: &[&str] = &[
     "session_list",
@@ -119,32 +114,35 @@ pub struct ServiceToken {
     pub secret: String,
 }
 
-/// Whether Cloudflare Access answered instead of Mandor: it sends a browser to its sign-in page,
-/// and says no to a wrong service token.
-fn barred(status: u16, headers: &HeaderMap) -> bool {
-    let sign_in = || {
-        let to = headers.get("location")?.to_str().ok()?.split_once("://")?.1;
-        let host = to.split(['/', '?', '#', ':']).next()?.to_lowercase();
-        Some(host == "cloudflareaccess.com" || host.ends_with(".cloudflareaccess.com"))
-    };
-    let own = |names: &[&str]| names.iter().any(|name| headers.contains_key(*name));
-    match status {
-        300..=399 => sign_in().unwrap_or(false),
-        401 => own(&["cf-access-aud", "cf-access-domain"]),
-        403 => own(&["cf-access-aud", "cf-access-domain", "cf-ray"]),
-        _ => false,
+/// In words for the user; the log has the rest.
+fn no_answer(base: &str, late: bool) -> anyhow::Error {
+    match late {
+        true => anyhow!("Mandor didn't answer in time. It may still have done this."),
+        false => anyhow!("Can't reach Mandor at {base}."),
     }
 }
 
-/// In words for the user; the log has the rest.
-fn no_answer(base: &str, command: &str, e: &ureq::Error) -> anyhow::Error {
-    log::warn!("{command}: {e}");
-    match e {
-        ureq::Error::Timeout(_) => {
-            anyhow!("Mandor didn't answer in time. It may still have done this.")
-        }
-        _ => anyhow!("Can't reach Mandor at {base}."),
-    }
+/// What came back for a request.
+struct Reply {
+    status: u16,
+    /// Cloudflare Access answered instead of Mandor.
+    barred: bool,
+    body: Value,
+}
+
+/// There was no answer, and whether that is because it took too long.
+struct NoReply {
+    late: bool,
+}
+
+/// As it is written in the query of an address.
+fn in_query(words: &str) -> String {
+    let safe = |b: u8| b.is_ascii_alphanumeric() || b"-._~".contains(&b);
+    let one = |b: u8| match safe(b) {
+        true => char::from(b).to_string(),
+        false => format!("%{b:02X}"),
+    };
+    words.bytes().map(one).collect()
 }
 
 pub struct Event {
@@ -157,13 +155,6 @@ impl Api {
     /// terminal input, for pointing the client at a Mandor that must not be touched.
     pub fn new(base: String, token: String, readonly: bool) -> Self {
         let (input, input_rx) = mpsc::unbounded_channel();
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            // Mandor sends nobody elsewhere; a sign-in page would pass for its answer.
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(30)))
-            .build()
-            .into();
         Self {
             inner: Arc::new(Inner {
                 access: std::sync::RwLock::new((base.trim_end_matches('/').to_owned(), token)),
@@ -171,7 +162,7 @@ impl Api {
                 service_token: None,
                 client_id: format!("mandor-native-{}", uuid::Uuid::new_v4()),
                 readonly,
-                agent,
+                client: net::Client::new(),
                 input,
                 input_rx: std::sync::Mutex::new(Some(input_rx)),
                 nudge: Notify::new(),
@@ -267,7 +258,11 @@ impl Api {
 
     /// What every request says of who asks.
     fn credentials(&self, token: &str) -> Vec<(&'static str, String)> {
-        let mut all = vec![("Authorization", format!("Bearer {token}"))];
+        let mut all = Vec::new();
+        // A browser has a cookie instead.
+        if !token.is_empty() {
+            all.push(("Authorization", format!("Bearer {token}")));
+        }
         if let Some(t) = &self.inner.service_token {
             all.push(("CF-Access-Client-Id", t.id.clone()));
             all.push(("CF-Access-Client-Secret", t.secret.clone()));
@@ -275,20 +270,21 @@ impl Api {
         all
     }
 
-    fn post(&self, url: &str, token: &str) -> ureq::RequestBuilder<ureq::typestate::WithBody> {
-        let post = self.inner.agent.post(url);
-        let all = self.credentials(token).into_iter();
-        all.fold(post, |post, (name, value)| post.header(name, value))
+    async fn post(&self, what: &str, path: &str, kind: &str, body: Vec<u8>) -> Result<Reply> {
+        let (base, token) = self.access();
+        let url = format!("{base}{path}");
+        let mut own = self.credentials(&token);
+        own.push(("Content-Type", kind.to_owned()));
+        let reply = self.inner.client.post(what, &url, &own, body).await;
+        let reply = reply.map_err(|e| no_answer(&base, e.late))?;
+        match reply.barred {
+            true => Err(Barred.into()),
+            false => Ok(reply),
+        }
     }
 
     fn access(&self) -> Access {
         self.inner.access.read().unwrap().clone()
-    }
-
-    fn look_again(&self) {
-        if let Some(found) = self.inner.look_up.as_ref().and_then(|look| look()) {
-            *self.inner.access.write().unwrap() = found;
-        }
     }
 
     pub fn readonly(&self) -> bool {
@@ -324,8 +320,8 @@ impl Api {
         self.inner.closed.load(Ordering::Relaxed)
     }
 
-    /// Blocking; call it off the UI thread.
-    pub fn invoke(&self, command: &str, args: Value) -> Result<Value> {
+    /// Blocks except in a browser: only for `task::run`.
+    pub async fn invoke(&self, command: &str, args: Value) -> Result<Value> {
         let what = match command {
             "machine_invoke" => args["command"].as_str().unwrap_or(command),
             _ => command,
@@ -333,17 +329,10 @@ impl Api {
         if self.inner.readonly && !READ_COMMANDS.contains(&what) {
             return Err(anyhow!("{command}: refused, read-only client"));
         }
-        let (base, token) = self.access();
-        let url = format!("{base}/api/invoke/{command}");
-        let mut res = self
-            .post(&url, &token)
-            .send_json(&args)
-            .map_err(|e| no_answer(&base, command, &e))?;
-        let status = res.status().as_u16();
-        if barred(status, res.headers()) {
-            return Err(Barred.into());
-        }
-        let body: Value = res.body_mut().read_json().unwrap_or(Value::Null);
+        let path = format!("/api/invoke/{command}");
+        let args = serde_json::to_vec(&args)?;
+        let Reply { status, body, .. } =
+            self.post(command, &path, "application/json", args).await?;
         if status == 200 {
             Ok(body)
         } else if status == 401 {
@@ -359,31 +348,36 @@ impl Api {
     }
 
     /// Runs a command on another machine, or here for `None`. Blocking, like `invoke`.
-    pub fn invoke_on(&self, machine: Option<&String>, command: &str, args: Value) -> Result<Value> {
+    pub async fn invoke_on(
+        &self,
+        machine: Option<&String>,
+        command: &str,
+        args: Value,
+    ) -> Result<Value> {
         let (api, relay) = self.reach(machine.map(String::as_str));
         match relay {
-            None => api.invoke(command, args),
-            Some(m) => api.invoke(
-                "machine_invoke",
-                json!({ "machine": m, "command": command, "args": args }),
-            ),
+            None => api.invoke(command, args).await,
+            Some(m) => {
+                let args = json!({ "machine": m, "command": command, "args": args });
+                api.invoke("machine_invoke", args).await
+            }
         }
     }
 
     /// Where a file of this device is for a session on `machine`: copied there first unless
     /// it is this computer. Blocking.
-    pub fn place_file(&self, machine: Option<&String>, file: &FileHandle) -> Result<String> {
+    pub async fn place_file(&self, machine: Option<&String>, file: &FileHandle) -> Result<String> {
         let (api, machine) = self.reach(machine.map(String::as_str));
         // What a phone's file picker gives has no path.
         let path = match file.path().filter(|_| api.is_here()) {
             Some(path) => path.to_string_lossy().into_owned(),
-            None => api.upload(file)?,
+            None => api.upload(file).await?,
         };
         let Some(machine) = machine else {
             return Ok(path);
         };
         let args = json!({ "machine": machine, "path": path });
-        let there = api.invoke("machine_upload", args)?;
+        let there = api.invoke("machine_upload", args).await?;
         there
             .as_str()
             .map(str::to_owned)
@@ -400,21 +394,15 @@ impl Api {
         })
     }
 
-    fn upload(&self, file: &FileHandle) -> Result<String> {
+    async fn upload(&self, file: &FileHandle) -> Result<String> {
         if self.inner.readonly {
             return Err(anyhow!("refused, read-only client"));
         }
-        let bytes = file.read_bytes()?;
-        let (base, token) = self.access();
-        let mut res = self
-            .post(&format!("{base}/api/upload"), &token)
-            .query("name", file.name())
-            .send(&bytes[..])
-            .map_err(|e| no_answer(&base, "upload", &e))?;
-        if barred(res.status().as_u16(), res.headers()) {
-            return Err(Barred.into());
-        }
-        let body: Value = res.body_mut().read_json().unwrap_or(Value::Null);
+        let bytes = file.read().await?;
+        let path = format!("/api/upload?name={}", in_query(file.name()));
+        let Reply { body, .. } = self
+            .post("upload", &path, "application/octet-stream", bytes)
+            .await?;
         match body["path"].as_str() {
             Some(path) => Ok(path.to_owned()),
             None => Err(anyhow!(
@@ -468,158 +456,13 @@ impl Api {
         let msg = json!({ "input": input }).to_string();
         let _ = api.inner.input.send(msg);
     }
-
-    /// Runs the socket on its own thread and calls `on_event` there for each server event.
-    /// Reconnects with a short backoff; `on_connect` runs after every (re)connect so the
-    /// caller can reload state, since events are not replayed. `on_lost` runs whenever trying to
-    /// connect fails, not when a connection that ends can be made again at once; for one of the
-    /// `directs` also then, as there may be another way meanwhile.
-    pub fn start_events(
-        &self,
-        on_event: impl Fn(Event) + Send + 'static,
-        on_connect: impl Fn() + Send + 'static,
-        on_lost: impl Fn(&anyhow::Error) + Send + 'static,
-    ) {
-        let api = self.clone();
-        let mut input_rx = self
-            .inner
-            .input_rx
-            .lock()
-            .unwrap()
-            .take()
-            .expect("start_events runs once");
-        std::thread::Builder::new()
-            .name("mandor-ws".into())
-            .spawn(move || {
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("tokio runtime");
-                rt.block_on(async move {
-                    let nudge = &api.inner.nudge;
-                    let up = |up| api.inner.up.store(up, Ordering::Relaxed);
-                    let most = if api.inner.direct { LONG_PAUSE } else { PAUSE };
-                    let mut pause = PAUSE;
-                    while !api.closed() {
-                        let began = Instant::now();
-                        let connected = tokio::select! {
-                            connected = api.connect() => connected,
-                            () = nudge.notified() => continue,
-                        };
-                        match connected {
-                            Ok(ws) => {
-                                pause = PAUSE;
-                                up(true);
-                                on_connect();
-                                let ended = run_socket(ws, &api, &mut input_rx, &on_event).await;
-                                up(false);
-                                match &ended {
-                                    Ok(()) => log::info!("socket closed"),
-                                    Err(e) => log::warn!("socket error: {e:#}"),
-                                }
-                                if api.inner.direct && !api.closed() {
-                                    on_lost(&anyhow!("the connection ended"));
-                                }
-                            }
-                            Err(e) => {
-                                log::warn!("can't connect: {e:#}");
-                                on_lost(&e);
-                                api.look_again();
-                            }
-                        }
-                        tokio::select! {
-                            () = tokio::time::sleep_until(began + pause) => {
-                                pause = (pause * 2).min(most);
-                            }
-                            () = nudge.notified() => pause = PAUSE,
-                        }
-                    }
-                });
-            })
-            .expect("spawn socket thread");
-    }
-
-    async fn connect(&self) -> Result<Socket> {
-        let (base, token) = self.access();
-        let ws_base = base
-            .replacen("http://", "ws://", 1)
-            .replacen("https://", "wss://", 1);
-        let url = format!(
-            "{ws_base}/ws?clientId={}&streams=shown",
-            self.inner.client_id
-        );
-        let mut req = url.into_client_request()?;
-        for (name, value) in self.credentials(&token) {
-            req.headers_mut()
-                .insert(name, HeaderValue::from_str(&value)?);
-        }
-        let connecting = tokio_tungstenite::connect_async(req);
-        match tokio::time::timeout(PATIENCE, connecting).await? {
-            Ok((ws, _)) => Ok(ws),
-            Err(tungstenite::Error::Http(res)) if barred(res.status().as_u16(), res.headers()) => {
-                Err(Barred.into())
-            }
-            Err(tungstenite::Error::Http(res)) if res.status().as_u16() == 401 => {
-                Err(Refused.into())
-            }
-            Err(e) => Err(e.into()),
-        }
-    }
-}
-
-/// Passes events and input on until the connection ends.
-async fn run_socket(
-    ws: Socket,
-    api: &Api,
-    input_rx: &mut mpsc::UnboundedReceiver<String>,
-    on_event: &impl Fn(Event),
-) -> Result<()> {
-    let (mut tx, mut rx) = ws.split();
-    let mut ping = tokio::time::interval(PATIENCE);
-    let mut heard = true;
-    // When a sign of life that was asked for in haste has to be there.
-    let mut due = None;
-    loop {
-        tokio::select! {
-            msg = rx.next() => {
-                let Some(msg) = msg else { return Ok(()) };
-                heard = true;
-                due = None;
-                match msg? {
-                    Message::Text(text) => {
-                        let Ok(mut v) = serde_json::from_str::<Value>(&text) else { continue };
-                        let name = v["event"].as_str().unwrap_or_default().to_owned();
-                        on_event(Event { name, payload: v["payload"].take() });
-                    }
-                    Message::Close(_) => return Ok(()),
-                    _ => {}
-                }
-            }
-            () = api.inner.nudge.notified() => {
-                if api.closed() {
-                    return Ok(());
-                }
-                due = Some(Instant::now() + HASTE);
-                tx.send(Message::Ping(Vec::new().into())).await?;
-            }
-            () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
-                return Err(anyhow!("no answer any more"));
-            }
-            Some(input) = input_rx.recv() => tx.send(Message::Text(input.into())).await?,
-            _ = ping.tick() => {
-                // A network that went away doesn't end the connection.
-                if !std::mem::take(&mut heard) {
-                    return Err(anyhow!("no answer any more"));
-                }
-                tx.send(Message::Ping(Vec::new().into())).await?;
-            }
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::executor::block_on;
+    use tokio_tungstenite::tungstenite;
 
     #[test]
     fn tells_of_a_connection_that_is_lost_and_of_one_that_is_back() {
@@ -662,7 +505,12 @@ mod tests {
                 write!(socket, "{head}{}\r\n\r\n{body}", body.len()).unwrap();
             }
         });
-        let told = || format!("{:#}", api.invoke("chat_send", json!({})).unwrap_err());
+        let told = || {
+            format!(
+                "{:#}",
+                block_on(api.invoke("chat_send", json!({}))).unwrap_err()
+            )
+        };
         assert_eq!(told(), "no such session");
         assert_eq!(told(), "Mandor couldn't do this (error 500).");
         answers.join().unwrap();
@@ -704,7 +552,7 @@ mod tests {
             secret: "secret".into(),
         };
         let api = Api::new(base, "own".into(), false).with_service_token(Some(service));
-        api.invoke("app_info", json!({})).unwrap();
+        block_on(api.invoke("app_info", json!({}))).unwrap();
         api.start_events(|_| {}, || {}, |_| {});
         for _ in 0..2 {
             let asked = asked.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -728,7 +576,7 @@ mod tests {
         let id = "own".to_owned();
         let api = main.add_direct(&id, Api::new(there, "own-token".into(), false));
         main.relay_direct(&id, Some("m1".into()));
-        let send = || main.invoke_on(Some(&id), "chat_send", json!({}));
+        let send = || block_on(main.invoke_on(Some(&id), "chat_send", json!({})));
 
         main.pretend_up(true);
         api.pretend_up(true);
@@ -762,7 +610,7 @@ mod tests {
             sign_in,
         ])));
         let api = Api::new(base, "t".into(), false);
-        let why = || api.invoke("app_info", json!({})).unwrap_err();
+        let why = || block_on(api.invoke("app_info", json!({}))).unwrap_err();
         for _ in 0..3 {
             assert!(why().is::<Barred>());
         }
@@ -858,9 +706,8 @@ mod tests {
     fn a_file_stays_where_it_is_on_this_computer() {
         let api = |url: &str| Api::new(url.into(), String::new(), true);
         let place = |url: &str| {
-            api(url)
-                .place_file(None, &FileHandle::from_path("/a/b.rs"))
-                .ok()
+            let file = FileHandle::from_path("/a/b.rs");
+            block_on(api(url).place_file(None, &file)).ok()
         };
         assert_eq!(place("http://127.0.0.1:7420"), Some("/a/b.rs".into()));
         assert_eq!(place("http://localhost"), Some("/a/b.rs".into()));
@@ -874,7 +721,10 @@ mod tests {
         let (base, asked) = answering(&["200 OK\r\nContent-Length: 0"]);
         let file = FileHandle::from_bytes("a note.txt", "{own words}");
         let api = Api::new(base, String::new(), false);
-        assert!(api.place_file(None, &file).is_err(), "no path came back");
+        assert!(
+            block_on(api.place_file(None, &file)).is_err(),
+            "no path came back"
+        );
         let asked = asked.recv().unwrap();
         assert!(asked.contains("/api/upload?name=a%20note.txt"), "{asked}");
         assert!(asked.ends_with("{own words}"));

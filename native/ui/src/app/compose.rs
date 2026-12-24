@@ -193,13 +193,14 @@ impl App {
             return;
         };
         let (link, api) = (self.link.clone(), self.link.api.clone());
-        std::thread::spawn(move || {
+        crate::task::run(async move || {
             let mut added = Added::default();
             for source in sources {
                 let picture = match source {
                     Source::Picture(png) => Ok(prepare(&png)),
                     Source::Photo(photo) => Ok(photo
-                        .read_bytes()
+                        .read()
+                        .await
                         .map_err(Into::into)
                         .and_then(|bytes| prepare(&bytes))),
                     Source::File(file) => Err(file),
@@ -215,16 +216,17 @@ impl App {
                     }
                     Err(file) => file,
                 };
-                let picture = is_picture(Path::new(file.name()))
-                    .then(|| file.read_bytes().ok())
-                    .flatten()
-                    .and_then(|bytes| prepare(&bytes).ok());
+                let picture = match is_picture(Path::new(file.name())) {
+                    true => file.read().await.ok(),
+                    false => None,
+                };
+                let picture = picture.and_then(|bytes| prepare(&bytes).ok());
                 if let Some(picture) = picture {
                     added.images.push(picture);
                     continue;
                 }
                 let there = match &api {
-                    Some(api) => api.place_file(at.place.machine.as_ref(), &file),
+                    Some(api) => api.place_file(at.place.machine.as_ref(), &file).await,
                     None => Ok(match file.path() {
                         Some(path) => path.to_string_lossy().into_owned(),
                         None => file.name().to_owned(),

@@ -5,18 +5,22 @@
 
 pub mod api;
 pub mod app;
+#[cfg(target_arch = "wasm32")]
+pub mod browser;
 pub mod chat;
 pub mod components;
 pub mod conversation;
 pub mod demo;
 pub mod find;
 pub mod gallery;
+mod keep;
 pub mod phone;
 pub mod pictures;
 pub mod sessions;
 pub mod settings;
 pub mod start;
 pub mod style;
+mod task;
 pub mod term;
 pub mod terminal;
 pub mod theme;

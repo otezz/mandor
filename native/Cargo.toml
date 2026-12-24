@@ -1,5 +1,5 @@
 [workspace]
-members = ["ui", "desktop", "ios", "android"]
+members = ["ui", "desktop", "ios", "android", "web"]
 default-members = ["ui", "desktop"]
 resolver = "3"
 
@@ -12,7 +12,7 @@ publish = false
 # Rune moves fast: change this commit on purpose, in its own commit, after
 # running the tests and the README's measurements.
 [workspace.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["markdown"] }
 
 [workspace.lints.rust]

@@ -152,15 +152,16 @@ impl App {
             Some(Dialog::NewGroup(place, joins, name)) => {
                 let name = Some(name.text.trim().to_owned()).filter(|n| !n.is_empty());
                 let visit = self.start.visit;
-                self.act(&place, move |api, place| {
+                self.act(&place, async move |api, place| {
                     let machine = place.machine.as_ref();
                     let args = profiled(place, json!({ "name": name }));
-                    let group = api.invoke_on(machine, "group_create", args)?;
+                    let group = api.invoke_on(machine, "group_create", args).await?;
                     match joins {
                         Joins::Nothing => Ok(None),
                         Joins::Session(id) => {
                             let args = json!({ "id": id, "groupId": group["id"] });
-                            api.invoke_on(machine, "session_move", profiled(place, args))?;
+                            api.invoke_on(machine, "session_move", profiled(place, args))
+                                .await?;
                             Ok(None)
                         }
                         Joins::Start => {

@@ -1,11 +1,18 @@
 //! A terminal's screen: the emulator that keeps it, and what it takes to draw one.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod emulator;
+#[cfg(target_arch = "wasm32")]
+#[path = "none.rs"]
 mod emulator;
 pub mod keys;
 
 pub use emulator::Emulator;
 
 use crate::theme::{Rgba, TermColors};
+
+/// Whether terminals can be shown and used here.
+pub const WORKS: bool = cfg!(not(target_arch = "wasm32"));
 
 pub type Rgb = [u8; 3];
 
@@ -103,6 +110,7 @@ impl Colors {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     /// xterm's 256 colours, the first 16 from the theme.
     fn indexed(&self, i: u8) -> Rgb {
         match i {

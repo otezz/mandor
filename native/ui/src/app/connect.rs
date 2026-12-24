@@ -189,7 +189,7 @@ impl App {
     /// Connects to the Mandor of the last time, or asks which.
     pub(super) fn find_access(&self) {
         let link = self.link.clone();
-        std::thread::spawn(move || link.post(Msg::Access(kept(), None)));
+        crate::task::run(async move || link.post(Msg::Access(kept(), None)));
     }
 
     pub(super) fn take_access(&mut self, access: Option<Access>, unkept: Option<String>) -> bool {
@@ -259,7 +259,7 @@ impl App {
         self.split_before.clear();
         self.connecting = Some(Connecting::default());
         let link = self.link.clone();
-        std::thread::spawn(move || {
+        crate::task::run(async move || {
             let gone = Credentials::system().delete(SERVICE);
             if let Err(e) = gone.and(computers::forget()) {
                 link.post(Msg::NoAccess(anyhow!(
@@ -322,10 +322,10 @@ impl App {
         page.trouble.clear();
         let token = page.token.text.trim().to_owned();
         let link = self.link.clone();
-        std::thread::spawn(move || {
+        crate::task::run(async move || {
             let api =
                 Api::new(url.clone(), token.clone(), false).with_service_token(service.clone());
-            let info = match api.invoke("app_info", json!({})) {
+            let info = match api.invoke("app_info", json!({})).await {
                 Ok(info) => info,
                 Err(e) => return link.post(Msg::NoAccess(e)),
             };
