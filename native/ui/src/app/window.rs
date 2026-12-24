@@ -302,6 +302,23 @@ impl App {
         }
     }
 
+    /// Android's Back, which comes as Escape. In a session it must not get to the message box,
+    /// where Escape stops claude. On the list it isn't used, so the system leaves the app.
+    fn step_back(&mut self, tx: &mut Tx) -> bool {
+        if self.close_suggestions() {
+            return true;
+        }
+        if self.find.is_some() {
+            self.close_find(tx);
+            return true;
+        }
+        let back = self.shown == Shown::Session;
+        if back {
+            self.go_back();
+        }
+        back
+    }
+
     /// The window came to the front, or went behind another.
     pub fn focus_changed(&mut self, focused: bool, _: &mut Tx) {
         self.focused = focused;
@@ -350,6 +367,7 @@ impl App {
                 self.close_settings();
             }
             Key::Escape if self.start.page && self.nothing_over() => self.close_start(),
+            Key::Escape if self.phone && self.nothing_over() => return self.step_back(tx),
             // Off the Mac these belong to the program in the terminal.
             Key::Command(_) if self.in_terminal() && !cfg!(target_os = "macos") => return false,
             Key::Command('n' | 'b') if self.only_session() => return false,

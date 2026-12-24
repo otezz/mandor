@@ -65,7 +65,7 @@ pub fn page(ui: &Ui, page: &Connecting) -> El {
             .on_press(App::keep_access)
     });
     let words =
-        "Remote access has to be on in Mandor. What you enter stays in this phone's keychain.";
+        "Remote access has to be on in Mandor. What you enter is kept encrypted on this phone.";
     let fields = [dialog_text(ui, words), url, token].into_iter();
     main_panel(ui, false).child(form_page(
         ui,

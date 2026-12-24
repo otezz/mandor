@@ -1,0 +1,17 @@
+[package]
+name = "mandor-android"
+description = "Mandor's sessions on an Android phone, a trial"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+mandor-ui = { path = "../ui" }
+rune.workspace = true

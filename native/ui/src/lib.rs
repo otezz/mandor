@@ -11,6 +11,7 @@ pub mod conversation;
 pub mod demo;
 pub mod find;
 pub mod gallery;
+pub mod phone;
 pub mod pictures;
 pub mod sessions;
 pub mod settings;

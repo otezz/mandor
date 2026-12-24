@@ -238,7 +238,7 @@ impl App {
         std::thread::spawn(move || {
             if let Err(e) = Credentials::system().delete(SERVICE) {
                 link.post(Msg::NoAccess(anyhow!(
-                    "The token is still in the keychain: {e}"
+                    "The token is still on this phone: {e}"
                 )));
             }
         });

@@ -1,5 +1,5 @@
 [workspace]
-members = ["ui", "desktop", "ios"]
+members = ["ui", "desktop", "ios", "android"]
 default-members = ["ui", "desktop"]
 resolver = "3"
 

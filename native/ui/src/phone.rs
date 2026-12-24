@@ -1,0 +1,71 @@
+//! The whole of the phone programs, which only start it.
+
+use std::path::PathBuf;
+
+use rune::AppSpec;
+
+use crate::api::Api;
+use crate::app::App;
+use crate::{demo, style, views};
+
+/// The Mandor that a test names, instead of asking for it.
+fn given() -> Option<Api> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    let (url, token) = (std::env::var("MANDOR_URL"), std::env::var("MANDOR_TOKEN"));
+    Some(Api::new(url.ok()?, token.ok()?, false))
+}
+
+/// Made-up sessions instead of a Mandor, a few hundred entries long with `MANDOR_DEMO=long`.
+fn made_up() -> Option<App> {
+    let demo = std::env::var("MANDOR_DEMO").ok();
+    let mut app = match demo.filter(|_| cfg!(debug_assertions))?.as_str() {
+        "long" => demo::long(100),
+        _ => demo::app(),
+    };
+    app.on_phone();
+    Some(app)
+}
+
+/// Where this app's own files go.
+fn folder() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    return rune::android::files_dir();
+    #[cfg(not(target_os = "android"))]
+    {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        Some(home.join("Library/Application Support/mandor"))
+    }
+}
+
+fn load() -> App {
+    if let Some(app) = made_up() {
+        return app;
+    }
+    let mut app = App::new(given());
+    app.on_phone();
+    if let Some(folder) = folder() {
+        app.remember_in(folder.join("window.json"));
+    }
+    app
+}
+
+pub fn run() {
+    rune::App::new(AppSpec::<App> {
+        families: (style::SANS, style::MONO),
+        setup: Some(|app, waker| {
+            if !app.is_made_up() {
+                app.start(waker);
+            }
+        }),
+        poll: Some(App::poll),
+        ..AppSpec::new("Mandor", (393.0, 852.0), load, views::root)
+    })
+    .on_ime(App::ime)
+    .on_focus(App::focus_changed)
+    .on_key_capture(App::shortcut)
+    .on_popup_menu(App::open_text_menu)
+    .on_close(App::closing)
+    .run();
+}

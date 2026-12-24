@@ -183,3 +183,33 @@ fn a_phone_asks_which_mandor_to_talk_to() {
     let page = rt.state.connecting.as_ref().unwrap();
     assert!(page.trouble.contains("https") && !page.busy);
 }
+
+#[test]
+fn back_on_a_phone_goes_to_the_list_and_never_stops_claude() {
+    let mut app = demo::app();
+    app.on_phone();
+    app.open(demo::here("config"));
+    assert!(app.is_busy());
+    let mut rt = Runtime::new(app, views::root, (393.0, 852.0), Env::new(true, 1.0));
+    rt.hooks.on_key_capture = Some(App::shortcut);
+    let back = |rt: &mut Runtime<App>| {
+        rt.key(Key::Escape.into());
+        rt.frame(0.02);
+    };
+    rt.frame(0.0);
+    rt.frame(0.02);
+    rt.click("composer");
+    rt.frame(0.02);
+    rt.click("session-menu");
+    rt.frame(0.02);
+    back(&mut rt);
+    assert!(rt.state.menu.is_none() && rt.state.context.is_none());
+    assert!(rt.find("composer").is_some(), "only the menu closed");
+    back(&mut rt);
+    assert!(rt.find("composer").is_none() && rt.find("search").is_some());
+    assert!(rt.state.current.is_some());
+    let escape = Key::Escape.into();
+    rt.update(|app, tx| {
+        assert!(!app.shortcut(&escape, tx), "the system leaves the app");
+    });
+}
