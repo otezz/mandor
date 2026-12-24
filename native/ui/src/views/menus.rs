@@ -7,7 +7,7 @@ use crate::app::{
     App, Approval, Context, Dialog, From, Joins, NAME, Only, PickFor, Target, Worktree, short_path,
 };
 use crate::components::*;
-use crate::sessions::{Place, SessionRef};
+use crate::sessions::{Place, Section, SessionRef};
 use crate::style::Ui;
 use crate::views::chat::servers_dialog;
 use crate::views::settings::{confirm_dialog, group_dialog};
@@ -15,7 +15,7 @@ use crate::views::start;
 
 pub fn overlays(app: &App, ui: &Ui) -> Option<El> {
     if let Some(asked) = app.approvals.first() {
-        return Some(approval(ui, asked));
+        return Some(approval(app, ui, asked));
     }
     match &app.dialog {
         Some(dialog) => Some(open_dialog(app, ui, dialog)),
@@ -23,9 +23,15 @@ pub fn overlays(app: &App, ui: &Ui) -> Option<El> {
     }
 }
 
-fn approval(ui: &Ui, a: &Approval) -> El {
+fn approval(app: &App, ui: &Ui, a: &Approval) -> El {
+    let there = a.machine.as_ref().and_then(|m| {
+        let own = |s: &&Section| s.place.machine.as_ref() == Some(m);
+        app.sections.iter().find(own)?.heading.as_ref()
+    });
+    let there = there.map(|h| dialog_text(ui, &format!("On {}", h.name)));
     let rows = a.items.iter().map(|item| dialog_text(ui, item));
-    let content = [dialog_text(ui, &a.text)].into_iter().chain(rows);
+    let text = dialog_text(ui, &a.text);
+    let content = there.into_iter().chain([text]).chain(rows);
     let answer = |approved: bool| move |app: &mut App| app.answer_approval(approved);
     let buttons = [
         button(ui, &a.ok_label, false)

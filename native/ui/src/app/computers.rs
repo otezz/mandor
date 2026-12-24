@@ -411,6 +411,7 @@ impl App {
 
     /// What was known of the computer `from` goes on as `to`.
     fn call_it(&mut self, from: &str, to: &str) {
+        self.call_approvals(from, to);
         let is = |machine: &Option<String>| machine.as_deref() == Some(from);
         if self
             .sections

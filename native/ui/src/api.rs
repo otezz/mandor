@@ -459,7 +459,7 @@ impl Api {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use futures::executor::block_on;
     use tokio_tungstenite::tungstenite;
@@ -518,7 +518,9 @@ mod tests {
     }
 
     /// Answers each request with the next of `answers`, and tells what was asked.
-    fn answering(answers: &'static [&str]) -> (String, std::sync::mpsc::Receiver<String>) {
+    pub(crate) fn answering(
+        answers: &'static [&str],
+    ) -> (String, std::sync::mpsc::Receiver<String>) {
         use std::io::{Read as _, Write as _};
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", server.local_addr().unwrap());

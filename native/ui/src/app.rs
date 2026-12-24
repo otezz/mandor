@@ -115,7 +115,7 @@ pub enum Msg {
     Store(Result<Value>),
     Settings(SettingsMsg),
     /// Still waiting for an answer.
-    Approvals(Value),
+    Approvals(Option<String>, Value),
     /// Whether a newer Mandor is installed than the one running.
     Update(bool),
     Chat(SessionRef, ChatMsg),
@@ -535,7 +535,7 @@ impl App {
                         .is_none_or(|m| !direct.contains(m))
                 });
                 self.report_viewing();
-                self.load_approvals();
+                self.load_approvals(None);
                 self.look_for_update();
                 self.look_for_programs();
                 false
@@ -586,7 +586,7 @@ impl App {
             }
             Msg::AskClose(at, worktree) => self.answer_close(at, worktree),
             Msg::Folder(what, folder) => self.folder_msg(what, folder),
-            Msg::Approvals(list) => self.add_approvals(&list),
+            Msg::Approvals(from, list) => self.add_approvals(from, &list),
             Msg::Update(there) => {
                 let changed = there != self.update;
                 self.update = there;
@@ -656,8 +656,10 @@ impl App {
                 }
                 false
             }
-            "approval-request" if machine.is_none() => self.add_approvals(&json!([p])),
-            "approval-closed" if machine.is_none() => self.drop_approval(p["id"].as_u64()),
+            "approval-request" if machine.is_none() || self.phone => {
+                self.add_approvals(machine, &json!([p]))
+            }
+            "approval-closed" => self.drop_approval(machine.as_deref(), p["id"].as_u64()),
             "machines-changed" if machine.is_none() => {
                 self.load_machines();
                 false
@@ -682,6 +684,9 @@ impl App {
     fn set_machines(&mut self) -> bool {
         let machines = self.all_machines();
         set_machines(&mut self.sections, &machines);
+        let gone = |id: &String| machines.iter().all(|m| m.id != *id);
+        self.approvals
+            .retain(|a| !a.machine.as_ref().is_some_and(gone));
         self.leave_out();
         self.show_streams();
         self.compare();
@@ -707,6 +712,12 @@ impl App {
         let changed = *h != before;
         if connected {
             self.load(Some(id.to_owned()));
+            if self.phone {
+                self.load_approvals(Some(id.to_owned()));
+            }
+        } else {
+            // They couldn't be answered. It tells again once it is back.
+            self.approvals.retain(|a| a.machine.as_deref() != Some(id));
         }
         changed
     }

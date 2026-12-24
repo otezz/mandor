@@ -570,6 +570,7 @@ pub fn settings(section: settings::Section) -> App {
 pub fn approval() -> App {
     let mut app = app();
     app.approvals = vec![Approval {
+        machine: None,
         id: 1,
         title: "Close 2 sessions?".into(),
         text: "\u{201c}Migrate config loader\u{201d} wants to close:".into(),
