@@ -2,19 +2,23 @@
 
 use rune::{El, PointerButton, PointerEvent, Tx};
 
-use crate::app::{App, From, Menu, Shown, Target, pane_key};
+use crate::app::{App, From, Shown, Target, pane_key, short_path};
 use crate::components::icons::{BACK, CLOSE, CODE, MORE, TERMINAL};
 use crate::components::{
-    drop_note, header_bar, icon_button, main_panel, more_button, pane, program_button,
-    program_icon, split_panel, tile, title, whole_panel,
+    drop_note, header_bar, icon_button, main_panel, more_button, pane, path_button, path_line,
+    program_button, program_icon, split_panel, tile, title, title_with, whole_panel,
 };
 use crate::sessions::{Section, Session, SessionRef, find, tile_for};
 use crate::settings::Line;
 use crate::style::Ui;
+use crate::views::menus::opens_folders;
 use crate::views::{bell, chat, start, terminal};
 
 /// Opens the menu of the current session.
 const MENU: &str = "session-menu";
+/// Both open the list of programs for its folder.
+const PROGRAMS: &str = "open-programs";
+const PATH: &str = "session-path";
 
 pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
     let panes = app.panes();
@@ -26,7 +30,7 @@ pub fn view(app: &App, ui: &Ui, beside_sidebar: bool) -> El {
     let current = app.current.as_ref();
     match current.and_then(|at| Some((at, find(&app.sections, at)?))) {
         Some((at, (section, s))) => {
-            let head = back(app, ui, header_bar(ui)).children(names(ui, section, s));
+            let head = back(app, ui, header_bar(ui)).children(names(app, ui, section, s, true));
             let head = head
                 .children(app.phone.then(|| bell(app, ui)).flatten())
                 .children(chat::header(app, ui))
@@ -51,11 +55,24 @@ fn back(app: &App, ui: &Ui, head: El) -> El {
     head.children(back)
 }
 
-fn names(ui: &Ui, section: &Section, s: &Session) -> [El; 2] {
+/// What the session is called, over where it works; that opens elsewhere when it is `current`.
+fn names(app: &App, ui: &Ui, section: &Section, s: &Session, current: bool) -> [El; 2] {
     let group = section.list.group_of(s).map_or("", |g| &g.name);
+    let at = SessionRef {
+        place: section.place.clone(),
+        id: s.id.clone(),
+    };
+    let path = short_path(app.folder_of(&at));
+    let line = path_line(ui, &path, app.branch_of(&at));
+    let line = match current {
+        true => path_button(ui, line, "Open or copy the folder")
+            .key(PATH)
+            .on_press(move |a: &mut App| a.open_programs(&at, From::Key(PATH))),
+        false => line,
+    };
     [
         tile(ui, tile_for(s, &section.list)),
-        title(ui, group, s.title()),
+        title_with(title(ui, group, s.title()), line),
     ]
 }
 
@@ -68,30 +85,30 @@ fn menu(ui: &Ui, at: &SessionRef) -> El {
         })
 }
 
-/// Opens the session's folder in the editor or the terminal, which are on this computer.
+/// Opens the session's folder in the editor or the terminal used last, or in another one.
 fn programs(app: &App, ui: &Ui, at: &SessionRef) -> Vec<El> {
-    if ui.narrow || at.place.machine.is_some() {
+    if ui.narrow || !opens_folders(app, at) {
         return Vec::new();
     }
-    let one = |line: Line, with: &'static str, which: Menu, other| {
-        let program = app.program(line);
+    let one = |line: Line, other| {
+        let (program, with) = (app.program(line), line.with());
         let picture = program.and_then(|p| p.picture.as_ref()).map(|i| i.pixels());
-        let name = program.map_or(with, |p| &p.name);
-        let what = format!("Choose the {with}");
-        let choose = more_button(ui, &what, app.menu == Some(which))
-            .key(which.key())
-            .on_press(move |a: &mut App| a.menu = Some(which));
-        let shown = program_icon(ui, picture, other);
-        let [open, choose] = program_button(ui, shown, &format!("Open in {name}"), choose);
+        let label = format!("Open in {}", program.map_or(with, |p| &p.name));
         let at = at.clone();
-        let open = open
+        program_button(ui, program_icon(ui, picture, other), &label)
             .key(format!("open-{with}"))
-            .on_press(move |a: &mut App| a.open_folder(&at, with));
-        [open, choose]
+            .on_press(move |a: &mut App| a.open_folder(&at, with))
     };
-    let editor = one(Line::Editor, "editor", Menu::Editor, &CODE);
-    let terminal = one(Line::Terminal, "terminal", Menu::Terminal, &TERMINAL);
-    editor.into_iter().chain(terminal).collect()
+    let open = app.context.as_ref().map(|c| &c.from) == Some(&From::Key(PROGRAMS));
+    let to = at.clone();
+    let more = more_button(ui, "Open in another program", open)
+        .key(PROGRAMS)
+        .on_press(move |a: &mut App| a.open_programs(&to, From::Key(PROGRAMS)));
+    vec![
+        one(Line::Editor, &CODE),
+        one(Line::Terminal, &TERMINAL),
+        more,
+    ]
 }
 
 /// A session that shares the panel with others.
@@ -106,7 +123,7 @@ fn beside_others(app: &App, ui: &Ui, at: &SessionRef) -> El {
         .key("remove-pane")
         .on_press(move |a: &mut App, tx: &mut Tx| a.remove_pane(&gone, tx));
     let head = header_bar(ui)
-        .children(names(ui, section, s))
+        .children(names(app, ui, section, s, current))
         .children(chat::header(app, ui).into_iter().filter(|_| current))
         .children(current.then(|| programs(app, ui, at)).into_iter().flatten())
         .children(current.then(|| menu(ui, at)))

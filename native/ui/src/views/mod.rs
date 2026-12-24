@@ -13,11 +13,11 @@ pub(crate) use chat::hits;
 
 use rune::{Cx, Drag, El, Phase, SwipeEdge, Tx};
 
-use crate::app::{App, Confirm, Dialog, Menu, UNREACHABLE};
-use crate::components::icons::{CLOSE, PANEL, PEN};
+use crate::app::{App, Menu, UNREACHABLE};
+use crate::components::icons::{PANEL, PEN};
 use crate::components::{
-    attention_bell, banner, icon_button, keyboard, link_button, mini_button, panes, screen,
-    surfaced, title_bar, toast,
+    attention_bell, banner, icon_button, keyboard, link_button, panes, screen, surfaced, title_bar,
+    toast,
 };
 use crate::sessions::{Place, attention, needs_you};
 use crate::style::Ui;
@@ -27,6 +27,7 @@ const EDGE: f32 = 24.0;
 const SWIPED: f32 = 60.0;
 
 /// While Mandor doesn't answer.
+const STARTING: &str = "Starting Mandor. Your sessions come back by themselves.";
 const LOST: &str = "Can't reach Mandor. What you see may be out of date; trying again.";
 
 /// How much larger everything gets for the text size that is set on the phone. The largest ones,
@@ -86,6 +87,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         .children(lost.map(|why| {
             let others = app.computers.iter().next().is_some();
             let words = match others.then(|| app.main_name()) {
+                _ if app.starting => STARTING.into(),
                 Some(name) if why == UNREACHABLE => {
                     format!(
                         "Can't reach {name}. What you see of it may be out of date; trying again."
@@ -95,7 +97,12 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
                 None if why == UNREACHABLE => LOST.into(),
                 None => why.clone(),
             };
-            banner(&ui, &words)
+            let start = (app.own_mandor && why == UNREACHABLE && !app.starting).then(|| {
+                link_button(&ui, "Start Mandor")
+                    .key("start-mandor")
+                    .on_press(App::start_mandor)
+            });
+            banner(&ui, &words, start)
         }))
         .child(panes(sidebar.into_iter().chain(panel)))
         .children(chat::suggestions(app, &ui))
@@ -140,17 +147,7 @@ fn window_buttons(app: &App, ui: &Ui) -> Vec<El> {
         .on_press(|a: &mut App, tx: &mut Tx| {
             a.new_session(Place::default(), None, tx);
         });
-    let update = (app.update && !app.update_later).then(|| {
-        link_button(ui, "Restart to update")
-            .key("update")
-            .on_press(|a: &mut App| a.dialog = Some(Dialog::Confirm(Confirm::Restart)))
-    });
-    let later = update.is_some().then(|| {
-        mini_button(ui, &CLOSE, "Not now")
-            .key("update-later")
-            .on_press(|a: &mut App| a.update_later = true)
-    });
-    [Some(toggle), (!open).then_some(new), bell, update, later]
+    [Some(toggle), (!open).then_some(new), bell]
         .into_iter()
         .flatten()
         .collect()

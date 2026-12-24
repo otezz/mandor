@@ -1,13 +1,16 @@
 //! The menus of sessions and groups, and the dialogs they open.
 
-use rune::{El, PopupEntry, Tx};
+use rune::{El, Image, PopupEntry, Tx};
 use serde_json::json;
 
 use crate::app::{
-    App, Approval, Context, Dialog, From, Joins, NAME, Only, PickFor, Target, Worktree, short_path,
+    App, Approval, Context, Dialog, From, Joins, NAME, Only, Part, PickFor, Target, Worktree,
+    short_path,
 };
+use crate::components::icons::{CODE, TERMINAL};
 use crate::components::*;
 use crate::sessions::{Place, Section, SessionRef};
+use crate::settings::{Line, Program};
 use crate::style::Ui;
 use crate::views::chat::servers_dialog;
 use crate::views::settings::{confirm_dialog, group_dialog};
@@ -73,7 +76,15 @@ fn act(item: El, label: &str, run: impl Fn(&mut App, &mut Tx) + 'static) -> El {
 
 fn open_menu(app: &App, ui: &Ui, open: &Context) -> Option<El> {
     let (heading, items) = match &open.target {
-        Target::Session(at) if open.moving => ("Move to group", groups(app, ui, at)?),
+        Target::Session(at) if open.part == Part::Groups => ("Move to group", groups(app, ui, at)?),
+        Target::Session(at) if open.part == Part::Folder => {
+            let heading = if opens_folders(app, at) {
+                "Open in"
+            } else {
+                ""
+            };
+            (heading, programs(app, ui, at))
+        }
         Target::Session(at) => ("", session(app, ui, at)?),
         Target::Group(place, id) => ("", group(app, ui, place, id.as_deref())?),
     };
@@ -127,7 +138,6 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
             a.update_session(&at, json!({ field: !on }));
         })
     };
-    let here = at.place.machine.is_none();
     let other = match s.kind.as_str() {
         "terminal" => "Switch to chat view",
         _ => "Switch to terminal view",
@@ -162,13 +172,16 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
     let rename = plain("Rename", |a, at, tx| {
         a.ask_name(Target::Session(at.clone()), tx);
     });
-    let folder = (here && !app.phone).then(|| {
-        [
-            plain("Open in editor", |a, at, _| a.open_folder(at, "editor")),
-            plain("Open in terminal", |a, at, _| a.open_folder(at, "terminal")),
-        ]
+    let to = at.clone();
+    let folder = opens_folders(app, at).then(|| {
+        menu_item(ui, "Open folder in", &short_path(app.folder_of(at)), false)
+            .key("do-Open folder in")
+            .on_press(move |a: &mut App| {
+                if let Some(from) = a.context.as_ref().map(|open| open.from.clone()) {
+                    a.open_programs(&to, from);
+                }
+            })
     });
-    let folder = folder.into_iter().flatten();
     let copy = plain("Copy session ID", |a, at, tx| a.copy_id(at, tx));
     let remote = s
         .live
@@ -189,7 +202,7 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
             .on_press(move |a: &mut App| {
                 if let Some(open) = &mut a.context {
                     open.target = Target::Session(to.clone());
-                    open.moving = true;
+                    open.part = Part::Groups;
                 }
             }),
     );
@@ -220,6 +233,67 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
     items.push(menu_divider(ui));
     items.push(close);
     Some(items)
+}
+
+/// Whether the folder of a session is on the computer in front of the user.
+pub fn opens_folders(app: &App, at: &SessionRef) -> bool {
+    at.place.machine.is_none() && !app.phone
+}
+
+/// The programs a session's folder can be opened in, the ones used last marked.
+fn programs(app: &App, ui: &Ui, at: &SessionRef) -> Vec<El> {
+    let one = |line: Line, name: &str, command: &str, picture: Option<&Image>, chosen: bool| {
+        let other = if line == Line::Editor {
+            &CODE
+        } else {
+            &TERMINAL
+        };
+        let shown = program_icon(ui, picture.map(|i| i.pixels()), other);
+        let (at, to) = (at.clone(), command.to_owned());
+        menu_item_with(ui, shown, name, chosen)
+            .key(format!("open-in-{command}"))
+            .on_press(move |a: &mut App| {
+                a.context = None;
+                a.open_folder_in(&at, line, &to);
+            })
+    };
+    let all = |line: Line, found: &[Program], none: &str| -> Vec<El> {
+        let own = app.prefs.string(line.setting());
+        let used = app.program(line).map(|p| p.command.as_str());
+        let mut items: Vec<El> = found
+            .iter()
+            .map(|p| {
+                let used = used == Some(&p.command);
+                one(line, &p.name, &p.command, p.picture.as_ref(), used)
+            })
+            .collect();
+        if !own.is_empty() && used.is_none() {
+            items.push(one(line, own, own, None, true));
+        }
+        if items.is_empty() {
+            items.push(menu_off(ui, none));
+        }
+        items
+    };
+    let mut items = Vec::new();
+    if opens_folders(app, at) {
+        items.extend(all(Line::Editor, &app.programs.editors, "No editor found"));
+        items.push(menu_divider(ui));
+        let terminals = &app.programs.terminals;
+        items.extend(all(Line::Terminal, terminals, "No terminal found"));
+        items.push(menu_divider(ui));
+    }
+    let folder = app.folder_of(at).to_owned();
+    items.push(item(ui, "Copy path", "", false, move |a, tx| {
+        a.copy(&folder, tx);
+    }));
+    let branch = app.branch_of(at).to_owned();
+    if !branch.is_empty() {
+        items.push(item(ui, "Copy branch name", "", false, move |a, tx| {
+            a.copy(&branch, tx);
+        }));
+    }
+    items
 }
 
 fn groups(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {

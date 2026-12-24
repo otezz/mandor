@@ -28,7 +28,7 @@ fn scrolled(at_bottom: bool) -> impl Fn(&mut App) {
 }
 
 #[test]
-fn the_jump_button_leaves_the_path_line_alone() {
+fn the_jump_button_leaves_the_line_below_alone() {
     stays_still("jump button", demo::app(), scrolled(false), scrolled(true));
 }
 

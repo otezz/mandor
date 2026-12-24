@@ -26,6 +26,8 @@ pub enum SettingsMsg {
     Failed(String),
     /// Whether the system starts this window at login; `None` where it can't.
     AtLogin(Option<bool>),
+    /// The same for Mandor itself.
+    MandorAtLogin(Option<bool>),
     /// What was being added is there now.
     Added,
     /// What checking the machine with this id found.
@@ -81,6 +83,7 @@ impl App {
         self.look_for_update();
         if !self.phone {
             self.at_login(None);
+            self.mandor_at_login(None);
         }
         self.read_settings();
     }
@@ -199,6 +202,7 @@ impl App {
             SettingsMsg::Profiles(profiles) => page.profiles = profiles,
             SettingsMsg::About { version, host } => (page.version, page.host) = (version, host),
             SettingsMsg::AtLogin(starts) => page.at_login = starts,
+            SettingsMsg::MandorAtLogin(starts) => page.mandor_at_login = starts,
             SettingsMsg::Failed(why) => {
                 page.trouble = why;
                 page.saving = false;

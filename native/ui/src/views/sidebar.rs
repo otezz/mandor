@@ -1,12 +1,12 @@
 use rune::{El, PointerPress, Side, Tx};
 
-use crate::app::{App, Dragged, From, Menu, NAME_HERE, Shown, Target, short_path};
-use crate::components::icons::{CLOCK, CLOSE, GEAR, LAPTOP, MOON, PEN, PERSON, PLUS};
+use crate::app::{App, Confirm, Dialog, Dragged, From, Menu, NAME_HERE, Shown, Target, short_path};
+use crate::components::icons::{CLOCK, CLOSE, GEAR, LAPTOP, MOON, PEN, PERSON, PLUS, RESTART};
 use crate::components::{
     attention_line, empty_line, footer_bar, footer_text, group_header, icon_button, label_header,
     landing_mark, menu, menu_item, menu_off, mini_button, name_field, nav_button, nav_list,
-    page_head, place_header, pr_mark, row_actions, row_list, search_field, session_row,
-    sidebar_panel, tab, tab_bar, wide_menu,
+    notice_button, page_head, place_header, pr_mark, row_actions, row_list, search_field,
+    session_row, sidebar_panel, tab, tab_bar, wide_menu,
 };
 use crate::sessions::{
     Attention, Filter, Item, Place, SessionRef, SessionRow, active_count, attention, needs_you,
@@ -222,7 +222,12 @@ fn footer(app: &App, ui: &Ui) -> El {
         _ if found.is_empty() && app.menu != Some(Menu::Attention) => footer_text(ui, &words),
         _ => opens_attention(attention_line(ui, found.iter().any(|a| a.asks), &words)),
     };
-    footer_bar(status).child(
+    let update = (app.update && !app.phone).then(|| {
+        notice_button(ui, &RESTART, "Restart Mandor to update it")
+            .key("update")
+            .on_press(|a: &mut App| a.dialog = Some(Dialog::Confirm(Confirm::Restart)))
+    });
+    footer_bar(status).children(update).child(
         icon_button(ui, &GEAR, "Settings")
             .key("settings")
             .on_press(App::open_settings),

@@ -16,7 +16,8 @@ mod setting;
 mod status;
 
 pub use button::{
-    icon_button, mini_button, more_button, nav_button, program_button, program_icon, tab,
+    icon_button, mini_button, more_button, nav_button, notice_button, program_button, program_icon,
+    tab,
 };
 pub use chat::{
     CodeActions, FOUND, Seek, ToolLine, answers_card, bubble, bubble_foot, code_block, diff_block,
@@ -26,12 +27,11 @@ pub use chat::{
 };
 pub use composer::{
     BoxFor, above_box, ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row,
-    box_foot, button, choice, choice_list, divider, dock, drop_note, field_with, file_chip,
-    jump_button, line_fact, link_button, menu, menu_at, menu_danger, menu_divider, menu_item,
-    menu_item_with, menu_off, menu_part, message_box, message_field, path_line, path_text, picker,
-    picker_row, picker_with, question_list, question_part, remove_button, resting_field,
-    send_button, shell_mark, spacer, suggestion, suggestion_list, take_button, waiting_button,
-    wide_menu,
+    box_foot, button, choice, choice_list, divider, dock, drop_note, fact_line, field_with,
+    file_chip, jump_button, line_fact, link_button, menu, menu_at, menu_danger, menu_divider,
+    menu_item, menu_item_with, menu_off, menu_part, message_box, message_field, picker, picker_row,
+    picker_with, question_list, question_part, remove_button, resting_field, send_button,
+    shell_mark, spacer, suggestion, suggestion_list, take_button, waiting_button, wide_menu,
 };
 pub use dialog::{
     address_field, asking_dialog, check_row, dialog, dialog_list, dialog_text, end_buttons,
@@ -41,8 +41,9 @@ pub use dialog::{
 pub use field::{field_end, find_bar, name_field, search_field};
 pub use layout::{
     banner, button_row, floating, footer_bar, footer_text, header_bar, keyboard, listing,
-    main_panel, nav_list, note, page_head, pane, panes, row_list, screen, sidebar_panel,
-    split_panel, surfaced, tab_bar, title, title_bar, toast, whole_panel,
+    main_panel, nav_list, note, page_head, pane, panes, path_button, path_line, row_list, screen,
+    sidebar_panel, split_panel, surfaced, tab_bar, title, title_bar, title_with, toast,
+    whole_panel,
 };
 pub use row::{
     earlier_row, empty_line, group_header, label_header, landing_mark, place_header, row_actions,

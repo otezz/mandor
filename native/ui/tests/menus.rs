@@ -1,6 +1,6 @@
 //! Drives the menus of sessions and groups without a window.
 
-use mandor_ui::app::{App, Dialog, From, NAME, NAME_HERE, Target, Worktree};
+use mandor_ui::app::{App, Confirm, Dialog, From, NAME, NAME_HERE, Target, Worktree};
 use mandor_ui::sessions::{Place, PullRequest, SessionRef};
 use mandor_ui::settings::Line;
 use mandor_ui::{demo, views};
@@ -77,7 +77,7 @@ fn a_session_elsewhere_has_no_editor_here() {
     let mut rt = window(demo::app());
     right_click(&mut rt, "session-studio--tiles");
     assert!(has(&rt, "do-Rename"));
-    assert!(!has(&rt, "do-Open in editor"));
+    assert!(!has(&rt, "do-Open folder in"));
 }
 
 #[test]
@@ -236,7 +236,7 @@ fn an_incognito_session_has_only_what_needs_nothing_saved() {
     );
     let mut rt = window(app);
     for there in [
-        "do-Open in editor",
+        "do-Open folder in",
         "do-Copy session ID",
         "do-Enable remote control",
         "do-Close session",
@@ -254,17 +254,25 @@ fn an_incognito_session_has_only_what_needs_nothing_saved() {
 }
 
 #[test]
-fn the_header_opens_the_folder_and_chooses_with_what() {
+fn the_header_opens_the_folder_in_the_program_chosen_last() {
     let mut rt = window(demo::app());
     assert!(has(&rt, "open-editor") && has(&rt, "open-terminal"));
     let editor = |rt: &Runtime<App>| rt.state.program(Line::Editor).map(|p| p.name.clone());
     assert_eq!(editor(&rt).as_deref(), Some("VS Code"));
-    click(&mut rt, "pick-editor");
-    click(&mut rt, "item-zed");
-    assert_eq!(editor(&rt).as_deref(), Some("Zed"));
-    assert!(rt.state.menu.is_none());
+    for opens in ["open-programs", "session-path"] {
+        click(&mut rt, opens);
+        assert!(
+            has(&rt, "open-in-code") && has(&rt, "do-Copy path"),
+            "{opens}"
+        );
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.context.is_none(), "{opens}");
+    }
     rt.state.set_pref("editorCommand", "own --wait".into());
     assert_eq!(editor(&rt), None);
+    click(&mut rt, "open-programs");
+    assert!(has(&rt, "open-in-own --wait"), "a command of one's own");
+    press(&mut rt, Key::Escape);
     let mut far = demo::app();
     let studio = far
         .sections
@@ -276,5 +284,46 @@ fn the_header_opens_the_folder_and_chooses_with_what() {
         id: studio.list.sessions[0].id.clone(),
     };
     far.open(at);
-    assert!(!has(&window(far), "open-editor"), "its folder is elsewhere");
+    let mut rt = window(far);
+    assert!(!has(&rt, "open-editor"), "its folder is elsewhere");
+    click(&mut rt, "session-path");
+    assert!(has(&rt, "do-Copy path") && !has(&rt, "open-in-code"));
+}
+
+#[test]
+fn a_sessions_menu_leads_to_the_programs_for_its_folder() {
+    let mut rt = window(demo::app());
+    right_click(&mut rt, "session---config");
+    click(&mut rt, "do-Open folder in");
+    let open = rt.state.context.as_ref().unwrap();
+    assert_eq!(open.target, Target::Session(session("config")));
+    assert!(has(&rt, "open-in-zed"));
+    click(&mut rt, "do-Copy branch name");
+    assert!(rt.state.context.is_none());
+    assert_eq!(rt.state.said().unwrap().words, "Copied");
+}
+
+#[test]
+fn the_restart_for_an_update_is_beside_the_settings() {
+    let mut app = demo::app();
+    let is_there = |rt: &Runtime<App>| has(rt, "update");
+    assert!(!is_there(&window(demo::app())));
+    app.update = true;
+    let mut rt = window(app);
+    click(&mut rt, "update");
+    let asked = &rt.state.dialog;
+    assert!(matches!(asked, Some(Dialog::Confirm(Confirm::Restart))));
+}
+
+#[test]
+fn a_mandor_that_is_gone_can_be_started_from_here() {
+    let lost = |own: bool, starting: bool| {
+        let mut app = demo::app();
+        app.trouble = Some("Can't reach Mandor".into());
+        (app.own_mandor, app.starting) = (own, starting);
+        window(app)
+    };
+    assert!(has(&lost(true, false), "start-mandor"));
+    assert!(!has(&lost(true, true), "start-mandor"), "it is on its way");
+    assert!(!has(&lost(false, false), "start-mandor"), "it is elsewhere");
 }

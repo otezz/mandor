@@ -188,6 +188,19 @@ pub fn app() -> App {
         app.put_conversation(here(id), conversation(id, &events));
     }
     app.current = Some(here("stream"));
+    app.own_mandor = true;
+    for s in &app.sections[0].list.sessions {
+        let branch = if s.id == "stream" {
+            "reconnect"
+        } else {
+            "main"
+        };
+        let location = Location {
+            cwd: s.cwd.clone(),
+            branch: branch.into(),
+        };
+        app.locations.insert(here(&s.id), location);
+    }
     for s in &mut app.sections[0].list.sessions {
         s.no_suspend = matches!(s.id.as_str(), "stream" | "foot");
         s.background_tasks = usize::from(s.id == "stream");
@@ -401,13 +414,7 @@ fn conversation(id: &str, events: &[Value]) -> Conversation {
     info.model = "opus".into();
     info.effort = "high".into();
     (info.context, info.tokens) = (Some(used), Some(tokens));
-    let mut c = Conversation::ready(model);
-    let project = if id == "config" { "harbor" } else { "lumen" };
-    c.location = Location {
-        cwd: format!("/home/me/code/{project}"),
-        branch: String::new(),
-    };
-    c
+    Conversation::ready(model)
 }
 
 fn says(text: &str) -> Value {
@@ -544,6 +551,7 @@ pub fn settings(section: settings::Section) -> App {
         name: "Personal".into(),
     }];
     page.at_login = Some(false);
+    page.mandor_at_login = Some(true);
     page.version = "0.11.0".into();
     page.host = "desk".into();
     page.checked = [(

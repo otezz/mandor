@@ -19,15 +19,21 @@ pub fn program_icon(ui: &Ui, picture: Option<&Pixels>, other: &'static Icon) -> 
     }
 }
 
-/// Opens something in a program at one press; `choose` picks another program.
-pub fn program_button(ui: &Ui, shown: El, label: &str, choose: El) -> [El; 2] {
-    [square(ui, label, shown), choose.ml(-space::S2)]
+/// An `icon_button` for something that has come up.
+pub fn notice_button(ui: &Ui, i: &'static Icon, label: &str) -> El {
+    square(ui, label, icon(i, ui.c.done))
 }
 
-/// The arrow beside a button that offers what else it can do.
+/// Opens something in the program it shows.
+pub fn program_button(ui: &Ui, shown: El, label: &str) -> El {
+    square(ui, label, shown)
+}
+
+/// The arrow beside buttons that offers what else they can do.
 pub fn more_button(ui: &Ui, label: &str, open: bool) -> El {
     row()
         .size(16.0, 28.0)
+        .ml(-space::S2)
         .center()
         .radius(radius::SMALL)
         .hover_fill(ui.c.raised)

@@ -201,6 +201,24 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
                 .on_press(move |a: &mut App| a.start_at_login(!on)),
         )
     }));
+    own.extend(page.mandor_at_login.map(|on| {
+        setting_row(
+            ui,
+            "Start Mandor at login",
+            "In the background, so that sessions and your phone work before this window is open.",
+            switch(ui, "Start Mandor at login", on)
+                .key("set-mandor-at-login")
+                .on_press(move |a: &mut App| a.start_mandor_at_login(!on)),
+        )
+    }));
+    own.extend(app.own_mandor.then(|| {
+        setting_row(
+            ui,
+            "The old window",
+            "The one Mandor has of its own, in case something is missing here.",
+            act(ui, "old-window", "Open", App::show_own_window),
+        )
+    }));
     let mut rows = vec![
         resume,
         flag(
@@ -208,7 +226,7 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
             ui,
             "startHidden",
             "Start Mandor hidden",
-            "Mandor starts in the tray, without its own window. Sessions run as usual.",
+            "For the old window: Mandor starts in the tray. Sessions run as usual.",
         ),
         flag_copy(app, ui),
         setting_row(

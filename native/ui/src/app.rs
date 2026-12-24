@@ -21,6 +21,7 @@ mod terminals;
 mod viewer;
 mod window;
 
+use crate::conversation::Location;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -58,7 +59,7 @@ pub use connect::{Connecting, Whom};
 pub use find::FIND;
 pub use folders::{PickFor, Picking};
 pub use mcp::{Act, Servers};
-pub use menus::{Context, Dialog, From, Target, Worktree};
+pub use menus::{Context, Dialog, From, Part, Target, Worktree};
 pub use naming::{Joins, NAME, NAME_HERE};
 pub use only::Only;
 use settings::SettingsMsg;
@@ -118,6 +119,10 @@ pub enum Msg {
     Approvals(Option<String>, Vec<Approval>, Vec<Value>),
     /// Whether a newer Mandor is installed than the one running.
     Update(bool),
+    /// Where a session works.
+    Located(SessionRef, Location),
+    /// Whether Mandor is being started.
+    Starting(bool),
     Chat(SessionRef, ChatMsg),
     Terminal(SessionRef, TerminalMsg),
     /// A passing word for the user.
@@ -315,7 +320,12 @@ pub struct App {
     /// The sessions the bell has rung for and that weren't seen since.
     rung: HashSet<SessionRef>,
     /// The user has put the update off.
-    pub update_later: bool,
+    /// Where sessions work now, as far as it was asked for.
+    pub locations: HashMap<SessionRef, Location>,
+    /// The Mandor to talk to is the one on this computer, so it can be started.
+    pub own_mandor: bool,
+    /// It was started and isn't there yet.
+    pub starting: bool,
     frame: Option<Frame>,
     /// The window as last drawn, for where the system doesn't tell its place.
     drawn: Cell<Option<Frame>>,
@@ -396,7 +406,9 @@ impl App {
             only: None,
             over: false,
             rung: HashSet::new(),
-            update_later: false,
+            locations: HashMap::new(),
+            own_mandor: false,
+            starting: false,
             frame: None,
             drawn: Cell::new(None),
             title: String::new(),
@@ -531,7 +543,16 @@ impl App {
             Msg::Computers(kept) => self.take_computers(kept),
             Msg::Computer(whom, access, host) => self.take_computer(whom, access, host),
             Msg::Same(pairs) => self.take_same(pairs),
+            Msg::Located(at, location) => {
+                let known = self.locations.insert(at, location.clone());
+                known != Some(location)
+            }
+            Msg::Starting(starting) => {
+                self.starting = starting && self.trouble.is_some();
+                true
+            }
             Msg::Connected(None) => {
+                self.starting = false;
                 self.load(None);
                 self.load_store();
                 self.load_machines();
@@ -755,10 +776,18 @@ impl App {
             s.background_tasks = tasks as usize;
         }
         s.last_active_at = Some(now);
+        let done = status == "idle" || status == "needs-attention";
+        let ended = (done && s.kind == "terminal").then(|| SessionRef {
+            place: place.clone(),
+            id: id.to_owned(),
+        });
         // `waiting` can change without the status, and older servers don't send it.
         match p["waiting"].as_bool() {
             Some(waiting) => s.waiting = waiting,
             None => self.load(machine),
+        }
+        if let Some(at) = ended.filter(|at| self.panes().contains(at)) {
+            self.locate(&at);
         }
         if let Some(at) = rings {
             self.ring_for(at);
@@ -870,6 +899,7 @@ impl App {
         self.find = None;
         self.viewing = None;
         self.chats.looked_at(&at);
+        self.locate(&at);
         let from = self.current.replace(at);
         self.swap_draft(from);
         self.shown = Shown::Session;

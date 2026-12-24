@@ -1,3 +1,4 @@
+use super::icons::{BRANCH, FOLDER, small_icon};
 use rune::{ChromeInsets, Cx, El, ScrollSpec, col, el, row, text};
 
 use crate::style::{COLUMN_W, SIDEBAR_W, TITLEBAR_H, Ui, radius, space};
@@ -114,16 +115,19 @@ pub fn footer_text(ui: &Ui, words: &str) -> El {
 }
 
 /// Something wrong with the whole window, across it.
-pub fn banner(ui: &Ui, words: &str) -> El {
+pub fn banner(ui: &Ui, words: &str, button: Option<El>) -> El {
     let words = text(words).font(ui.body()).color(ui.c.needs);
     row()
         .key("banner")
         .w_full()
         .px(space::S4)
         .py(space::S2)
+        .gap(space::S4)
         .justify_center()
+        .center_y()
         .role("status")
         .child(words.shrink().wrap_anywhere())
+        .children(button)
 }
 
 /// The surface the conversation sits on, inset from the window's edges.
@@ -223,6 +227,46 @@ pub fn title(ui: &Ui, project: &str, name: &str) -> El {
             .grow(1.0)
             .truncate_fade(),
     )
+}
+
+/// A `title` with a line about it below.
+pub fn title_with(title: El, about: El) -> El {
+    let title = row().w_full().child(title);
+    let about = row().w_full().child(about);
+    col().grow(1.0).min_w(0.0).child(title).child(about)
+}
+
+/// The folder a session works in and its branch, if it has one.
+pub fn path_line(ui: &Ui, path: &str, branch: &str) -> El {
+    let part = |i: &'static rune::Icon, words: &str| {
+        let words = text(words).font(ui.small()).color(ui.c.quiet);
+        row()
+            .min_w(0.0)
+            .shrink()
+            .gap(space::S1)
+            .center_y()
+            .child(small_icon(i, ui.c.faint))
+            .child(words.min_w(0.0).shrink().truncate())
+    };
+    let branch = (!branch.is_empty()).then(|| part(&BRANCH, branch));
+    row()
+        .min_w(0.0)
+        .shrink()
+        .gap(space::S3)
+        .center_y()
+        .child(part(&FOLDER, path))
+        .children(branch)
+}
+
+/// Makes a `path_line` something to press.
+pub fn path_button(ui: &Ui, line: El, label: &str) -> El {
+    line.px(space::S1)
+        .ml(-space::S1)
+        .radius(radius::SMALL)
+        .hover_fill(ui.c.raised)
+        .role("button")
+        .label(label)
+        .help(label)
 }
 
 /// A column that scrolls when its content doesn't fit.

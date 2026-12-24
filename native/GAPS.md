@@ -100,7 +100,7 @@ misses it.
 - [x] **31. Clear a group's folder.** Native can only change it. The group list
       in Settings also lacks the folder and Delete.
 - [x] **32. Profiles:** rename one, and open a new one after adding it.
-- [x] **33. "Restart to update"** can be dismissed, and is checked every minute.
+- [x] **33. "Restart to update"** is an icon beside the settings, and is checked every minute.
       Native checks only on focus and on connecting.
 - [x] **34. Incognito session's menu:** rename, editor, terminal, remote
       control, restart, YOLO, mute, move to group, copy id.

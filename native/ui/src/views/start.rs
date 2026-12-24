@@ -24,7 +24,16 @@ pub fn empty(app: &App, ui: &Ui) -> El {
         "No sessions yet"
     };
     if let (Some(trouble), false) = (&app.trouble, any) {
-        return note(ui, "Mandor isn't there", trouble);
+        if app.starting {
+            return note(ui, "Starting Mandor", "It takes a few seconds.");
+        }
+        let missing = note(ui, "Mandor isn't there", trouble);
+        let start = app.own_mandor.then(|| {
+            button(ui, "Start Mandor", true)
+                .key("empty-start")
+                .on_press(App::start_mandor)
+        });
+        return missing.children(start);
     }
     let buttons = [
         button(ui, "Resume a session", false)

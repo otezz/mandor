@@ -260,7 +260,8 @@ fn the_folder_is_copied_whole() {
     let mut rt = window(demo::app());
     let folder = rt.state.folder_of(&demo::here("stream")).to_owned();
     assert!(folder.starts_with('/'), "{folder}");
-    click(&mut rt, "copy-folder");
+    click(&mut rt, "session-path");
+    click(&mut rt, "do-Copy path");
     assert_eq!(rt.state.said().unwrap().words, "Copied");
 }
 

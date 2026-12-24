@@ -22,7 +22,9 @@ cargo build --release --manifest-path native/Cargo.toml
 native/target/release/mandor-native
 ```
 
-It finds the Mandor on this computer by itself, once Remote access is on there. As an app
+It finds the Mandor on this computer by itself, once Remote access is on there, and starts it
+in the background (`mandor --headless`) when it doesn't run. Mandor's own window stays one
+press away, in the settings and the tray's menu. As an app
 for Fedora, with a launcher entry of its own beside Mandor's:
 
 ```bash
@@ -34,6 +36,7 @@ native/linux/package-rpm.sh     # prints where the .rpm is
 | `MANDOR_URL` | Another Mandor to talk to; needs its token too |
 | `MANDOR_TOKEN`, `MANDOR_TOKEN_FILE` | An access token, or a `remote.json` with one |
 | `MANDOR_READONLY=1` | Refuse every call that changes something |
+| `MANDOR_PROGRAM` | The Mandor to start, when it isn't the installed one |
 | `MANDOR_THEME` | A theme id, over the saved setting |
 
 Pictures without a window or a Mandor, with made-up sessions:
@@ -124,13 +127,15 @@ Then what the web interface has besides:
       while Mandor can't be reached, limits and MCP servers in view under the message box
 - [x] Settings: general, appearance (theme, custom themes), sessions, notifications, groups,
       profiles, machines, claude executable, remote access (Mandor never tells the token)
-- [x] Editor and terminal as buttons in the header, each with a choice of program
+- [x] The folder and branch under the session's name; a press opens the folder in any editor
+      or terminal found, and the one used last has a button of its own
 - [x] Folder picker: typed and pasted paths, new folders, recent ones, on other machines too
 - [x] Take over a terminal's size ("Fit to this window" in the session menu)
 - [x] Zoom and the other keyboard shortcuts: Ctrl (Cmd on the Mac) with `+`, `-`, `0`, `,` for
       settings, `F` to find, `N` for a new session, `B` for the sidebar; F2 or a double press renames in place; Tab and the
       arrows reach every control
-- [x] Tray, launch at login (of this window), one main window at a time
+- [x] Tray, launch at login (of this window, and of Mandor without its own), one main
+      window at a time
 - [x] A session, a machine or a profile in a window of its own, each a program of its own
       (`MANDOR_WINDOW`)
 

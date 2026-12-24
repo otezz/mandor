@@ -52,7 +52,6 @@ pub struct Conversation {
     pub reads: u64,
     /// claude is running, so controls reach it.
     pub running: bool,
-    pub location: Location,
     /// Sent, but Mandor hasn't told of them yet.
     pub sending: Vec<Sending>,
     next_sending: u64,

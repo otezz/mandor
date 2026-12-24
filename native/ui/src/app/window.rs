@@ -14,9 +14,15 @@ use serde_json::json;
 use super::settings::SettingsMsg;
 use super::{App, Msg, Shown};
 use crate::keep;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::own;
 use crate::sessions::{Filter, Place, SessionRef, find};
 
 const ZOOMS: [f32; 11] = [0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5];
+
+/// How long Mandor may take to be there.
+#[cfg(not(target_arch = "wasm32"))]
+const STARTS_WITHIN: Duration = Duration::from_secs(20);
 
 /// Has the program start without its window, when that stays in the tray.
 pub const HIDDEN: &str = "--hidden";
@@ -264,6 +270,62 @@ impl App {
 
     pub fn start_at_login(&mut self, on: bool) {
         self.at_login(Some(on));
+    }
+
+    /// Asks whether Mandor itself starts at login, or has it do so first.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn mandor_at_login(&self, start: Option<bool>) {
+        if !self.own_mandor {
+            return;
+        }
+        let link = self.link.clone();
+        crate::task::run(async move || {
+            if let Some(Err(e)) = start.map(own::start_at_login) {
+                link.post(Msg::Trouble(format!("That can't be changed: {e:#}")));
+            }
+            link.post(Msg::Settings(SettingsMsg::MandorAtLogin(own::at_login())));
+        });
+    }
+
+    /// Starts the Mandor on this computer when nothing answers there.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start_mandor(&mut self) {
+        let link = self.link.clone();
+        crate::task::run(async move || {
+            if own::is_reachable() {
+                return;
+            }
+            link.post(Msg::Starting(true));
+            if let Err(e) = own::start() {
+                link.post(Msg::Trouble(format!("Mandor can't be started: {e:#}")));
+            } else {
+                crate::task::sleep(STARTS_WITHIN).await;
+            }
+            link.post(Msg::Starting(false));
+        });
+    }
+
+    /// Shows the window Mandor has of its own.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn show_own_window(&mut self) {
+        let link = self.link.clone();
+        crate::task::run(async move || {
+            if let Err(e) = own::show_window() {
+                link.post(Msg::Trouble(format!("It can't be opened: {e:#}")));
+            }
+        });
+    }
+
+    // A browser starts nothing.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn mandor_at_login(&self, _: Option<bool>) {}
+    #[cfg(target_arch = "wasm32")]
+    pub fn start_mandor(&mut self) {}
+    #[cfg(target_arch = "wasm32")]
+    pub fn show_own_window(&mut self) {}
+
+    pub fn start_mandor_at_login(&mut self, on: bool) {
+        self.mandor_at_login(Some(on));
     }
 
     /// Has the system name the window after its session.

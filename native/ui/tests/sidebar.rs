@@ -282,7 +282,7 @@ fn passing_words_stay_on_a_phones_screen() {
         let ui = app.ui(cx.window_size().0);
         let screen = components::screen(&ui);
         screen
-            .child(components::banner(&ui, WORDS))
+            .child(components::banner(&ui, WORDS, None))
             .child(components::toast(&ui, WORDS, true))
     });
 }

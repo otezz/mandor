@@ -6,7 +6,7 @@ use rune::{Cx, El, Tx, col, row, text};
 use crate::app::App;
 use crate::chat::diff::diff;
 use crate::components::icons::{
-    ALL, CODE, EYE, GEAR, KEYBOARD, LAPTOP, MOON, PANEL, PEN, PICTURE, TERMINAL, UP, icon,
+    ALL, CODE, EYE, GEAR, KEYBOARD, LAPTOP, MOON, PANEL, PEN, PICTURE, RESTART, TERMINAL, UP, icon,
     quiet_icon,
 };
 use crate::components::terminal::Rows;
@@ -113,12 +113,15 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .child(part(
             ui,
             "Program buttons",
-            col().child(header_bar(ui).children(program_button(
-                ui,
-                program_icon(ui, None, &CODE),
-                "Open in VS Code",
-                more_button(ui, "Choose the editor", false),
-            ))),
+            col().child(
+                header_bar(ui)
+                    .child(program_button(
+                        ui,
+                        program_icon(ui, None, &CODE),
+                        "Open in VS Code",
+                    ))
+                    .child(more_button(ui, "Open in another program", false)),
+            ),
         ))
         .child(part(
             ui,
@@ -258,8 +261,18 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                     footer_bar(attention_line(ui, true, "2 sessions need you"))
                         .child(icon_button(ui, &GEAR, "Settings")),
                 )
-                .child(footer_bar(footer_text(ui, "Nothing needs you")))
-                .child(banner(ui, "Can't reach Mandor")),
+                .child(
+                    footer_bar(footer_text(ui, "Nothing needs you")).child(notice_button(
+                        ui,
+                        &RESTART,
+                        "Restart Mandor to update it",
+                    )),
+                )
+                .child(banner(
+                    ui,
+                    "Can't reach Mandor",
+                    Some(link_button(ui, "Start Mandor")),
+                )),
         ))
         .child(part(
             ui,
@@ -277,7 +290,10 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         headers,
         main_panel(ui, true).child(
             whole_panel()
-                .child(header_bar(ui).child(title(ui, "lumen", "Session title")))
+                .child(header_bar(ui).child(title_with(
+                    title(ui, "lumen", "Session title"),
+                    path_button(ui, path_line(ui, "~/code/lumen", "main"), "Open the folder"),
+                )))
                 .child(note(
                     ui,
                     "What should Claude work on?",
@@ -551,12 +567,11 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                         .child(field("Message Claude"))
                         .child(foot(false, true)),
                 )
-                .child(path_line(
-                    path_text(ui, "~/code/lumen on main"),
+                .child(fact_line(
+                    line_fact(ui, "This computer", false),
                     [
                         line_fact(ui, "Week 91%, resets Dec 26, 09:00", true),
                         line_fact(ui, "MCP 3/3", false),
-                        line_fact(ui, "This computer", false),
                     ],
                 )),
         ))

@@ -2,7 +2,7 @@ use rune::edit::TextEdit;
 use rune::{Align, Color, El, Icon, Side, Tx, auto_grow, col, el, row, text, text_input};
 
 use super::icons::{
-    CHECK, CHEVRON_DOWN, CLOSE, DOWN, FILE, FOLDER, HOURGLASS, STOP, TERMINAL, UP, icon, small_icon,
+    CHECK, CHEVRON_DOWN, CLOSE, DOWN, FILE, HOURGLASS, STOP, TERMINAL, UP, icon, small_icon,
 };
 use super::layout::hairline;
 use crate::style::{COLUMN_W, Ui, radius, space};
@@ -600,31 +600,19 @@ pub fn attachment_row(items: impl IntoIterator<Item = El>) -> El {
 }
 
 /// Under the box: where the session works, and `line_fact`s about it.
-pub fn path_line(path: El, facts: impl IntoIterator<Item = El>) -> El {
+pub fn fact_line(place: El, facts: impl IntoIterator<Item = El>) -> El {
     row()
-        .key("path")
+        .key("facts")
         .w_full()
         .max_w(COLUMN_W)
         .pt(space::S2)
         .gap(space::S4)
         .center_y()
-        .child(path)
+        .child(row().grow(1.0).min_w(0.0).child(place))
         .children(facts)
 }
 
-/// The folder in a `path_line`.
-pub fn path_text(ui: &Ui, path: &str) -> El {
-    let words = text(path).font(ui.small()).color(ui.c.faint);
-    row()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(space::S2)
-        .center_y()
-        .child(small_icon(&FOLDER, ui.c.faint))
-        .child(words.grow(1.0).min_w(0.0).truncate_fade())
-}
-
-/// A few quiet words at the end of a `path_line`, unless something is `wrong`.
+/// A few quiet words in a `fact_line`, unless something is `wrong`.
 pub fn line_fact(ui: &Ui, words: &str, wrong: bool) -> El {
     let color = if wrong { ui.c.needs } else { ui.c.faint };
     text(words).font(ui.small()).color(color)

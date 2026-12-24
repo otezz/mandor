@@ -1,7 +1,8 @@
 //! Mandor's native desktop client: a window around `mandor-ui`, talking to a running Mandor.
 //!
 //! MANDOR_URL (default http://127.0.0.1:7420), MANDOR_TOKEN or MANDOR_TOKEN_FILE,
-//! MANDOR_READONLY=1 (never write), MANDOR_THEME (over the saved one).
+//! MANDOR_READONLY=1 (never write), MANDOR_THEME (over the saved one),
+//! MANDOR_PROGRAM (the Mandor to start when none runs).
 
 mod tray;
 
@@ -55,6 +56,10 @@ const SCENES: &[Scene] = &[
         replace(a, demo::app());
         let target = Target::Session(demo::here("stream"));
         a.open_context(target, From::Key("session-menu"));
+    }),
+    ("programs", |a| {
+        replace(a, demo::app());
+        a.open_programs(&demo::here("stream"), From::Key("session-path"));
     }),
     ("close", |a| {
         replace(a, demo::app());
@@ -178,6 +183,11 @@ fn own_folder() -> Option<PathBuf> {
     Some(state?.join("mandor-native"))
 }
 
+/// Whether the Mandor to talk to is this computer's, which can be started.
+fn own_mandor() -> bool {
+    std::env::var_os("MANDOR_URL").is_none()
+}
+
 fn load() -> App {
     let readonly = std::env::var("MANDOR_READONLY").is_ok_and(|v| v == "1");
     let found = || access(|name| std::env::var(name).ok());
@@ -199,6 +209,7 @@ fn load() -> App {
         app.limit_to(only);
     }
     app.fixed_theme = std::env::var("MANDOR_THEME").ok();
+    app.own_mandor = own_mandor();
     app
 }
 
@@ -206,6 +217,9 @@ fn load() -> App {
 fn stay(window: AppHandle<App>) {
     let shown = window.clone();
     window.update(move |app, _| app.watch_tray(move |on| tray::show(on, &shown)));
+    if own_mandor() && std::env::var("MANDOR_READONLY").as_deref() != Ok("1") {
+        window.update(|app, _| app.start_mandor());
+    }
     // A window that can't be made would leave a program that nobody sees.
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(10));
@@ -224,8 +238,7 @@ fn main() {
     let only = Only::asked_for();
     // Not for pictures and tests, nor for a window next to the one there is.
     let main = args.is_empty() && only.is_none();
-    let elsewhere = std::env::var_os("MANDOR_URL").is_some();
-    if main && !elsewhere && !rune::single_instance(ID) {
+    if main && own_mandor() && !rune::single_instance(ID) {
         return;
     }
     let window = rune::App::new(AppSpec::<App> {

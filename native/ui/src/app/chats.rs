@@ -130,7 +130,6 @@ impl Menu {
 pub enum ChatMsg {
     /// The outcome of one read, by its number.
     Loaded(u64, Result<Loaded>),
-    Location(Location),
     Image(String, Value),
     /// A call failed: worth a line in the conversation.
     Failed(String),
@@ -438,7 +437,7 @@ impl App {
         self.locate(at);
     }
 
-    fn locate(&self, at: &SessionRef) {
+    pub(super) fn locate(&self, at: &SessionRef) {
         let Some((_, session)) = find(&self.sections, at) else {
             return;
         };
@@ -455,7 +454,7 @@ impl App {
                     cwd: text("cwd"),
                     branch: text("branch"),
                 };
-                link.chat(&at, ChatMsg::Location(location));
+                link.post(Msg::Located(at, location));
             }
         });
     }
@@ -495,7 +494,6 @@ impl App {
                 self.locate(&at);
             }
             ChatMsg::Loaded(_, Err(e)) => c.load = Load::Failed(format!("{e:#}")),
-            ChatMsg::Location(location) => c.location = location,
             ChatMsg::Image(key, image) => {
                 let data = image["data"].as_str();
                 let cache = self.pictures.as_deref();
@@ -988,19 +986,14 @@ impl App {
 
     /// The folder a session works in.
     pub fn folder_of(&self, at: &SessionRef) -> &str {
-        let now = self.conversation_of(at).map(|c| c.location.cwd.as_str());
+        let now = self.locations.get(at).map(|l| l.cwd.as_str());
         let saved = || find(&self.sections, at).map_or("", |(_, s)| s.cwd.as_str());
         now.filter(|cwd| !cwd.is_empty()).unwrap_or_else(saved)
     }
 
-    /// The folder a session works in, short, and its branch.
-    pub fn place_path(&self, at: &SessionRef) -> String {
-        let cwd = short_path(self.folder_of(at));
-        let branch = self.conversation_of(at).map(|c| c.location.branch.as_str());
-        match branch.filter(|b| !b.is_empty()) {
-            None => cwd,
-            Some(branch) => format!("{cwd} on {branch}"),
-        }
+    /// The git branch in that folder, or nothing.
+    pub fn branch_of(&self, at: &SessionRef) -> &str {
+        self.locations.get(at).map_or("", |l| &l.branch)
     }
 
     /// The computer and profile a session is on.

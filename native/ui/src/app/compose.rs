@@ -327,7 +327,8 @@ mod tests {
         loop {
             let left = until.saturating_duration_since(Instant::now());
             let asked = heard.recv_timeout(left).ok()?;
-            if asked.starts_with("post /api/invoke/chat_") {
+            let looks = asked.starts_with("post /api/invoke/chat_location");
+            if asked.starts_with("post /api/invoke/chat_") && !looks {
                 return Some(asked);
             }
         }

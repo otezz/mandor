@@ -191,6 +191,15 @@ fn the_window_stays_in_the_tray_when_asked_to() {
 }
 
 #[test]
+fn a_mandor_elsewhere_is_not_started_from_here() {
+    let mut app = demo::settings(Section::General);
+    assert!(window(app, (1240.0, 1400.0)).find("old-window").is_some());
+    app = demo::settings(Section::General);
+    app.own_mandor = false;
+    assert!(window(app, (1240.0, 1400.0)).find("old-window").is_none());
+}
+
+#[test]
 fn remote_access_is_changed_here_but_not_turned_off_by_accident() {
     let mut rt = at(Section::Remote);
     for key in ["set-lan", "copy-address", "remove-token", "remote-port"] {
@@ -292,6 +301,8 @@ fn a_desktop_has_its_sections_and_rows() {
         "Start Mandor hidden",
         "Keep in the tray",
         "Start at login",
+        "Start Mandor at login",
+        "The old window",
         "Copy on select",
         "Editor",
         "Terminal",

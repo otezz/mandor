@@ -14,6 +14,7 @@ use crate::api::Api;
 use crate::sessions::{
     Group, Item, Place, RowState, Section, Session, SessionRef, SessionRow, find,
 };
+use crate::settings::Line;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
@@ -43,8 +44,18 @@ pub enum From {
 pub struct Context {
     pub target: Target,
     pub from: From,
-    /// Choosing the group a session moves to.
-    pub moving: bool,
+    pub part: Part,
+}
+
+/// What a session's menu shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Part {
+    #[default]
+    All,
+    /// The groups it can move to.
+    Groups,
+    /// What its folder can be opened in.
+    Folder,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -109,8 +120,16 @@ impl App {
         self.context = Some(Context {
             target,
             from,
-            moving: false,
+            part: Part::All,
         });
+    }
+
+    /// Offers what the folder of a session can be opened in.
+    pub fn open_programs(&mut self, at: &SessionRef, from: From) {
+        self.open_context(Target::Session(at.clone()), from);
+        if let Some(open) = &mut self.context {
+            open.part = Part::Folder;
+        }
     }
 
     pub fn session(&self, at: &SessionRef) -> Option<(&Section, &Session)> {
@@ -203,6 +222,27 @@ impl App {
     pub fn open_folder(&mut self, at: &SessionRef, with: &'static str) {
         let args = json!({ "id": at.id, "with": with });
         self.act_simply(&at.place, "open_session_folder", args);
+    }
+
+    /// Opens its folder in this one, now and from now on.
+    pub fn open_folder_in(&mut self, at: &SessionRef, line: Line, command: &str) {
+        let (key, with) = (line.setting(), line.with());
+        if self.can_write() {
+            self.prefs.set(key, json!(command));
+        }
+        let patch = json!({ "patch": { key: command } });
+        let args = json!({ "id": at.id, "with": with });
+        // Mandor reads the program from what is saved, for each profile its own.
+        self.act(&at.place, async move |api, place| {
+            api.invoke("settings_update", patch.clone()).await?;
+            if place.profile.is_some() {
+                api.invoke("settings_update", profiled(place, patch))
+                    .await?;
+            }
+            api.invoke("open_session_folder", profiled(place, args))
+                .await?;
+            Ok(None)
+        });
     }
 
     pub fn copy_id(&mut self, at: &SessionRef, tx: &mut Tx) {
