@@ -366,6 +366,24 @@ fn a_known_computer_is_added_with_its_address() {
 }
 
 #[test]
+fn going_back_from_the_connect_page_ends_at_the_computers() {
+    let mut rt = phone(Section::Computers);
+    rt.hooks.on_key_capture = Some(App::shortcut);
+    let go_back = |rt: &mut Runtime<App>| {
+        rt.key(Key::Escape.into());
+        rt.frame(0.02);
+    };
+    click(&mut rt, "add-computer");
+    go_back(&mut rt);
+    assert!(rt.state.connecting.is_none());
+    assert!(rt.find("computer-main").is_some());
+    // The first of all has nothing behind it.
+    rt.state.connecting = Some(Default::default());
+    go_back(&mut rt);
+    assert!(rt.state.connecting.is_some() && rt.state.settings.is_some());
+}
+
+#[test]
 fn nothing_covers_the_words_with_the_largest_text() {
     let mut app = demo::settings(Section::Computers);
     app.on_phone();

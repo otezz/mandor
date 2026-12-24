@@ -370,6 +370,13 @@ impl App {
         if !self.approvals.is_empty() {
             return false;
         }
+        if let Some(page) = &self.connecting {
+            let back = page.changing && ev.key == Key::Escape;
+            if back {
+                self.keep_access();
+            }
+            return back;
+        }
         match ev.key {
             Key::Command(',') if self.dialog.is_none() => self.open_settings(),
             Key::Command('=' | '+') => self.set_zoom(next_zoom(self.zoom, true)),
