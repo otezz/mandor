@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use rune::AppSpec;
+use rune::{AppSpec, ColorScheme};
 
 use crate::api::Api;
 use crate::app::App;
@@ -62,6 +62,8 @@ pub fn run() {
         poll: Some(App::poll),
         ..AppSpec::new("Mandor", (393.0, 852.0), load, views::root)
     })
+    // As the first theme is. Android's window isn't there yet when the app tells it at first.
+    .color_scheme(ColorScheme::Dark)
     .on_ime(App::ime)
     .on_focus(App::focus_changed)
     .on_key_capture(App::shortcut)
