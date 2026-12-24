@@ -60,6 +60,21 @@ fn events_already_seen_are_skipped() {
 }
 
 #[test]
+fn a_new_folder_is_reported_once() {
+    let init = |cwd: &str| json!({ "type": "system", "subtype": "init", "cwd": cwd });
+    let mut m = model(&[json!({ "type": "control_response", "response": {
+        "request_id": "mandor_init", "response": {} } })]);
+    assert_eq!(std::mem::take(&mut m.signals), [Signal::Moved]);
+    m.apply_events(&[init("/w")]);
+    assert_eq!(m.signals, []);
+    m.apply_events(&[
+        init("/w/.claude/worktrees/x"),
+        init("/w/.claude/worktrees/x"),
+    ]);
+    assert_eq!(m.signals, [Signal::Moved]);
+}
+
+#[test]
 fn a_streamed_reply_becomes_the_finished_one() {
     let mut m = model(&[
         part(json!({"type": "message_start", "message": {"id": "m"}})),

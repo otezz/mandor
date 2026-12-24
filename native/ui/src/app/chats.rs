@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::compose::Suggest;
 use super::mcp::is_own_command;
+use super::menus::profiled;
 use super::{App, Link, Msg, transcript_key};
 use crate::api::Api;
 use crate::chat::text::shell_words;
@@ -395,6 +396,7 @@ impl App {
         for signal in std::mem::take(&mut c.model.signals) {
             match signal {
                 Signal::TurnEnded => self.refresh_details(at),
+                Signal::Moved => self.locate(at),
                 Signal::Withdrawn { uuid, text } => {
                     let editing = self.chats.editing.take_if(|(id, _)| *id == uuid);
                     let (Some((_, images)), Some(text)) = (editing, text) else {
@@ -442,20 +444,32 @@ impl App {
             return;
         };
         let args = json!({ "id": at.id, "cwd": session.cwd });
+        // Only a running chat knows its own folder. For the others `chat_location` answers the
+        // folder they were started from, even if they moved into a worktree.
+        let chat_runs = session.live && session.kind == "chat";
+        let of_worktree = (!chat_runs).then(|| profiled(&at.place, json!({ "id": at.id })));
         let at = at.clone();
         self.link.work(async move |link, api| {
-            // An older Mandor can't tell; the session's folder will do.
-            if let Ok(l) = api
-                .invoke_on(at.place.machine.as_ref(), "chat_location", args)
-                .await
-            {
-                let text = |key: &str| l[key].as_str().unwrap_or_default().to_owned();
-                let location = Location {
-                    cwd: text("cwd"),
-                    branch: text("branch"),
-                };
-                link.post(Msg::Located(at, location));
+            let machine = at.place.machine.as_ref();
+            let mut found = Value::Null;
+            let mut folder = "path";
+            if let Some(args) = of_worktree {
+                let worktree = api.invoke_on(machine, "session_worktree", args).await;
+                found = worktree.unwrap_or_default();
             }
+            if found.is_null() {
+                // An older Mandor can't tell; the session's folder will do.
+                let Ok(location) = api.invoke_on(machine, "chat_location", args).await else {
+                    return;
+                };
+                (found, folder) = (location, "cwd");
+            }
+            let text = |key: &str| found[key].as_str().unwrap_or_default().to_owned();
+            let location = Location {
+                cwd: text(folder),
+                branch: text("branch"),
+            };
+            link.post(Msg::Located(at, location));
         });
     }
 

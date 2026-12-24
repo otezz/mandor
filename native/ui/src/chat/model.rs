@@ -139,6 +139,8 @@ struct Block {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Signal {
     TurnEnded,
+    /// claude is ready, or told that it works in another folder than before.
+    Moved,
     /// The queued message was withdrawn, or was already on its way.
     Withdrawn {
         uuid: String,
@@ -727,6 +729,9 @@ impl ChatModel {
                 self.busy |= !history;
                 self.info.turn(ev);
                 if let Some(cwd) = ev["cwd"].as_str() {
+                    if !history && cwd != self.cwd {
+                        self.signals.push(Signal::Moved);
+                    }
                     cwd.clone_into(&mut self.cwd);
                 }
             }
@@ -756,6 +761,7 @@ impl ChatModel {
         let r = &ev["response"];
         let body = &r["response"];
         if r["request_id"] == "mandor_init" {
+            self.signals.push(Signal::Moved);
             return self.info.init(body);
         }
         if r["subtype"] == "error" {

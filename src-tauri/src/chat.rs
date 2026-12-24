@@ -60,6 +60,8 @@ const PARENT_SESSION_ENV: [&str; 11] = [
 
 struct ChatSession {
     cwd: String,
+    // The worktree a new session was asked to make for itself.
+    worktree: Option<String>,
     child: Child,
     // Written outside the session map's lock: a full pipe blocks the write
     // until claude reads, and the map must not wait on that.
@@ -76,6 +78,41 @@ struct ChatSession {
     // restart before that message doesn't lose them.
     pending_bash: Vec<BashRun>,
     name: Option<String>,
+}
+
+impl ChatSession {
+    fn place(&self) -> WorkPlace {
+        WorkPlace {
+            reported: self.shared.lock().ok().and_then(|sh| sh.cwd.clone()),
+            cwd: self.cwd.clone(),
+            worktree: self.worktree.clone(),
+        }
+    }
+}
+
+/// What is known about where a session's claude works.
+struct WorkPlace {
+    reported: Option<String>,
+    cwd: String,
+    worktree: Option<String>,
+}
+
+impl WorkPlace {
+    /// claude reports its folder only with the first turn, but makes the
+    /// worktree right at the start. Looks at the disk.
+    fn folder(self) -> String {
+        if let Some(cwd) = self.reported {
+            return cwd;
+        }
+        self.worktree
+            .and_then(|name| {
+                Path::new(&self.cwd)
+                    .ancestors()
+                    .map(|dir| dir.join(".claude/worktrees").join(&name))
+                    .find(|dir| dir.join(".git").exists())
+            })
+            .map_or(self.cwd, |dir| dir.to_string_lossy().into_owned())
+    }
 }
 
 /// State the batcher thread updates while the session map is not locked.
@@ -1145,6 +1182,10 @@ pub fn open_chat_now(
     let config_dir = profile_id.as_deref().and_then(crate::pty::profile_dir);
     let (resume, session_id) =
         crate::sessions::resume_or_fresh(resume, session_id, profile_id.as_deref());
+    let made_worktree = name
+        .as_deref()
+        .map(crate::pty::slugify)
+        .filter(|slug| worktree && resume.is_none() && !slug.is_empty());
     let mcp_config = crate::mcp::mcp_config();
     let mcp_key = crate::mcp::new_key();
     let permission_mode = saved_mode(&app, profile_id.as_deref(), &id);
@@ -1351,6 +1392,7 @@ pub fn open_chat_now(
         id.clone(),
         ChatSession {
             cwd,
+            worktree: made_worktree,
             child,
             stdin,
             profile_id,
@@ -1736,10 +1778,7 @@ pub async fn chat_bash(
     if command.is_empty() {
         return Err("no command to run".into());
     }
-    let (cwd, shared) = with_session(&state, &id, |s| {
-        let actual = s.shared.lock().ok().and_then(|sh| sh.cwd.clone());
-        Ok((actual.unwrap_or_else(|| s.cwd.clone()), s.shared.clone()))
-    })?;
+    let (place, shared) = with_session(&state, &id, |s| Ok((s.place(), s.shared.clone())))?;
     let mut run = BashRun {
         command,
         output: BashOutput::default(),
@@ -1747,13 +1786,14 @@ pub async fn chat_bash(
     let [started, _] = bash_events(&run);
     publish_local(&app, &id, &shared, started);
     let cmd = run.command.clone();
-    let out = tauri::async_runtime::spawn_blocking(move || run_bash(&cwd, &cmd, BASH_TIMEOUT))
-        .await
-        .map_err(|e| e.to_string())?
-        .unwrap_or_else(|e| BashOutput {
-            stderr: e,
-            ..Default::default()
-        });
+    let out =
+        tauri::async_runtime::spawn_blocking(move || run_bash(&place.folder(), &cmd, BASH_TIMEOUT))
+            .await
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|e| BashOutput {
+                stderr: e,
+                ..Default::default()
+            });
     run.output = out;
     let [_, finished] = bash_events(&run);
     publish_local(&app, &id, &shared, finished);
@@ -1943,17 +1983,14 @@ pub async fn chat_location(
     id: String,
     cwd: String,
 ) -> Result<ChatLocation, String> {
-    let actual = state
+    let place = state
         .sessions
         .lock()
         .map_err(|e| e.to_string())?
         .get(&id)
-        .map(|s| {
-            let sh = s.shared.lock().ok().and_then(|sh| sh.cwd.clone());
-            sh.unwrap_or_else(|| s.cwd.clone())
-        });
-    let cwd = actual.unwrap_or(cwd);
+        .map(ChatSession::place);
     tauri::async_runtime::spawn_blocking(move || {
+        let cwd = place.map_or(cwd, WorkPlace::folder);
         let branch = git_branch(Path::new(&cwd));
         ChatLocation { cwd, branch }
     })
@@ -2565,6 +2602,31 @@ mod tests {
             ..opts()
         });
         assert!(!resumed.contains(&"-w".to_string()));
+    }
+
+    #[test]
+    fn a_new_worktree_is_its_sessions_folder_before_the_first_turn() {
+        let root = std::env::temp_dir().join(format!("mandor-place-{}", std::process::id()));
+        let sub = root.join("repo/src");
+        std::fs::create_dir_all(&sub).unwrap();
+        let folder = |reported: Option<&str>, worktree: Option<&str>| {
+            WorkPlace {
+                reported: reported.map(str::to_string),
+                cwd: sub.to_string_lossy().into_owned(),
+                worktree: worktree.map(str::to_string),
+            }
+            .folder()
+        };
+        let plain = sub.to_string_lossy().into_owned();
+        assert_eq!(folder(None, Some("fix-it")), plain, "not made yet");
+
+        let wt = root.join("repo/.claude/worktrees/fix-it");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: x\n").unwrap();
+        assert_eq!(folder(None, Some("fix-it")), wt.to_string_lossy());
+        assert_eq!(folder(None, None), plain);
+        assert_eq!(folder(Some("/elsewhere"), Some("fix-it")), "/elsewhere");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

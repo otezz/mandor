@@ -68,6 +68,7 @@ const READ_COMMANDS: &[&str] = &[
     "chat_image",
     "chat_status",
     "chat_location",
+    "session_worktree",
     "running_ptys",
     "pending_approvals",
     "list_sessions",
