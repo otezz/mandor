@@ -41,8 +41,10 @@ pub enum Confirm {
     Quit,
     /// Turning remote access off, which this window comes in through.
     NoRemote,
-    /// The phone's Mandor and its token.
+    /// The phone's Mandors and their tokens.
     Forget,
+    /// The phone's own connection to this computer.
+    ForgetComputer(String),
 }
 
 /// A group's settings while they are edited.
@@ -461,6 +463,7 @@ impl App {
                 self.act_simply(&Place::default(), "machine_delete", json!({ "id": m.id }));
             }
             Confirm::Forget => self.forget_access(),
+            Confirm::ForgetComputer(id) => self.forget_computer(&id),
             Confirm::NoRemote => self.change_remote(json!({ "enabled": false })),
             Confirm::Restart => self.act_simply(&Place::default(), "restart_app", json!({})),
             Confirm::Quit => self.act_simply(&Place::default(), "quit_app", json!({})),

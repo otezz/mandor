@@ -2,7 +2,7 @@
 
 use rune::{El, Tx};
 
-use crate::app::{App, Connecting};
+use crate::app::{App, Connecting, Whom};
 use crate::components::*;
 use crate::style::Ui;
 
@@ -64,12 +64,16 @@ pub fn page(ui: &Ui, page: &Connecting) -> El {
             .key("connect-cancel")
             .on_press(App::keep_access)
     });
+    let title = match page.whom {
+        Whom::Main => "Connect to Mandor",
+        _ => "Connect to a computer",
+    };
     let words =
         "Remote access has to be on in Mandor. What you enter is kept encrypted on this phone.";
     let fields = [dialog_text(ui, words), url, token].into_iter();
     main_panel(ui, false).child(form_page(
         ui,
-        "Connect to Mandor",
+        title,
         fields
             .chain([guarded])
             .chain(service.into_iter().flatten())

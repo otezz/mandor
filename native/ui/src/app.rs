@@ -5,6 +5,7 @@ mod arrange;
 mod bell;
 mod chats;
 mod compose;
+mod computers;
 mod connect;
 mod drafts;
 mod find;
@@ -34,7 +35,7 @@ use rune::edit::TextEdit;
 use rune::{Cx, El, ImageCache, PopupMenuRequest, Tx, Waker};
 use serde_json::{Value, json};
 
-use crate::api::{Api, Barred, Event};
+use crate::api::{Api, Barred, Event, Refused};
 use crate::find::Find;
 use crate::sessions::{
     Edge, Filter, GroupRow, Item, ListView, Machine, Place, ProfileList, Section, SessionRef, find,
@@ -51,7 +52,8 @@ pub use bell::FILE as BELL_FILE;
 pub use chats::{COMPOSER, Menu, short_path};
 use chats::{ChatMsg, Chats};
 use compose::Added;
-pub use connect::Connecting;
+pub use computers::Way;
+pub use connect::{Connecting, Whom};
 pub use find::FIND;
 pub use folders::{PickFor, Picking};
 pub use mcp::{Act, Servers};
@@ -85,8 +87,8 @@ pub struct Said {
 pub(crate) const UNREACHABLE: &str = "Can't reach Mandor";
 
 fn lost_words(why: &anyhow::Error) -> String {
-    match why.is::<Barred>() {
-        true => Barred.to_string(),
+    match why.is::<Barred>() || why.is::<Refused>() {
+        true => why.to_string(),
         false => UNREACHABLE.into(),
     }
 }
@@ -95,10 +97,17 @@ pub enum Msg {
     /// The Mandor to talk to, or `None` to ask for it. Also why it can't be kept, if so.
     Access(Option<connect::Access>, Option<String>),
     NoAccess(anyhow::Error),
-    Connected,
-    /// Mandor can't be reached, for this reason; tried again and again.
-    Lost(String),
-    Server(Event),
+    /// To this computer directly, or to the Mandor itself for `None`; the same for the next two.
+    Connected(Option<String>),
+    /// It can't be reached, for this reason; tried again and again.
+    Lost(Option<String>, String),
+    Server(Option<String>, Event),
+    /// The other computers this phone has a connection of its own to.
+    Computers(Result<Vec<computers::Kept>>),
+    /// Another one, or another way to one: it answers.
+    Computer(Whom, connect::Access, String),
+    /// Which of them turned out to be the same.
+    Same(Vec<computers::Pair>),
     /// The lists of one computer, `None` for this one.
     Lists(Option<String>, Result<Vec<ProfileList>>),
     Machines(Result<Value>),
@@ -260,6 +269,7 @@ pub struct App {
     pub pictures: Option<Rc<ImageCache>>,
     /// The other computers set up on this one; `None` when this Mandor can't tell.
     pub machines: Option<Vec<Machine>>,
+    pub computers: computers::Computers,
     /// Why the list can't be read, instead of the usual footer.
     pub trouble: Option<String>,
     collapsed: HashSet<String>,
@@ -351,6 +361,7 @@ impl App {
             dropping: None,
             pictures: None,
             machines: None,
+            computers: computers::Computers::default(),
             trouble: None,
             collapsed: HashSet::new(),
             themes: builtin(),
@@ -395,12 +406,15 @@ impl App {
         let Some(api) = &self.link.api else { return };
         let (events, connects, losses) = (self.link.clone(), self.link.clone(), self.link.clone());
         api.start_events(
-            move |ev| events.post(Msg::Server(ev)),
-            move || connects.post(Msg::Connected),
-            move |why| losses.post(Msg::Lost(lost_words(why))),
+            move |ev| events.post(Msg::Server(None, ev)),
+            move || connects.post(Msg::Connected(None)),
+            move |why| losses.post(Msg::Lost(None, lost_words(why))),
         );
         self.load(None);
         self.load_store();
+        if self.phone {
+            self.load_computers();
+        }
     }
 
     /// Returns whether anything on screen changed.
@@ -498,24 +512,34 @@ impl App {
         match msg {
             Msg::Access(access, unkept) => self.take_access(access, unkept),
             Msg::NoAccess(why) => self.no_access(&why),
-            Msg::Connected => {
+            Msg::Connected(Some(id)) => self.reached(&id),
+            Msg::Lost(Some(id), why) => self.lost(&id, why),
+            Msg::Computers(kept) => self.take_computers(kept),
+            Msg::Computer(whom, access, host) => self.take_computer(whom, access, host),
+            Msg::Same(pairs) => self.take_same(pairs),
+            Msg::Connected(None) => {
                 self.load(None);
                 self.load_store();
                 self.load_machines();
-                self.reconnect_terminals();
-                self.reconnect_chats();
+                let direct = self.computers.up();
+                self.reconnect(|at| {
+                    at.place
+                        .machine
+                        .as_ref()
+                        .is_none_or(|m| !direct.contains(m))
+                });
                 self.report_viewing();
                 self.load_approvals();
                 self.look_for_update();
                 self.look_for_programs();
                 false
             }
-            Msg::Lost(why) => {
+            Msg::Lost(None, why) => {
                 let new = self.trouble.as_ref() != Some(&why);
                 self.trouble = Some(why);
                 new
             }
-            Msg::Server(ev) => self.on_event(None, &ev.name, &ev.payload),
+            Msg::Server(from, ev) => self.on_event(from, &ev.name, &ev.payload),
             Msg::Lists(machine, result) => {
                 if self.loading.remove(&machine) == Some(true) {
                     self.load(machine.clone());
@@ -572,7 +596,10 @@ impl App {
                 true
             }
             Msg::Start(visit, msg) => self.start_msg(visit, msg),
-            Msg::Machines(Ok(list)) => self.set_machines(list),
+            Msg::Machines(Ok(list)) => {
+                self.machines = Some(serde_json::from_value(list).unwrap_or_default());
+                self.set_machines()
+            }
             Msg::Store(Ok(store)) => self.apply_settings(&store["settings"]),
             // An older Mandor doesn't tell clients about its machines.
             Msg::Machines(Err(e)) | Msg::Store(Err(e)) => {
@@ -609,15 +636,16 @@ impl App {
             "shown" => {
                 let ids = p["ids"].as_array().into_iter().flatten();
                 let ids: Vec<&str> = ids.filter_map(Value::as_str).collect();
-                self.streams_shown(None, &ids);
-                self.terminals_shown(None, &ids);
+                self.streams_shown(machine.as_deref(), &ids);
+                self.terminals_shown(machine.as_deref(), &ids);
                 false
             }
-            "machines" => {
+            "machines" if machine.is_none() => {
                 for s in p["show"].as_array().into_iter().flatten() {
-                    if let (Some(m), Some(id)) = (s["machine"].as_str(), s["session"].as_str()) {
-                        self.streams_shown(Some(m), &[id]);
-                        self.terminals_shown(Some(m), &[id]);
+                    let from = s["machine"].as_str().and_then(|m| self.relayed(m));
+                    if let (Some(m), Some(id)) = (from, s["session"].as_str()) {
+                        self.streams_shown(Some(&m), &[id]);
+                        self.terminals_shown(Some(&m), &[id]);
                     }
                 }
                 false
@@ -628,35 +656,38 @@ impl App {
                 self.load_machines();
                 false
             }
-            "machine-link" => self.set_link(p),
+            "machine-link" if machine.is_none() => {
+                let from = p["machine"].as_str().and_then(|m| self.relayed(m));
+                let why = p["error"].as_str().map(str::to_owned);
+                from.is_some_and(|m| self.set_link(&m, p["connected"] == true, why))
+            }
             "machine-event" if machine.is_none() => {
-                let (Some(from), Some(event)) = (p["machine"].as_str(), p["event"].as_str()) else {
+                let from = p["machine"].as_str().and_then(|m| self.relayed(m));
+                let event = p["event"].as_str().filter(|e| *e != "shown");
+                let (Some(from), Some(event)) = (from, event) else {
                     return false;
                 };
-                self.on_event(Some(from.to_owned()), event, &p["payload"])
+                self.on_event(Some(from), event, &p["payload"])
             }
             _ => false,
         }
     }
 
-    fn set_machines(&mut self, list: Value) -> bool {
-        let machines: Vec<Machine> = serde_json::from_value(list).unwrap_or_default();
+    fn set_machines(&mut self) -> bool {
+        let machines = self.all_machines();
         set_machines(&mut self.sections, &machines);
         self.leave_out();
-        self.machines = Some(machines);
         self.show_streams();
+        self.compare();
         true
     }
 
     fn machine_ids(&self) -> Vec<String> {
-        let all = self.machines.iter().flatten();
-        all.map(|m| m.id.clone()).collect()
+        self.all_machines().into_iter().map(|m| m.id).collect()
     }
 
-    fn set_link(&mut self, p: &Value) -> bool {
-        let id = p["machine"].as_str();
-        let connected = p["connected"] == true;
-        let own = |s: &&mut Section| id.is_some() && s.place.machine.as_deref() == id;
+    fn set_link(&mut self, id: &str, connected: bool, why: Option<String>) -> bool {
+        let own = |s: &&mut Section| s.place.machine.as_deref() == Some(id);
         let Some(section) = self.sections.iter_mut().find(own) else {
             return false;
         };
@@ -665,11 +696,11 @@ impl App {
         };
         let before = h.clone();
         h.note = if connected { "Connected" } else { "Offline" }.into();
-        h.trouble = p["error"].as_str().map(str::to_owned);
+        h.trouble = why;
         // An unreachable machine is tried again and again, with the same answer.
         let changed = *h != before;
         if connected {
-            self.load(id.map(str::to_owned));
+            self.load(Some(id.to_owned()));
         }
         changed
     }

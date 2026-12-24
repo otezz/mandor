@@ -3,7 +3,9 @@
 use rune::{El, Image, Side, Tx};
 use serde_json::{Value, json};
 
-use crate::app::{App, BELL_FILE, Confirm, Dialog, GroupEdit, Joins, Menu, PickFor, short_path};
+use crate::app::{
+    App, BELL_FILE, Confirm, Dialog, GroupEdit, Joins, Menu, PickFor, Way, short_path,
+};
 use crate::components::icons::{BACK, CLOSE, CODE, TERMINAL};
 use crate::components::*;
 use crate::sessions::Place;
@@ -216,11 +218,41 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
         let change = act(ui, "change-access", "Change", App::change_access);
         let address = app.address().unwrap_or_default();
         let buttons = setting_buttons([forget, change]);
-        rows.insert(
-            0,
-            setting_row(ui, "This phone\u{2019}s Mandor", &address, buttons),
-        );
+        let main = setting_row(ui, "This phone\u{2019}s Mandor", &address, buttons);
+        rows.splice(0..0, std::iter::once(main).chain(computers(app, ui)));
     }
+    rows
+}
+
+/// The computers that the phone talks to without its Mandor.
+fn computers(app: &App, ui: &Ui) -> Vec<El> {
+    let about = "Computers added here stay in reach while this phone's Mandor is off.";
+    let add = act(ui, "add-computer", "Add", App::add_computer);
+    let mut rows = vec![setting_row(
+        ui,
+        "Direct connections",
+        about,
+        setting_buttons([add]),
+    )];
+    rows.extend(app.computers.iter().map(|c| {
+        let (removed, changed) = (c.id().to_owned(), c.id().to_owned());
+        let buttons = setting_buttons([
+            act(ui, &format!("forget-{}", c.id()), "Remove", move |a| {
+                let what = Confirm::ForgetComputer(removed.clone());
+                a.dialog = Some(Dialog::Confirm(what));
+            }),
+            act(ui, &format!("change-{}", c.id()), "Change", move |a| {
+                a.change_computer(&changed);
+            }),
+        ]);
+        let way = match app.way_to(c) {
+            Way::Directly => "Connected directly".to_owned(),
+            Way::Relayed(why) => format!("Through this phone's Mandor. Directly: {why}"),
+            Way::None(why) => why,
+            Way::Trying => "Connecting".to_owned(),
+        };
+        setting_row(ui, c.name(), &format!("{}\n{way}", c.address()), buttons)
+    }));
     rows
 }
 
@@ -895,9 +927,21 @@ pub fn confirm_dialog(app: &App, ui: &Ui, what: &Confirm) -> El {
         ),
         Confirm::Forget => (
             "Forget this Mandor?".into(),
-            "Its address and token are removed from this phone. Its sessions keep running.".into(),
+            match app.computers.iter().next() {
+                Some(_) => "Its address and token are removed from this phone, and those of the direct connections too. All sessions keep running.",
+                None => "Its address and token are removed from this phone. Its sessions keep running.",
+            }
+            .into(),
             "Forget",
         ),
+        Confirm::ForgetComputer(id) => {
+            let c = app.computers.iter().find(|c| c.id() == id);
+            (
+                format!("Remove {}?", c.map_or("this computer", |c| c.name())),
+                "Its address and token are removed from this phone. If this phone's Mandor knows it, its sessions stay in the list.".into(),
+                "Remove",
+            )
+        }
         Confirm::NoRemote => (
             "Turn off remote access?".into(),
             "Browsers, phones and this window come in through it. Once Mandor has restarted, only its own window can turn it on again.".into(),

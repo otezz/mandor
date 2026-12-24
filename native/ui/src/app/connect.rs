@@ -6,7 +6,7 @@ use rune::edit::TextEdit;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{App, Msg};
+use super::{App, Msg, computers};
 use crate::api::{Api, Barred, Refused, ServiceToken};
 
 /// What the credential store knows it by.
@@ -25,11 +25,38 @@ pub struct Connecting {
     pub busy: bool,
     /// There is a Mandor already, to go back to.
     pub changing: bool,
+    pub whom: Whom,
+}
+
+impl Connecting {
+    /// The page for a Mandor that there is, without its secrets.
+    pub(super) fn to(api: &Api) -> Self {
+        let service = api.service_token();
+        Self {
+            url: TextEdit::new(api.address()),
+            guarded: service.is_some(),
+            service_id: TextEdit::new(service.map_or("", |s| &s.id)),
+            ..Self::default()
+        }
+    }
+}
+
+/// Which computer the page is about.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Whom {
+    /// The Mandor that the phone talks to first.
+    #[default]
+    Main,
+    /// Another one, to talk to directly.
+    Another,
+    /// Another one that there is already, by its id.
+    Known(String),
 }
 
 /// What it takes to reach a Mandor.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Access {
-    url: String,
+    pub(super) url: String,
     token: String,
     service: Option<ServiceToken>,
 }
@@ -56,7 +83,7 @@ impl Access {
         serde_json::to_vec(&both).unwrap_or_default()
     }
 
-    fn from_secret(url: String, secret: &[u8]) -> Option<Self> {
+    pub(super) fn from_secret(url: String, secret: &[u8]) -> Option<Self> {
         if let Ok(both) = serde_json::from_slice::<Both>(secret) {
             let service = Some(ServiceToken {
                 id: both.service_id,
@@ -77,7 +104,7 @@ impl Access {
         })
     }
 
-    fn api(self) -> Api {
+    pub(super) fn api(self) -> Api {
         Api::new(self.url, self.token, false).with_service_token(self.service)
     }
 }
@@ -212,13 +239,10 @@ impl App {
 
     /// Asks for another Mandor, or another token of this one.
     pub fn change_access(&mut self) {
-        let service = self.link.api.as_ref().and_then(Api::service_token);
+        let page = self.link.api.as_ref().map(Connecting::to);
         self.connecting = Some(Connecting {
-            url: TextEdit::new(self.address().unwrap_or_default()),
-            guarded: service.is_some(),
-            service_id: TextEdit::new(service.map_or("", |s| &s.id)),
             changing: true,
-            ..Connecting::default()
+            ..page.unwrap_or_default()
         });
     }
 
@@ -236,7 +260,8 @@ impl App {
         self.connecting = Some(Connecting::default());
         let link = self.link.clone();
         std::thread::spawn(move || {
-            if let Err(e) = Credentials::system().delete(SERVICE) {
+            let gone = Credentials::system().delete(SERVICE);
+            if let Err(e) = gone.and(computers::forget()) {
                 link.post(Msg::NoAccess(anyhow!(
                     "The token is still on this phone: {e}"
                 )));
@@ -286,6 +311,13 @@ impl App {
                 return;
             }
         };
+        let whom = page.whom.clone();
+        if whom != Whom::Main && self.talks_to(&url, &whom) {
+            let page = self.connecting.get_or_insert_default();
+            page.trouble = computers::ALREADY.into();
+            return;
+        }
+        let page = self.connecting.get_or_insert_default();
         page.busy = true;
         page.trouble.clear();
         let token = page.token.text.trim().to_owned();
@@ -293,15 +325,19 @@ impl App {
         std::thread::spawn(move || {
             let api =
                 Api::new(url.clone(), token.clone(), false).with_service_token(service.clone());
-            if let Err(e) = api.invoke("app_info", json!({})) {
-                link.post(Msg::NoAccess(e));
-                return;
-            }
+            let info = match api.invoke("app_info", json!({})) {
+                Ok(info) => info,
+                Err(e) => return link.post(Msg::NoAccess(e)),
+            };
             let access = Access {
                 url,
                 token,
                 service,
             };
+            if whom != Whom::Main {
+                let host = info["host"].as_str().unwrap_or_default().to_owned();
+                return link.post(Msg::Computer(whom, access, host));
+            }
             let kept = Credentials::system().write(SERVICE, &access.url, &access.secret());
             let unkept = kept.err().map(|e| {
                 log::warn!("{e}");
