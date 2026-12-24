@@ -264,7 +264,13 @@ fn programs(app: &App, ui: &Ui, at: &SessionRef) -> Vec<El> {
             .iter()
             .map(|p| {
                 let used = used == Some(&p.command);
-                one(line, &p.name, &p.command, p.picture.as_ref(), used)
+                // Choosing it again must not lose what the user added to the command.
+                let command = if used && !own.is_empty() {
+                    own
+                } else {
+                    &p.command
+                };
+                one(line, &p.name, command, p.picture.as_ref(), used)
             })
             .collect();
         if !own.is_empty() && used.is_none() {

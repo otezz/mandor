@@ -3,9 +3,9 @@ use rune::{El, PointerPress, Side, Tx};
 use crate::app::{App, Confirm, Dialog, Dragged, From, Menu, NAME_HERE, Shown, Target, short_path};
 use crate::components::icons::{CLOCK, CLOSE, GEAR, LAPTOP, MOON, PEN, PERSON, PLUS, RESTART};
 use crate::components::{
-    attention_line, empty_line, footer_bar, footer_text, group_header, icon_button, label_header,
-    landing_mark, menu, menu_item, menu_off, mini_button, name_field, nav_button, nav_list,
-    notice_button, page_head, place_header, pr_mark, row_actions, row_list, search_field,
+    attention_line, empty_line, footer_bar, footer_text, group_header, icon_button, kept_mark,
+    label_header, landing_mark, menu, menu_item, menu_off, mini_button, name_field, nav_button,
+    nav_list, notice_button, page_head, place_header, pr_mark, row_actions, row_list, search_field,
     session_row, sidebar_panel, tab, tab_bar, wide_menu,
 };
 use crate::sessions::{
@@ -145,12 +145,11 @@ fn item(app: &App, ui: &Ui, item: &Item) -> El {
         }
         Item::Session(s) => {
             let (at, narrow) = (s.at.clone(), ui.narrow);
-            let pr = s.pr.as_ref().map(|pr| {
-                let url = pr.pr_url.clone();
-                pr_mark(ui, pr.pr_number)
-                    .key(format!("pr-{}", s.at.id))
-                    .on_press(move |a: &mut App, tx: &mut Tx| a.open_url(&url, tx))
-            });
+            let pr = if ui.narrow {
+                pr_button(ui, s)
+            } else {
+                s.pr.as_ref().map(|pr| pr_mark(ui, pr.pr_number))
+            };
             let row = session_row(ui, s, pr)
                 .key(row_key(&s.at))
                 .help(format!("{}\n{}\n{}", s.title, short_path(&s.cwd), s.at.id))
@@ -179,6 +178,15 @@ fn nameable(ui: &Ui, row: El, target: &Target) -> El {
         .on_hover_change(move |a: &mut App, over, tx| a.point_at(&pointed, over, tx))
 }
 
+fn pr_button(ui: &Ui, s: &SessionRow) -> Option<El> {
+    let pr = s.pr.as_ref()?;
+    let url = pr.pr_url.clone();
+    let mark = pr_mark(ui, pr.pr_number)
+        .key(format!("pr-{}", s.at.id))
+        .on_press(move |a: &mut App, tx: &mut Tx| a.open_url(&url, tx));
+    Some(mark)
+}
+
 fn with_actions(ui: &Ui, row: El, s: &SessionRow) -> El {
     if ui.narrow {
         return row;
@@ -193,7 +201,8 @@ fn with_actions(ui: &Ui, row: El, s: &SessionRow) -> El {
     let close = mini_button(ui, &CLOSE, "Close session")
         .key(format!("close-{}", s.at.id))
         .on_press(move |a: &mut App| a.ask_close(&at));
-    row_actions(ui, row, suspend.into_iter().chain([close]))
+    let pr = pr_button(ui, s).map(kept_mark);
+    row_actions(ui, row, pr.into_iter().chain(suspend).chain([close]))
 }
 
 /// Offers a new session in what `header` is over.

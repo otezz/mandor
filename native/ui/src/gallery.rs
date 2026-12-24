@@ -228,7 +228,10 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                         &session(RowState::Idle, "Point here for its buttons", true, false),
                         Some(pr_mark(ui, 12)),
                     ),
-                    [mini_button(ui, &MOON, "Suspend")],
+                    [
+                        kept_mark(pr_mark(ui, 12)),
+                        mini_button(ui, &MOON, "Suspend"),
+                    ],
                 ))
                 .child(empty_line(ui, "No session matches")),
         ))
@@ -494,10 +497,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
             let checks = [255, 90, 90, 255, 90, 160, 255, 255].repeat(2);
             picture(&rune::Pixels::from_rgba(2, 2, checks)).h(48.0)
         }))
-        .child(one("Under a reply", {
-            let copy = icon_button(ui, &PEN, "Copy reply");
-            stack([nothing(), under_reply(ui, copy, "14:32")])
-        }));
+        .child(one("Under a reply", under_reply(ui, "14:32")));
     let field = |hint| {
         message_field(
             ui,

@@ -10,7 +10,7 @@ use crate::app::App;
 use crate::chat::tools::{Detail, Sort, TodoState, Verdict, sort, summary, tool_label};
 use crate::chat::{Call, CallState, Entry, Kind, Queued, Step, Thought, text};
 use crate::components::icons::{
-    BRAIN, CHAT, COPY, EYE, GLOBE, LIST, PEN, PICTURE, PLUG, SEARCH, TERMINAL,
+    BRAIN, CHAT, EYE, GLOBE, LIST, PEN, PICTURE, PLUG, SEARCH, TERMINAL,
 };
 use crate::components::*;
 use crate::conversation::{Conversation, Sending, local_pictures, unwrap_row};
@@ -44,18 +44,12 @@ pub fn view(app: &App, ui: &Ui, c: &Conversation, e: &Entry, m: &Marks, ends_tur
     )
 }
 
-/// When it was said, and for a reply a button to copy it.
+/// When it was said.
 fn foot(app: &App, ui: &Ui, e: &Entry, ends_turn: bool) -> Option<El> {
-    let time = e.at.map(|at| clock_text(at, app.now_ms()));
+    let time = clock_text(e.at?, app.now_ms());
     match &e.kind {
-        Kind::User { .. } => Some(under_bubble(ui, &time?)),
-        Kind::Reply { text, .. } if ends_turn => {
-            let reply = text.clone();
-            let copy = icon_button(ui, &COPY, "Copy reply")
-                .key("copy-reply")
-                .on_press(move |a: &mut App, tx: &mut Tx| a.copy(&reply, tx));
-            Some(under_reply(ui, copy, &time.unwrap_or_default()))
-        }
+        Kind::User { .. } => Some(under_bubble(ui, &time)),
+        Kind::Reply { .. } if ends_turn => Some(under_reply(ui, &time)),
         _ => None,
     }
 }

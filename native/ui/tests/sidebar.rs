@@ -195,6 +195,20 @@ fn a_lost_connection_is_said_across_the_window() {
 }
 
 #[test]
+fn the_buttons_on_a_row_leave_its_pull_request_in_sight() {
+    let rt = window(1240.0);
+    let rect = |key: &str| {
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect
+    };
+    let (pr, suspend) = (rect("pr-stream"), rect("suspend-stream"));
+    assert!(pr[0] + pr[2] <= suspend[0], "{pr:?} {suspend:?}");
+}
+
+#[test]
 fn buttons_on_a_row_suspend_and_close_it() {
     let mut rt = window(1240.0);
     assert!(has(&rt, "suspend-titles"));

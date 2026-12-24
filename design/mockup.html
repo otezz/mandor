@@ -143,7 +143,6 @@ summary .chev { width: 14px; height: 14px; color: var(--faint); transition: tran
 .diff { padding: var(--s2) 0; margin: var(--s1) 0 var(--s2); }
 .diff span { display: block; width: max-content; min-width: 100%; padding: 0 var(--s3); border-left: 2px solid transparent; }
 .diff .a { background: color-mix(in srgb, var(--add) 13%, transparent); border-color: var(--add); } .diff .d { background: color-mix(in srgb, var(--del) 13%, transparent); border-color: var(--del); }
-.after { display: flex; margin-top: calc(-1 * var(--s2)); margin-left: -6px; }
 .peer { border: 1px solid var(--line); border-radius: var(--r-card); font-size: var(--fs-ui); }
 .peer summary { display: flex; align-items: center; gap: var(--s2); padding: 9px var(--s3); }
 .peer summary svg { color: var(--quiet); } .peer b { font-weight: 600; flex: none; } .peer .fade { color: var(--quiet); }
@@ -213,7 +212,6 @@ const I = {
   brain: '<path d="M12 5a3 3 0 0 0-6 .5A3.500 3.500 0 0 0 4 12a3.500 3.500 0 0 0 3 5.500A3 3 0 0 0 12 19zM12 5a3 3 0 0 1 6 .5A3.500 3.500 0 0 1 20 12a3.500 3.500 0 0 1-3 5.500A3 3 0 0 1 12 19z"/>',
   eye: '<path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/>',
   term: '<path d="m5 7 5 5-5 5M13 17h6"/>', chat: '<path d="M20 12a8 8 0 0 1-11.500 7.200L4 20l.9-4.300A8 8 0 1 1 20 12z"/>', folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.500h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
-  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/>',
   laptop: '<rect x="5" y="5" width="14" height="10" rx="1.500"/><path d="M2.500 19h19"/>', gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
 };
 const icon = (n, c = "") => `<svg viewBox="0 0 24 24" class="${c}" aria-hidden="true">${I[n]}</svg>`;
@@ -255,7 +253,7 @@ function watchdog(stream: EventStream, reconnect: () => void) {
   }
 }</code></pre>` +
     tools("Edited 1 file, ran 1 command", tool("pen", "Edit", "src/stream.ts", '<em class="plus">+3</em><em class="minus">-1</em>') + `<pre class="diff"><code><span class="d">- stream.onerror = reconnect</span><span class="a">+ const alive = watchdog(stream, reconnect)</span><span class="a">+ stream.onmessage = (e) => { alive(); handle(e) }</span><span class="a">+ stream.onerror = reconnect</span></code></pre>` + tool("term", "Bash", "bun test stream"), true) +
-    text("<p>The stream now reconnects about 25 seconds after waking, and all 14 stream tests pass. I didn't change the backoff or the sidebar. Want me to fix those too?</p>") + `<div class="after"><button class="icon-btn" data-inert aria-label="Copy reply" title="Copy reply">${icon("copy")}</button></div>`,
+    text("<p>The stream now reconnects about 25 seconds after waking, and all 14 stream tests pass. I didn't change the backoff or the sidebar. Want me to fix those too?</p>"),
   titles: you("Session titles in the sidebar don't change after I rename them on another device.") +
     thought(2, "A rename changes the store on the other device. Check whether an event is sent.") +
     text("<p>The rename is saved, but the server never announces it. I've added the missing event, and next I need to rebuild the local database to test it.</p>") +

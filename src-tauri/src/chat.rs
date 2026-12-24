@@ -164,6 +164,12 @@ pub struct ChatState {
 }
 
 impl ChatState {
+    /// Where a running chat's claude works. Looks at the disk.
+    pub fn folder(&self, id: &str) -> Option<String> {
+        let place = self.sessions.lock().ok()?.get(id).map(ChatSession::place);
+        place.map(WorkPlace::folder)
+    }
+
     pub fn is_running(&self, id: &str) -> bool {
         self.sessions.lock().is_ok_and(|m| m.contains_key(id))
     }
@@ -1983,14 +1989,9 @@ pub async fn chat_location(
     id: String,
     cwd: String,
 ) -> Result<ChatLocation, String> {
-    let place = state
-        .sessions
-        .lock()
-        .map_err(|e| e.to_string())?
-        .get(&id)
-        .map(ChatSession::place);
+    let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let cwd = place.map_or(cwd, WorkPlace::folder);
+        let cwd = state.folder(&id).unwrap_or(cwd);
         let branch = git_branch(Path::new(&cwd));
         ChatLocation { cwd, branch }
     })

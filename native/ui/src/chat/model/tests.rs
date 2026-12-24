@@ -100,7 +100,6 @@ fn a_streamed_reply_becomes_the_finished_one() {
     assert!(matches!(&m.entries[0].kind, Kind::Thought(t) if t.secs == Some(4)));
     m.apply_events(&[says("m", json!([{"type": "text", "text": "Hello there"}]))]);
     assert_eq!(outline(&m), ["~hmm", "Hello there"]);
-    assert_eq!(m.last_reply().unwrap().1.as_ref(), "Hello there");
 }
 
 #[test]

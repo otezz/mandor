@@ -58,6 +58,23 @@ pub struct Program {
     pub picture: Option<Image>,
 }
 
+impl Program {
+    /// Whether `command` starts this program, whatever else it asks of it.
+    pub fn is_started_by(&self, command: &str) -> bool {
+        started(command).is_some_and(|p| started(&self.command) == Some(p))
+    }
+}
+
+/// The program in a command line, without its folder. `open -na App` starts App.
+fn started(command: &str) -> Option<&str> {
+    let mut words = command.split_whitespace();
+    let program = words.next()?.rsplit('/').next()?;
+    match program {
+        "open" => words.find(|w| !w.starts_with('-')),
+        _ => Some(program),
+    }
+}
+
 /// The programs a session's folder opens in.
 #[derive(Default)]
 pub struct Programs {
@@ -301,6 +318,21 @@ mod tests {
             .map(|i| format!("palette = {i}=#0000{i:02X}"))
             .collect();
         colours.join("\n") + "\nbackground = 101010\nforeground = #eeeeee\n# a comment"
+    }
+
+    #[test]
+    fn a_program_is_known_by_what_the_command_starts() {
+        let known = |command: &str| Program {
+            command: command.into(),
+            ..Program::default()
+        };
+        let ghostty = known("ghostty --working-directory={path}");
+        assert!(ghostty.is_started_by("/usr/bin/ghostty --initial-command=zsh"));
+        assert!(!ghostty.is_started_by("kitty --directory {path}"));
+        assert!(!ghostty.is_started_by(""));
+        let mac = known("open -na Ghostty --args --working-directory={path}");
+        assert!(mac.is_started_by("open -a Ghostty"));
+        assert!(!mac.is_started_by("open -a iTerm {path}"));
     }
 
     #[test]

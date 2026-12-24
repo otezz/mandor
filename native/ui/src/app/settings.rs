@@ -133,8 +133,8 @@ impl App {
         self.programs = found;
     }
 
-    /// The program a folder opens in when it is the editor's or the terminal's turn. `None` for
-    /// a command of the user's own.
+    /// The program a folder opens in when it is the editor's or the terminal's turn, also when
+    /// the user's own command starts it. `None` for a program Mandor doesn't know.
     pub fn program(&self, line: Line) -> Option<&Program> {
         let (found, usual) = match line {
             Line::Editor => (&self.programs.editors, Some("code")),
@@ -145,7 +145,8 @@ impl App {
             "" => usual.or(first)?,
             command => command,
         };
-        found.iter().find(|p| p.command == command)
+        let exact = found.iter().find(|p| p.command == command);
+        exact.or_else(|| found.iter().find(|p| p.is_started_by(command)))
     }
 
     pub fn close_settings(&mut self) {

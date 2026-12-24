@@ -46,6 +46,17 @@ pub fn session_row(ui: &Ui, s: &SessionRow, pr: Option<El>) -> El {
     if !s.grouped {
         line = line.child(tile(ui, s.tile));
     }
+    // `row_actions` take their place.
+    let marks = row()
+        .gap(ui.pick(space::S2, 10.0))
+        .center_y()
+        .group_opacity(1.0, 0.0)
+        .children(pr)
+        .children(s.yolo.then(|| yolo_mark(ui)))
+        .children(s.muted.then(|| muted_mark(ui)))
+        .children((s.tasks > 0).then(|| tasks_mark(ui, s.tasks)))
+        .children(s.pinned.then(|| pin_mark(ui)))
+        .child(state_mark(ui, s.state, &s.age));
     line.child(
         text(s.title.as_str())
             .font(ui.body())
@@ -53,12 +64,7 @@ pub fn session_row(ui: &Ui, s: &SessionRow, pr: Option<El>) -> El {
             .grow(1.0)
             .truncate_fade(),
     )
-    .children(pr)
-    .children(s.yolo.then(|| yolo_mark(ui)))
-    .children(s.muted.then(|| muted_mark(ui)))
-    .children((s.tasks > 0).then(|| tasks_mark(ui, s.tasks)))
-    .children(s.pinned.then(|| pin_mark(ui)))
-    .child(state_mark(ui, s.state, &s.age))
+    .child(marks)
 }
 
 /// Puts what can be done to a row on its end while the pointer is over it.
@@ -67,9 +73,15 @@ pub fn row_actions(ui: &Ui, line: El, buttons: impl IntoIterator<Item = El>) -> 
         .pin(None, None, Some(2.0), Some(2.0))
         .radius(radius::SMALL)
         .fill(ui.c.raised)
+        .center_y()
         .group_opacity(0.0, 1.0)
         .children(buttons);
     line.hover_group().child(buttons)
+}
+
+/// A mark of the row that stays in sight among its `row_actions`.
+pub fn kept_mark(mark: El) -> El {
+    mark.px(space::S2)
 }
 
 /// Shows on a row where something dragged over it would land.

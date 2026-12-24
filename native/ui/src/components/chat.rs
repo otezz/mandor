@@ -687,15 +687,11 @@ pub fn stack(parts: impl IntoIterator<Item = El>) -> El {
     col().w_full().children(parts)
 }
 
-/// Room for small buttons close under a reply, and when it came.
-pub fn under_reply(ui: &Ui, buttons: El, time: &str) -> El {
+/// When a reply came, under it.
+pub fn under_reply(ui: &Ui, time: &str) -> El {
     row()
         .w_full()
-        .mt(-space::S2)
-        .ml(-6.0)
-        .gap(space::S1)
-        .center_y()
-        .child(buttons)
+        .pt(space::S1)
         .child(text(time).font(ui.small()).color(ui.c.faint))
 }
 

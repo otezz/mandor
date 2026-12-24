@@ -671,7 +671,10 @@ async fn open_session_folder(
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let profile = profile_id.as_deref();
-        let path = sessions::last_session_cwd(&id, profile)
+        let path = app
+            .state::<chat::ChatState>()
+            .folder(&id)
+            .or_else(|| sessions::last_session_cwd(&id, profile))
             .or_else(|| {
                 let (_, entries) = mcp::gather(&app, profile);
                 entries.into_iter().find(|e| e.id == id)?.folder
@@ -692,9 +695,11 @@ async fn open_session_folder(
 #[cfg(target_os = "linux")]
 const KNOWN_TERMINALS: &[KnownTerminal] = &[
     // Separate process per window: a single-instance Ghostty ignores the flags.
+    // An `initial-command` from the user's config may not care for the folder;
+    // the empty one starts their shell.
     KnownTerminal::program(
         "Ghostty",
-        "ghostty --gtk-single-instance=false --working-directory={path}",
+        "ghostty --gtk-single-instance=false --working-directory={path} --initial-command=",
     ),
     KnownTerminal::program("Ptyxis", "ptyxis --new-window --working-directory={path}"),
     KnownTerminal::program("GNOME Console", "kgx --working-directory={path}"),
@@ -717,7 +722,7 @@ const KNOWN_TERMINALS: &[KnownTerminal] = &[
 const KNOWN_TERMINALS: &[KnownTerminal] = &[
     KnownTerminal::app(
         "Ghostty",
-        "open -na Ghostty --args --working-directory={path}",
+        "open -na Ghostty --args --working-directory={path} --initial-command=",
         "/Applications/Ghostty.app",
     ),
     KnownTerminal::app("iTerm", "open -a iTerm {path}", "/Applications/iTerm.app"),

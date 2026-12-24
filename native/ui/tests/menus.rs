@@ -273,6 +273,13 @@ fn the_header_opens_the_folder_in_the_program_chosen_last() {
     click(&mut rt, "open-programs");
     assert!(has(&rt, "open-in-own --wait"), "a command of one's own");
     press(&mut rt, Key::Escape);
+    let own = "/usr/bin/code --new-window";
+    rt.state.set_pref("editorCommand", own.into());
+    assert_eq!(editor(&rt).as_deref(), Some("VS Code"));
+    click(&mut rt, "open-programs");
+    assert!(!has(&rt, "open-in-code"), "it would lose the user's flags");
+    click(&mut rt, &format!("open-in-{own}"));
+    assert_eq!(rt.state.prefs.string("editorCommand"), own);
     let mut far = demo::app();
     let studio = far
         .sections

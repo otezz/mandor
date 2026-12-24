@@ -1002,14 +1002,6 @@ impl ChatModel {
         "Working".into()
     }
 
-    /// The last thing claude said, to copy.
-    pub fn last_reply(&self) -> Option<(u64, &Arc<str>)> {
-        self.entries.iter().rev().find_map(|e| match &e.kind {
-            Kind::Reply { text, .. } => Some((e.id, text)),
-            _ => None,
-        })
-    }
-
     /// The newest message still waiting that can be taken back.
     pub fn last_queued(&self) -> Option<&str> {
         self.queued.iter().rev().find_map(|q| q.uuid.as_deref())

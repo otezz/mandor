@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 use crate::app::{App, Approval, Dialog, PickFor, Picking, Shown, Worktree};
 use crate::chat::ChatModel;
 use crate::conversation::{Conversation, Location};
-use crate::sessions::{Group, Heading, Machine, Place, Section, Session, SessionList, SessionRef};
+use crate::sessions::{
+    Group, Heading, Machine, Place, PullRequest, Section, Session, SessionList, SessionRef,
+};
 use crate::settings::{self, Profile, Program, Programs, Remote};
 use crate::start::{Earlier, Folder};
 use crate::terminal::Terminal;
@@ -204,6 +206,10 @@ pub fn app() -> App {
     for s in &mut app.sections[0].list.sessions {
         s.no_suspend = matches!(s.id.as_str(), "stream" | "foot");
         s.background_tasks = usize::from(s.id == "stream");
+        s.pr = (s.id == "stream").then(|| PullRequest {
+            pr_number: 153,
+            pr_url: "https://example.com/pull/153".into(),
+        });
     }
     app
 }

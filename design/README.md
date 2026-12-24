@@ -76,8 +76,8 @@ Text needs a contrast of at least 4.5 to 1 against what it sits on.
   and connection state, with the same rows.
 - **Your message:** a raised bubble on the right, 80% wide at most. A queued one
   is an outline with Edit and Send now under it.
-- **Claude's reply:** plain text on the surface, no bubble. A copy button under
-  the last one.
+- **Claude's reply:** plain text on the surface, no bubble. No copy button:
+  copying is in the right click menu.
 - **Tool use:** one line saying what happened ("Explored 2 files, edited 1"),
   opening to one row per call. Changed lines have a coloured bar at the left.
 - **Message from another session:** one bordered line with the sender (and
