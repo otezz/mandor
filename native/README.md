@@ -43,6 +43,26 @@ mandor-native --scene sidebar --snap out.png --settle --size 1240x800
 mandor-native --scene gallery --snap out.png --settle --size 1240x1000
 ```
 
+## In a browser
+
+The same interface as a page, a trial for now: Mandor itself doesn't serve it yet.
+
+```bash
+native/web/build.sh                       # prints the folder with the page
+bun native/web/serve.ts <folder>          # http://127.0.0.1:7430, for this computer only
+```
+
+`serve.ts` passes everything but the page's own files on to Mandor, which checks the token as it
+does for its own page: open `http://127.0.0.1:7430/?token=...` once, a cookie does the rest. The
+build needs the `wasm32-unknown-unknown` target and `wasm-bindgen` in the version of `Cargo.lock`.
+
+- Not there: the terminal view (its emulator doesn't build for a browser), the tray, launch at
+  login, and direct connections to other computers, which go through Mandor.
+- "Open in a new window" opens a tab. Drafts and the look are kept in the browser's own storage.
+- Drawn with WebGPU over https or on localhost, where there is a graphics card for it, and on the
+  processor otherwise.
+- 25 MB to load, 6.7 MB when served with brotli.
+
 ## How the interface is built
 
 - `theme.rs` derives the colour roles from a theme, the same way as `ui/theme.js`.

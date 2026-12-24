@@ -3,7 +3,7 @@
 use rune::AppSpec;
 
 use crate::api::Api;
-use crate::app::App;
+use crate::app::{App, Only};
 use crate::{style, views};
 
 fn load() -> App {
@@ -12,6 +12,9 @@ fn load() -> App {
     let api = Api::new(from.unwrap_or_default(), String::new(), false);
     let mut app = App::new(Some(api));
     app.remember_in("mandor/window.json".into());
+    if let Some(only) = Only::asked_for() {
+        app.limit_to(only);
+    }
     app
 }
 
@@ -27,5 +30,6 @@ pub fn run() {
     .on_key_capture(App::shortcut)
     .on_popup_menu(App::open_text_menu)
     .on_close(App::closing)
+    .on_quit(|app, _| app.keep_drafts())
     .run();
 }
