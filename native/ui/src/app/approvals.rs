@@ -180,7 +180,6 @@ mod tests {
     use super::*;
     use crate::api::Api;
     use crate::api::tests::answering;
-    use crate::sessions::Machine;
 
     fn asked(id: u64) -> Value {
         json!({ "id": id, "title": "Close it?" })
@@ -193,17 +192,15 @@ mod tests {
         app.answer_approval(first, approved, 1.0);
     }
 
-    /// A phone whose Mandor is at `main`, which passes things on to the computer "m2".
+    /// A phone whose Mandor is at `main`, with a connection to the computer "m2".
     fn phone(main: String) -> App {
+        phone_with(main, "http://127.0.0.1:9".into())
+    }
+
+    fn phone_with(main: String, m2: String) -> App {
         let mut app = App::new(Some(Api::new(main, "t".into(), false)));
-        app.on_phone();
         app.link.api.as_ref().unwrap().pretend_up(true);
-        app.machines = Some(vec![Machine {
-            id: "m2".into(),
-            name: "Attic".into(),
-            ..Machine::default()
-        }]);
-        app.set_machines();
+        app.pretend_computer("m2", "Attic", Api::new(m2, "t".into(), false));
         app
     }
 
@@ -215,23 +212,28 @@ mod tests {
     #[test]
     fn an_answer_goes_only_to_the_computer_that_asked() {
         const OK: &str = "200 OK\r\nContent-Length: 4\r\n\r\nnull";
-        let (main, heard) = answering(&[OK, OK]);
-        let mut app = phone(main);
+        let (main, heard) = answering(&[OK]);
+        let (m2, heard_there) = answering(&[OK]);
+        let mut app = phone_with(main, m2);
         assert!(app.add_approval(Some("m2".into()), asked(1)));
         assert!(app.add_approval(None, asked(1)));
         assert!(!app.add_approval(None, asked(1)), "the same one again");
         assert_eq!(waiting(&app), [(Some("m2"), 1), (None, 1)]);
 
-        let next = || heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        let next = |heard: &std::sync::mpsc::Receiver<String>| {
+            heard.recv_timeout(Duration::from_secs(5)).unwrap()
+        };
         answer(&mut app, true);
-        let passed_on = next();
-        assert!(passed_on.starts_with("post /api/invoke/machine_invoke"));
-        assert!(passed_on.contains(r#""machine":"m2""#), "{passed_on}");
-        assert!(passed_on.contains(r#""approved":true"#), "{passed_on}");
+        let there = next(&heard_there);
+        assert!(
+            there.starts_with("post /api/invoke/approval_reply"),
+            "{there}"
+        );
+        assert!(there.contains(r#""approved":true"#), "{there}");
         assert_eq!(waiting(&app), [(None, 1)]);
 
         answer(&mut app, false);
-        let own = next();
+        let own = next(&heard);
         assert!(own.starts_with("post /api/invoke/approval_reply"), "{own}");
         assert!(own.contains(r#""approved":false"#), "{own}");
         assert_eq!(waiting(&app), []);
@@ -255,8 +257,7 @@ mod tests {
         app.set_link("m2", false, None);
         assert_eq!(waiting(&app), [(None, 2)], "it can't be answered now");
         app.add_approval(Some("m2".into()), asked(1));
-        app.machines = Some(Vec::new());
-        app.set_machines();
+        app.forget_computer("m2");
         assert_eq!(waiting(&app), [(None, 2)]);
         assert!(!app.add_approval(Some("m2".into()), asked(3)));
     }

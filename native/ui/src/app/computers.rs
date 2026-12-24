@@ -1,17 +1,18 @@
-//! The other computers that a phone has a connection of its own to, so that they stay in reach
-//! while its Mandor is off. That Mandor passes things on to them when they can't be reached.
+//! The other computers that a phone talks to. It has a connection of its own to each, so that they
+//! stay in reach while another one is off.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use anyhow::{Context as _, Result};
 use rune::credentials::{CredentialError, Credentials};
+use rune::edit::TextEdit;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::connect::{Access, Connecting, Whom};
 use super::{App, Msg, lost_words};
-use crate::api::Api;
+use crate::api::{Api, is_local};
 use crate::sessions::{Machine, SessionList, SessionRef};
 
 /// What the credential store knows them by.
@@ -27,7 +28,8 @@ pub struct Kept {
     name: String,
     access: Access,
     /// The id and the address by which the phone's Mandor turned out to know the same computer.
-    relay: Option<(String, String)>,
+    #[serde(rename = "relay")]
+    listed_as: Option<(String, String)>,
 }
 
 pub struct Computer {
@@ -37,14 +39,12 @@ pub struct Computer {
     trouble: Option<String>,
 }
 
-/// How a computer is reached.
+/// How the connection to a computer is doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Way {
-    Directly,
-    /// The phone's Mandor passes things on, as this is wrong with the connection to it.
-    Relayed(String),
-    /// Not at all, for this reason.
-    None(String),
+    There,
+    /// Not there, for this reason.
+    Away(String),
     /// Not known yet.
     Trying,
 }
@@ -90,8 +90,8 @@ impl Computer {
     }
 
     fn is(&self, m: &Machine) -> bool {
-        let relay = self.kept.relay.as_ref();
-        relay.is_some_and(|(id, url)| *id == m.id && *url == m.url)
+        let listed = self.kept.listed_as.as_ref();
+        listed.is_some_and(|(id, url)| *id == m.id && *url == m.url)
     }
 }
 
@@ -102,12 +102,6 @@ impl Computers {
 
     fn get(&mut self, id: &str) -> Option<&mut Computer> {
         self.all.iter_mut().find(|c| c.kept.id == id)
-    }
-
-    /// The ids of those that are connected.
-    pub(super) fn up(&self) -> HashSet<String> {
-        let up = self.all.iter().filter(|c| c.up);
-        up.map(|c| c.kept.id.clone()).collect()
     }
 }
 
@@ -147,9 +141,16 @@ pub(super) fn forget() -> Result<(), CredentialError> {
 /// A computer's name for itself, and the ids of what it has, which are made up at random.
 type Marks = (String, HashSet<String>);
 
-async fn marks(api: &Api, machine: Option<&String>) -> Result<Marks> {
-    let info = api.invoke_on(machine, "app_info", json!({})).await?;
-    let list = api.invoke_on(machine, "session_list", json!({})).await?;
+async fn marks(api: &Api, of: &Other) -> Result<Marks> {
+    let ask = async |command: &'static str| match of {
+        Other::Main => api.invoke(command, json!({})).await,
+        Other::Computer(id) => api.invoke_on(Some(id), command, json!({})).await,
+        Other::Machine(m) => {
+            let args = json!({ "machine": m.id, "command": command, "args": {} });
+            api.invoke("machine_invoke", args).await
+        }
+    };
+    let (info, list) = (ask("app_info").await?, ask("session_list").await?);
     let list: SessionList = serde_json::from_value(list)?;
     let groups = list.groups.into_iter().map(|g| g.id);
     let ids = groups.chain(list.sessions.into_iter().map(|s| s.id));
@@ -235,60 +236,31 @@ impl App {
         });
     }
 
-    /// Every other computer once, whichever way it is reached.
+    /// Every other computer: a phone's own ones, or those that Mandor passes things on to.
     pub(super) fn all_machines(&self) -> Vec<Machine> {
+        if !self.phone {
+            return self.machines.clone().unwrap_or_default();
+        }
         let own = |c: &Computer| Machine {
             id: c.kept.id.clone(),
             name: c.kept.name.clone(),
             url: c.kept.access.url.clone(),
         };
-        let relayed = || self.machines.iter().flatten();
-        let mut all: Vec<_> = relayed()
-            .map(|m| match self.computers.iter().find(|c| c.is(m)) {
-                Some(c) => Machine {
-                    name: m.name.clone(),
-                    ..own(c)
-                },
-                None => m.clone(),
-            })
-            .collect();
-        let alone = |c: &&Computer| !relayed().any(|m| c.is(m));
-        all.extend(self.computers.iter().filter(alone).map(own));
-        if let Some(api) = &self.link.api {
-            for c in self.computers.iter() {
-                let relay = relayed().find(|m| c.is(m)).map(|m| m.id.clone());
-                api.relay_direct(&c.kept.id, relay);
-            }
-        }
-        all
-    }
-
-    /// Which computer the phone's Mandor means by `machine`, unless that is reached directly
-    /// now: then what comes this way came already.
-    pub(super) fn relayed(&self, machine: &str) -> Option<String> {
-        let mut listed = self.machines.iter().flatten();
-        let listed = listed.find(|m| m.id == machine);
-        match listed.and_then(|m| self.computers.iter().find(|c| c.is(m))) {
-            Some(c) => (!c.up).then(|| c.kept.id.clone()),
-            None => Some(machine.to_owned()),
-        }
+        self.computers.iter().map(own).collect()
     }
 
     pub fn way_to(&self, c: &Computer) -> Way {
-        let relayed = self.link.api.as_ref().is_some_and(|api| {
-            let (_, relay) = api.reach(Some(&c.kept.id));
-            relay.is_some()
-        });
-        let place = |s: &&crate::sessions::Section| s.place.machine.as_ref() == Some(&c.kept.id);
-        let heading = self.sections.iter().find(place);
-        let heading = heading.and_then(|s| s.heading.as_ref());
-        let there = heading.is_some_and(|h| h.note == "Connected");
         match &c.trouble {
-            _ if c.up => Way::Directly,
+            _ if c.up => Way::There,
             None => Way::Trying,
-            Some(why) if relayed && there => Way::Relayed(why.clone()),
-            Some(why) => Way::None(why.clone()),
+            Some(why) => Way::Away(why.clone()),
         }
+    }
+
+    /// The computers that the phone's Mandor knows and the phone doesn't.
+    pub fn not_added(&self) -> impl Iterator<Item = &Machine> {
+        let own = |m: &&Machine| self.computers.iter().any(|c| c.is(m));
+        self.machines.iter().flatten().filter(move |m| !own(m))
     }
 
     /// Reads anew what is open of the sessions that are `there`.
@@ -319,19 +291,10 @@ impl App {
         let Some(c) = self.computers.get(id).filter(|c| !c.api.is_up()) else {
             return false;
         };
-        let news = std::mem::take(&mut c.up) || c.trouble.is_none();
+        c.up = false;
         let changed = c.trouble.as_ref() != Some(&why);
         c.trouble = Some(why.clone());
-        let main = self.link.api.as_ref();
-        let relayed = main.is_some_and(|api| api.reach(Some(id)).1.is_some());
-        if !relayed {
-            return self.set_link(id, false, Some(why)) || changed;
-        }
-        if news {
-            // Its Mandor tells how that link is doing as soon as it is asked for.
-            self.reconnect_to(id);
-        }
-        news || changed
+        self.set_link(id, false, Some(why)) || changed
     }
 
     /// Whether there is a connection to this address, other than the one that is asked about.
@@ -348,6 +311,15 @@ impl App {
             whom: Whom::Another,
             ..Connecting::default()
         });
+    }
+
+    /// The same for one that the phone's Mandor knows, by the address it has there.
+    pub fn add_known(&mut self, url: &str) {
+        self.add_computer();
+        if let Some(page) = &mut self.connecting {
+            // What the other computer calls itself would be the phone here.
+            page.url = TextEdit::new(if is_local(url) { "" } else { url });
+        }
     }
 
     pub fn change_computer(&mut self, id: &str) {
@@ -372,16 +344,16 @@ impl App {
             _ => uuid::Uuid::new_v4().to_string(),
         };
         // Another address may be another computer.
-        let relay = self.computers.get(&id);
-        let relay = relay.filter(|c| c.kept.access.url == access.url);
-        let relay = relay.and_then(|c| c.kept.relay.clone());
+        let before = self.computers.get(&id);
+        let before = before.filter(|c| c.kept.access.url == access.url);
+        let listed_as = before.and_then(|c| c.kept.listed_as.clone());
         let bare = access.url.split("://").last().unwrap_or_default();
         let name = if host.is_empty() { bare } else { &host }.to_owned();
         self.connect_to(Kept {
             id,
             name,
             access,
-            relay,
+            listed_as,
         });
         if !self.computers.known {
             self.say_trouble("This phone can't keep it, so it asks again next time.".into());
@@ -390,7 +362,7 @@ impl App {
         self.set_machines()
     }
 
-    /// Ends the phone's own connection to a computer. Its Mandor may still know it.
+    /// Ends the connection to a computer. What is written for it comes back with it.
     pub(super) fn forget_computer(&mut self, id: &str) {
         let Some(i) = self.computers.all.iter().position(|c| c.kept.id == id) else {
             return;
@@ -399,14 +371,11 @@ impl App {
         if let Some(api) = &self.link.api {
             api.drop_direct(id);
         }
-        if let Some((relay, _)) = &gone.kept.relay {
-            self.call_it(id, relay);
+        if let Some((listed, _)) = &gone.kept.listed_as {
+            self.call_it(id, listed);
         }
         self.keep_computers();
         self.set_machines();
-        if let Some((relay, _)) = &gone.kept.relay {
-            self.reconnect_to(relay);
-        }
     }
 
     /// What was known of the computer `from` goes on as `to`.
@@ -507,7 +476,7 @@ impl App {
                 if let Some(found) = known.get(&id) {
                     return Option::clone(found);
                 }
-                let found = marks(&main, id.as_ref()).await;
+                let found = marks(&main, other).await;
                 let found = found.map_err(|e| log::warn!("{e:#}")).ok();
                 known.insert(id, found.clone());
                 found
@@ -535,7 +504,7 @@ impl App {
                 (Some(false), _) => drop(self.computers.differ.insert(p.addresses)),
                 (Some(true), Other::Machine(m)) => {
                     c.kept.name.clone_from(&m.name);
-                    c.kept.relay = Some((m.id.clone(), m.url));
+                    c.kept.listed_as = Some((m.id.clone(), m.url));
                     self.call_it(&m.id, &p.id);
                     self.keep_computers();
                     self.set_machines();
@@ -555,37 +524,42 @@ impl App {
         }
         changed
     }
+
+    /// A phone with a connection to this computer, which doesn't connect by itself.
+    #[cfg(test)]
+    pub(super) fn pretend_computer(&mut self, id: &str, name: &str, api: Api) {
+        self.on_phone();
+        self.computers.comparing = Some(false);
+        let main = self.link.api.as_ref().unwrap();
+        main.keep_to_directs();
+        let api = main.add_direct(id, api);
+        let url = format!("https://{id}");
+        let kept = Kept {
+            id: id.into(),
+            name: name.into(),
+            access: Access::from_secret(url, b"t").unwrap(),
+            listed_as: None,
+        };
+        self.computers.all.push(Computer {
+            kept,
+            api,
+            up: false,
+            trouble: None,
+        });
+        self.set_machines();
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use rune::edit::TextEdit;
-
     use super::*;
 
     /// A phone that has a connection of its own to one computer, which its Mandor lists too.
     fn phone() -> App {
         let nowhere = || Api::new("http://127.0.0.1:9".into(), "t".into(), false);
         let mut app = App::new(Some(nowhere()));
-        app.on_phone();
         app.link.api.as_ref().unwrap().pretend_up(true);
-        // Nothing connects by itself, or asks the others.
-        app.computers.comparing = Some(false);
-        let api = nowhere();
-        let api = app.link.api.as_ref().unwrap().add_direct("own", api);
-        let access = Access::from_secret("https://studio".into(), b"t").unwrap();
-        let kept = Kept {
-            id: "own".into(),
-            name: "studio-host".into(),
-            access,
-            relay: None,
-        };
-        app.computers.all.push(Computer {
-            kept,
-            api,
-            up: false,
-            trouble: None,
-        });
+        app.pretend_computer("own", "studio-host", nowhere());
         app.machines = Some(vec![machine("m1", "Studio"), machine("m2", "Attic")]);
         app.set_machines();
         app
@@ -608,7 +582,7 @@ mod tests {
     fn found(app: &App, machine: &str) -> Vec<Pair> {
         let list = app.machines.iter().flatten();
         let m = list.clone().find(|m| m.id == machine).unwrap().clone();
-        let addresses = ("https://studio".into(), m.url.clone());
+        let addresses = ("https://own".into(), m.url.clone());
         vec![Pair {
             id: "own".into(),
             other: Other::Machine(m),
@@ -643,86 +617,125 @@ mod tests {
         assert_eq!(same(&a, &marks("studio", &[])), None);
     }
 
+    fn offered(app: &App) -> Vec<&str> {
+        app.not_added().map(|m| m.id.as_str()).collect()
+    }
+
     #[test]
-    fn a_computer_is_listed_once_when_it_is_known_to_be_the_same() {
+    fn a_phone_lists_its_own_computers_and_offers_the_others_once() {
         let mut app = phone();
-        assert_eq!(listed(&app), ["m1", "m2", "own"]);
+        assert_eq!(
+            (listed(&app), offered(&app)),
+            (vec!["own"], vec!["m1", "m2"])
+        );
         let pairs = found(&app, "m1");
         app.take_same(pairs);
-        app.computers.comparing = Some(false);
-        assert_eq!(listed(&app), ["own", "m2"]);
+        assert_eq!((listed(&app), offered(&app)), (vec!["own"], vec!["m2"]));
         let heading = app.sections[1].heading.as_ref().unwrap();
         assert_eq!(heading.name, "Studio");
 
         // At another address it can be another computer.
         app.machines.as_mut().unwrap()[0].url = "http://elsewhere".into();
+        assert_eq!(offered(&app), ["m1", "m2"]);
+        app.phone = false;
         app.set_machines();
-        assert_eq!(listed(&app), ["m1", "m2", "own"]);
+        assert_eq!(listed(&app), ["m1", "m2"], "a desktop goes through Mandor");
     }
 
     #[test]
-    fn what_is_written_stays_with_a_computer_however_it_is_called() {
+    fn what_is_written_waits_for_its_computer() {
         let mut app = phone();
         app.chats.drafts.entry(at("m1", "a")).or_default().text = TextEdit::new("unsent");
-        app.current = Some(at("m1", "b"));
         let pairs = found(&app, "m1");
         app.take_same(pairs);
-        app.computers.comparing = Some(false);
         assert_eq!(app.chats.drafts[&at("own", "a")].text.text, "unsent");
-        assert_eq!(app.current, Some(at("own", "b")));
         app.forget_computer("own");
         assert_eq!(app.chats.drafts[&at("m1", "a")].text.text, "unsent");
-        assert_eq!(app.current, Some(at("m1", "b")));
-        assert_eq!(listed(&app), ["m1", "m2"]);
+        assert_eq!(listed(&app), [""; 0]);
+        assert_eq!(offered(&app), ["m1", "m2"]);
     }
 
     #[test]
-    fn events_come_over_one_way_at_a_time() {
+    fn what_waits_for_a_computer_that_is_gone_goes_to_no_other() {
+        const OK: &str = "200 OK\r\nContent-Length: 4\r\n\r\nnull";
+        let (main, heard) = crate::api::tests::answering(&[OK; 12]);
+        let mut app = App::new(Some(Api::new(main, "t".into(), false)));
+        let nowhere = Api::new("http://127.0.0.1:9".into(), "t".into(), false);
+        app.pretend_computer("own", "studio-host", nowhere);
+        app.machines = Some(vec![machine("m1", "Studio")]);
+        let pairs = found(&app, "m1");
+        app.take_same(pairs);
+        app.current = Some(at("own", "a"));
+        app.chats.draft.text = TextEdit::new("unsent");
+        let ready = crate::conversation::Conversation::ready(crate::chat::ChatModel::new("", 0));
+        app.put_conversation(at("own", "a"), ready);
+        app.forget_computer("own");
+        for place in ["own", "m1"] {
+            let sent = futures::executor::block_on(app.link.api.as_ref().unwrap().invoke_on(
+                Some(&place.to_owned()),
+                "chat_send",
+                json!({}),
+            ));
+            assert!(sent.is_err(), "{place}");
+        }
+        let asked: Vec<_> = heard.try_iter().collect();
+        assert!(asked.iter().all(|a| !a.contains("chat_send")), "{asked:?}");
+        app.settle_split();
+        app.open(crate::demo::here("b"));
+        assert_eq!(app.chats.draft.text.text, "");
+        assert_eq!(app.chats.drafts[&at("m1", "a")].text.text, "unsent");
+    }
+
+    #[test]
+    fn an_address_that_means_the_computer_itself_is_not_filled_in() {
+        let mut app = phone();
+        for (url, filled) in [
+            ("http://localhost:7420", ""),
+            ("http://127.0.0.1:7421", ""),
+            (
+                "https://attic.example.ts.net",
+                "https://attic.example.ts.net",
+            ),
+        ] {
+            app.add_known(url);
+            assert_eq!(app.connecting.as_ref().unwrap().url.text, filled);
+        }
+    }
+
+    #[test]
+    fn a_phone_hears_a_computer_only_from_itself() {
         let mut app = phone();
         let pairs = found(&app, "m1");
         app.take_same(pairs);
-        app.computers.comparing = Some(false);
-        assert_eq!(app.relayed("m1").as_deref(), Some("own"));
+        let note = |app: &App| app.sections[1].heading.clone().unwrap().note;
         connected(&mut app, true);
-        assert_eq!(app.relayed("m1"), None);
-        assert_eq!(app.relayed("m2").as_deref(), Some("m2"));
-        assert_eq!(app.way_to(&app.computers.all[0]), Way::Directly);
-
+        assert_eq!(app.way_to(&app.computers.all[0]), Way::There);
         // One that is back already isn't lost.
         assert!(!app.lost("own", "late".into()));
         connected(&mut app, false);
-        assert_eq!(app.relayed("m1").as_deref(), Some("own"));
-        let link = json!({ "machine": "m1", "connected": true, "error": null });
-        app.on_event(None, "machine-link", &link);
-        let relayed = Way::Relayed("gone".into());
-        assert_eq!(app.way_to(&app.computers.all[0]), relayed);
-        app.link.api.as_ref().unwrap().pretend_up(false);
-        let none = Way::None("gone".into());
-        assert_eq!(app.way_to(&app.computers.all[0]), none);
+        assert_eq!(note(&app), "Offline");
+        for id in ["m1", "own"] {
+            let link = json!({ "machine": id, "connected": true, "error": null });
+            assert!(!app.on_event(None, "machine-link", &link));
+        }
+        assert_eq!(note(&app), "Offline");
+        let away = Way::Away("gone".into());
+        assert_eq!(app.way_to(&app.computers.all[0]), away);
     }
 
     #[test]
-    fn a_changed_route_reads_only_that_computers_chats_again() {
+    fn a_computer_that_is_back_reads_only_its_chats_again() {
         let mut app = phone();
-        let pairs = found(&app, "m1");
-        app.take_same(pairs);
-        app.computers.comparing = Some(false);
-        for at in [at("own", "a"), at("m2", "b")] {
+        for at in [at("own", "a"), at("other", "b")] {
             app.put_conversation(at.clone(), crate::conversation::Conversation::default());
             app.split.push(at);
         }
         app.current = Some(at("own", "a"));
         let reads = |app: &App, on: &str, id: &str| app.conversation_of(&at(on, id)).unwrap().reads;
-        let before = (reads(&app, "own", "a"), reads(&app, "m2", "b"));
+        let before = (reads(&app, "own", "a"), reads(&app, "other", "b"));
         connected(&mut app, true);
         assert!(reads(&app, "own", "a") > before.0);
-        assert_eq!(reads(&app, "m2", "b"), before.1);
-        let once = reads(&app, "own", "a");
-        connected(&mut app, false);
-        assert!(reads(&app, "own", "a") > once);
-        let again = reads(&app, "own", "a");
-        app.lost("own", "gone".into());
-        assert_eq!(reads(&app, "own", "a"), again, "tried again, still away");
+        assert_eq!(reads(&app, "other", "b"), before.1);
     }
 
     #[test]
@@ -731,13 +744,17 @@ mod tests {
         let pairs = found(&app, "m1");
         app.take_same(pairs);
         app.computers.comparing = Some(false);
-        assert!(app.talks_to("https://studio", &Whom::Another));
-        assert!(!app.talks_to("https://studio", &Whom::Known("own".into())));
-        for (url, stays) in [("https://studio", true), ("https://attic", false)] {
+        assert!(app.talks_to("https://own", &Whom::Another));
+        assert!(!app.talks_to("https://own", &Whom::Known("own".into())));
+        for (url, stays) in [("https://own", true), ("https://attic", false)] {
             app.change_computer("own");
             let access = Access::from_secret(url.into(), b"new").unwrap();
             app.take_computer(Whom::Known("own".into()), access, "studio-host".into());
-            assert_eq!(app.computers.all[0].kept.relay.is_some(), stays, "{url}");
+            assert_eq!(
+                app.computers.all[0].kept.listed_as.is_some(),
+                stays,
+                "{url}"
+            );
         }
         assert!(app.computers.all.len() == 1 && app.connecting.is_none());
         let access = Access::from_secret("https://b".into(), b"t").unwrap();

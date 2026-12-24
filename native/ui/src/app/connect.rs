@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{App, Msg, computers};
-use crate::api::{Api, Barred, Refused, ServiceToken};
+use crate::api::{Api, Barred, Refused, ServiceToken, Unreachable};
 
 /// What the credential store knows it by.
 const SERVICE: &str = "com.otezz.mandor-native";
@@ -105,7 +105,9 @@ impl Access {
     }
 
     pub(super) fn api(self) -> Api {
-        Api::new(self.url, self.token, false).with_service_token(self.service)
+        let api = Api::new(self.url, self.token, false).with_service_token(self.service);
+        api.keep_to_directs();
+        api
     }
 }
 
@@ -354,6 +356,10 @@ impl App {
         // It shows as dots, so nobody could correct it.
         if why.is::<Refused>() {
             page.token.clear();
+        }
+        if why.is::<Unreachable>() {
+            page.trouble =
+                "This phone can't reach that address. Is the computer on, and does the address work from the network the phone is on?".into();
         }
         if why.is::<Barred>() {
             if page.guarded {

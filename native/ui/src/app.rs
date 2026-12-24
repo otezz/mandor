@@ -532,13 +532,8 @@ impl App {
                 self.load(None);
                 self.load_store();
                 self.load_machines();
-                let direct = self.computers.up();
-                self.reconnect(|at| {
-                    at.place
-                        .machine
-                        .as_ref()
-                        .is_none_or(|m| !direct.contains(m))
-                });
+                let phone = self.phone;
+                self.reconnect(|at| at.place.machine.is_none() || !phone);
                 self.report_viewing();
                 self.load_approvals(None);
                 self.look_for_update();
@@ -651,12 +646,13 @@ impl App {
                 self.terminals_shown(machine.as_deref(), &ids);
                 false
             }
+            // A phone has connections of its own.
+            "machine-link" | "machine-event" if self.phone => false,
             "machines" if machine.is_none() => {
                 for s in p["show"].as_array().into_iter().flatten() {
-                    let from = s["machine"].as_str().and_then(|m| self.relayed(m));
-                    if let (Some(m), Some(id)) = (from, s["session"].as_str()) {
-                        self.streams_shown(Some(&m), &[id]);
-                        self.terminals_shown(Some(&m), &[id]);
+                    if let (Some(m), Some(id)) = (s["machine"].as_str(), s["session"].as_str()) {
+                        self.streams_shown(Some(m), &[id]);
+                        self.terminals_shown(Some(m), &[id]);
                     }
                 }
                 false
@@ -670,12 +666,12 @@ impl App {
                 false
             }
             "machine-link" if machine.is_none() => {
-                let from = p["machine"].as_str().and_then(|m| self.relayed(m));
                 let why = p["error"].as_str().map(str::to_owned);
-                from.is_some_and(|m| self.set_link(&m, p["connected"] == true, why))
+                let from = p["machine"].as_str();
+                from.is_some_and(|m| self.set_link(m, p["connected"] == true, why))
             }
             "machine-event" if machine.is_none() => {
-                let from = p["machine"].as_str().and_then(|m| self.relayed(m));
+                let from = p["machine"].as_str().map(str::to_owned);
                 let event = p["event"].as_str().filter(|e| *e != "shown");
                 let (Some(from), Some(event)) = (from, event) else {
                     return false;

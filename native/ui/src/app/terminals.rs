@@ -170,7 +170,9 @@ impl App {
         let claim = std::mem::take(&mut t.claim);
         let at = at.clone();
         self.link.work(async move |link, api| {
-            let (api, relay) = api.reach(at.place.machine.as_deref());
+            let Ok((api, relay)) = api.reach(at.place.machine.as_deref()) else {
+                return link.post(Msg::Terminal(at, TerminalMsg::Told));
+            };
             let tell =
                 async |rows: usize| {
                     match &relay {

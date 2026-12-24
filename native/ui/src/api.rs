@@ -45,13 +45,9 @@ struct Inner {
     /// It is one of the `directs` of another.
     direct: bool,
     /// The other computers there is a connection of their own to, by their id.
-    directs: std::sync::RwLock<HashMap<String, Direct>>,
-}
-
-struct Direct {
-    api: Api,
-    /// What this Mandor calls that computer, when it can pass things on to it.
-    relay: Option<String>,
+    directs: std::sync::RwLock<HashMap<String, Api>>,
+    /// Only those, as on a phone: nothing is passed on to the rest.
+    only_directs: AtomicBool,
 }
 
 /// The commands a read-only client may call: they never change the server's state.
@@ -114,11 +110,32 @@ pub struct ServiceToken {
     pub secret: String,
 }
 
+/// Nothing answers at this address.
+#[derive(Debug)]
+pub struct Unreachable(String);
+
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Can't reach Mandor at {}.", self.0)
+    }
+}
+
+impl std::error::Error for Unreachable {}
+
+/// Whether an address is this computer's own.
+pub fn is_local(base: &str) -> bool {
+    let host = base.split("://").last().unwrap_or_default();
+    ["127.0.0.1", "localhost", "[::1]"].iter().any(|h| {
+        host.strip_prefix(h)
+            .is_some_and(|r| r.is_empty() || r.starts_with([':', '/']))
+    })
+}
+
 /// In words for the user; the log has the rest.
 fn no_answer(base: &str, late: bool) -> anyhow::Error {
     match late {
         true => anyhow!("Mandor didn't answer in time. It may still have done this."),
-        false => anyhow!("Can't reach Mandor at {base}."),
+        false => Unreachable(base.to_owned()).into(),
     }
 }
 
@@ -170,6 +187,7 @@ impl Api {
                 up: AtomicBool::new(false),
                 direct: false,
                 directs: std::sync::RwLock::default(),
+                only_directs: AtomicBool::new(false),
             }),
         }
     }
@@ -193,36 +211,30 @@ impl Api {
         self
     }
 
+    /// Has this Mandor pass nothing on to other computers.
+    pub fn keep_to_directs(&self) {
+        self.inner.only_directs.store(true, Ordering::Relaxed);
+    }
+
     /// Reaches the computer `id` over `api` from now on, whenever that is connected.
     pub fn add_direct(&self, id: &str, mut api: Api) -> Api {
         if let Some(inner) = Arc::get_mut(&mut api.inner) {
             inner.direct = true;
             inner.client_id.clone_from(&self.inner.client_id);
         }
-        let direct = Direct {
-            api: api.clone(),
-            relay: None,
-        };
         let old = self
             .inner
             .directs
             .write()
             .unwrap()
-            .insert(id.to_owned(), direct);
-        old.into_iter().for_each(|old| old.api.close());
+            .insert(id.to_owned(), api.clone());
+        old.into_iter().for_each(|old| old.close());
         api
     }
 
     pub fn drop_direct(&self, id: &str) {
         let old = self.inner.directs.write().unwrap().remove(id);
-        old.into_iter().for_each(|old| old.api.close());
-    }
-
-    /// This Mandor can pass things on to the computer `id`, which it calls `relay`.
-    pub fn relay_direct(&self, id: &str, relay: Option<String>) {
-        if let Some(direct) = self.inner.directs.write().unwrap().get_mut(id) {
-            direct.relay = relay;
-        }
+        old.into_iter().for_each(|old| old.close());
     }
 
     #[cfg(test)]
@@ -234,22 +246,18 @@ impl Api {
         self.inner.up.load(Ordering::Relaxed)
     }
 
-    /// The Mandor to ask for something on `machine`, and what it calls that computer if it has
-    /// to pass it on. Each request goes one way only: it may have been done even if it fails.
-    pub fn reach(&self, machine: Option<&str>) -> (Api, Option<String>) {
+    /// The Mandor to ask for something on `machine`, and the machine's id if it has to pass it on.
+    pub fn reach(&self, machine: Option<&str>) -> Result<(Api, Option<String>)> {
         let Some(id) = machine else {
-            return (self.clone(), None);
+            return Ok((self.clone(), None));
         };
-        let directs = self.inner.directs.read().unwrap();
-        match directs.get(id) {
-            None => (self.clone(), Some(id.to_owned())),
-            Some(d) => match &d.relay {
-                Some(relay) if self.is_up() && !d.api.is_up() => {
-                    (self.clone(), Some(relay.clone()))
-                }
-                _ => (d.api.clone(), None),
-            },
+        if let Some(api) = self.inner.directs.read().unwrap().get(id) {
+            return Ok((api.clone(), None));
         }
+        if self.inner.only_directs.load(Ordering::Relaxed) {
+            return Err(anyhow!("This phone has no connection to that computer."));
+        }
+        Ok((self.clone(), Some(id.to_owned())))
     }
 
     pub fn service_token(&self) -> Option<&ServiceToken> {
@@ -305,7 +313,7 @@ impl Api {
     pub fn check(&self) {
         self.inner.nudge.notify_one();
         let directs = self.inner.directs.read().unwrap();
-        directs.values().for_each(|d| d.api.check());
+        directs.values().for_each(Api::check);
     }
 
     /// Ends the connection for good.
@@ -313,7 +321,7 @@ impl Api {
         self.inner.closed.store(true, Ordering::Relaxed);
         self.inner.nudge.notify_one();
         let directs = self.inner.directs.read().unwrap();
-        directs.values().for_each(|d| d.api.close());
+        directs.values().for_each(Api::close);
     }
 
     fn closed(&self) -> bool {
@@ -354,7 +362,7 @@ impl Api {
         command: &str,
         args: Value,
     ) -> Result<Value> {
-        let (api, relay) = self.reach(machine.map(String::as_str));
+        let (api, relay) = self.reach(machine.map(String::as_str))?;
         match relay {
             None => api.invoke(command, args).await,
             Some(m) => {
@@ -367,7 +375,7 @@ impl Api {
     /// Where a file of this device is for a session on `machine`: copied there first unless
     /// it is this computer. Blocking.
     pub async fn place_file(&self, machine: Option<&String>, file: &FileHandle) -> Result<String> {
-        let (api, machine) = self.reach(machine.map(String::as_str));
+        let (api, machine) = self.reach(machine.map(String::as_str))?;
         // What a phone's file picker gives has no path.
         let path = match file.path().filter(|_| api.is_here()) {
             Some(path) => path.to_string_lossy().into_owned(),
@@ -386,12 +394,7 @@ impl Api {
 
     /// Whether the Mandor runs on this computer.
     fn is_here(&self) -> bool {
-        let (base, _) = self.access();
-        let host = base.split("://").last().unwrap_or_default();
-        ["127.0.0.1", "localhost", "[::1]"].iter().any(|h| {
-            host.strip_prefix(h)
-                .is_some_and(|r| r.is_empty() || r.starts_with([':', '/']))
-        })
+        is_local(&self.access().0)
     }
 
     async fn upload(&self, file: &FileHandle) -> Result<String> {
@@ -419,7 +422,7 @@ impl Api {
     }
 
     /// Asks for these machines' events, and for those of these sessions on them, until the
-    /// socket closes. Of each machine only over the way it is reached now.
+    /// socket closes.
     pub fn watch_machines<'a>(
         &self,
         ids: &[String],
@@ -431,11 +434,11 @@ impl Api {
             let own = show.iter().filter(|(machine, _)| machine == id);
             let own = own.map(|(_, session)| *session);
             match self.reach(Some(id)) {
-                (_, Some(relay)) => {
+                Ok((_, Some(relay))) => {
                     relayed.extend(own.map(|s| json!({ "machine": relay, "session": s })));
                     watch.push(relay);
                 }
-                (api, None) if api.is_up() => api.show(own),
+                Ok((api, None)) if api.is_up() => api.show(own),
                 _ => {}
             }
         }
@@ -449,7 +452,9 @@ impl Api {
             return;
         }
         let mut input = json!({ "id": id, "data": data });
-        let (api, relay) = self.reach(machine);
+        let Ok((api, relay)) = self.reach(machine) else {
+            return;
+        };
         if let Some(machine) = relay {
             input["machine"] = json!(machine);
         }
@@ -570,34 +575,31 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_request_goes_one_way_only_and_a_token_only_to_its_own_computer() {
+    fn a_request_and_a_token_go_only_to_their_own_computer() {
         const OK: &str = "200 OK\r\nContent-Length: 0";
         let (main, passed_on) = answering(&[OK]);
         let (there, direct) = answering(&["500 Oops\r\nContent-Length: 0", OK]);
         let main = Api::new(main, "main-token".into(), false);
         let id = "own".to_owned();
         let api = main.add_direct(&id, Api::new(there, "own-token".into(), false));
-        main.relay_direct(&id, Some("m1".into()));
         let send = || block_on(main.invoke_on(Some(&id), "chat_send", json!({})));
 
         main.pretend_up(true);
-        api.pretend_up(true);
-        assert!(send().is_err());
-        let asked = direct.recv().unwrap();
-        assert!(asked.contains("/chat_send") && asked.contains("bearer own-token"));
-        assert!(passed_on.try_recv().is_err(), "it may have been done");
-
-        api.pretend_up(false);
+        for up in [true, false] {
+            api.pretend_up(up);
+            assert_eq!(send().is_err(), up);
+            let asked = direct.recv().unwrap();
+            assert!(asked.contains("/chat_send") && asked.contains("bearer own-token"));
+            assert!(passed_on.try_recv().is_err(), "nobody passes it on");
+        }
+        main.drop_direct(&id);
+        assert!(api.closed());
         send().unwrap();
         let asked = passed_on.recv().unwrap();
         assert!(asked.contains("/machine_invoke") && asked.contains("bearer main-token"));
-        assert!(asked.contains("\"m1\"") && !asked.contains("own-token"));
-
-        main.pretend_up(false);
-        send().unwrap();
-        assert!(direct.recv().unwrap().contains("/chat_send"));
-        main.drop_direct(&id);
-        assert!(api.closed() && main.reach(Some(&id)).1.is_some());
+        assert!(asked.contains("\"own\"") && !asked.contains("own-token"));
+        main.keep_to_directs();
+        assert!(send().is_err() && passed_on.try_recv().is_err());
     }
 
     #[test]

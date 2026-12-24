@@ -86,7 +86,7 @@ impl Api {
     /// Reconnects with a short backoff; `on_connect` runs after every (re)connect so the
     /// caller can reload state, since events are not replayed. `on_lost` runs whenever trying to
     /// connect fails, not when a connection that ends can be made again at once; for one of the
-    /// `directs` also then, as there may be another way meanwhile.
+    /// `directs` also then, as only it can tell what goes on there.
     pub fn start_events(
         &self,
         on_event: impl Fn(Event) + Send + 'static,

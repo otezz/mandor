@@ -226,7 +226,7 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
 
 /// The computers that the phone talks to without its Mandor.
 fn computers(app: &App, ui: &Ui) -> Vec<El> {
-    let about = "Computers added here stay in reach while this phone's Mandor is off.";
+    let about = "The phone connects to each by itself, so one can be off without the others.";
     let add = act(ui, "add-computer", "Add", App::add_computer);
     let mut rows = vec![setting_row(
         ui,
@@ -246,12 +246,19 @@ fn computers(app: &App, ui: &Ui) -> Vec<El> {
             }),
         ]);
         let way = match app.way_to(c) {
-            Way::Directly => "Connected directly".to_owned(),
-            Way::Relayed(why) => format!("Through this phone's Mandor. Directly: {why}"),
-            Way::None(why) => why,
+            Way::There => "Connected".to_owned(),
+            Way::Away(why) => why,
             Way::Trying => "Connecting".to_owned(),
         };
         setting_row(ui, c.name(), &format!("{}\n{way}", c.address()), buttons)
+    }));
+    rows.extend(app.not_added().map(|m| {
+        let url = m.url.clone();
+        let add = act(ui, &format!("add-{}", m.id), "Add", move |a| {
+            a.add_known(&url);
+        });
+        let about = format!("{}\nNot on this phone. Its Mandor knows it.", m.url);
+        setting_row(ui, &m.name, &about, setting_buttons([add]))
     }));
     rows
 }
@@ -938,7 +945,7 @@ pub fn confirm_dialog(app: &App, ui: &Ui, what: &Confirm) -> El {
             let c = app.computers.iter().find(|c| c.id() == id);
             (
                 format!("Remove {}?", c.map_or("this computer", |c| c.name())),
-                "Its address and token are removed from this phone. If this phone's Mandor knows it, its sessions stay in the list.".into(),
+                "Its address and token are removed from this phone, and its sessions from the list. They keep running there.".into(),
                 "Remove",
             )
         }
