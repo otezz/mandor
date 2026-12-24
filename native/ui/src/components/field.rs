@@ -1,11 +1,11 @@
 use rune::edit::TextEdit;
 use rune::{El, Tx, row, text, text_input};
 
-use super::button::icon_button;
+use super::button::{icon_button, mini_button};
 use super::icons::{CLOSE, DOWN, SEARCH, UP, icon};
 use crate::style::{Ui, radius, space};
 
-/// A one-line search box; Escape empties it.
+/// A one-line search box; Escape empties it, and so does the button at its end.
 pub fn search_field<S: 'static>(
     ui: &Ui,
     key: &'static str,
@@ -25,24 +25,35 @@ pub fn search_field<S: 'static>(
     if value.focused {
         around = around.fill(ui.c.raised);
     }
-    around.child(icon(&SEARCH, color)).child(
-        text_input(value, ui.body())
-            .key(key)
-            .single_line()
-            .grow(1.0)
-            .min_w(0.0)
-            .color(ui.c.text)
-            .placeholder(label, color)
-            .label(label)
-            .on_edit(field)
-            .on_input_key(move |s: &mut S, ev, _: &mut Tx| {
-                let clear = ev.key == rune::Key::Escape && !field(s).text.is_empty();
-                if clear {
-                    field(s).clear();
-                }
-                clear
-            }),
-    )
+    let clear = (!value.text.is_empty()).then(|| {
+        let button = if ui.narrow { icon_button } else { mini_button };
+        button(ui, &CLOSE, "Clear")
+            .key(format!("clear-{key}"))
+            .on_press(move |s: &mut S, tx: &mut Tx| {
+                field(s).clear();
+                tx.focus(key, false);
+            })
+    });
+    let input = text_input(value, ui.body())
+        .key(key)
+        .single_line()
+        .grow(1.0)
+        .min_w(0.0)
+        .color(ui.c.text)
+        .placeholder(label, color)
+        .label(label)
+        .on_edit(field)
+        .on_input_key(move |s: &mut S, ev, _: &mut Tx| {
+            let clear = ev.key == rune::Key::Escape && !field(s).text.is_empty();
+            if clear {
+                field(s).clear();
+            }
+            clear
+        });
+    around
+        .child(icon(&SEARCH, color))
+        .child(input)
+        .children(clear)
 }
 
 /// Writes another name in the place of a row. `done` with whether to take it.

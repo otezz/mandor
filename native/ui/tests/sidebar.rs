@@ -93,6 +93,23 @@ fn searching_filters_and_escape_clears() {
 }
 
 #[test]
+fn the_search_is_cleared_with_its_button_too() {
+    let mut rt = window(1240.0);
+    click(&mut rt, "search");
+    assert!(!has(&rt, "clear-search"), "nothing to clear");
+    let write = |rt: &mut Runtime<App>, c: &str| {
+        rt.key(Key::Text(c.into()).into());
+        rt.frame(0.02);
+    };
+    write(&mut rt, "x");
+    click(&mut rt, "clear-search");
+    assert_eq!(rt.state.query.text, "");
+    assert!(!has(&rt, "clear-search"));
+    write(&mut rt, "y");
+    assert_eq!(rt.state.query.text, "y", "one can go on typing");
+}
+
+#[test]
 fn the_sidebar_hides_and_comes_back() {
     let mut rt = window(1240.0);
     click(&mut rt, "toggle-sidebar");
