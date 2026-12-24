@@ -457,7 +457,10 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                     unwrapped: vec![],
                     flip: Some(std::rc::Rc::new(|_, _| {})),
                 },
-                app.links(),
+                Links {
+                    over: Some("https://example.com".into()),
+                    enter: |_, _| {},
+                },
             ),
         ))
         .child(one(
