@@ -192,6 +192,7 @@ impl App {
         let Some(at) = self.current.clone() else {
             return;
         };
+        let number = self.begin_adding(&at);
         let (link, api) = (self.link.clone(), self.link.api.clone());
         crate::task::run(async move || {
             let mut added = Added::default();
@@ -239,22 +240,213 @@ impl App {
                         .push(format!("Can't add {}: {e:#}", file.name())),
                 }
             }
-            link.post(Msg::Added(at, added));
+            link.post(Msg::Added(number, added));
         });
     }
 
-    pub(super) fn added(&mut self, at: SessionRef, added: Added) {
+    fn begin_adding(&mut self, at: &SessionRef) -> u64 {
+        self.chats.adds += 1;
+        self.chats.adding.push((self.chats.adds, at.clone()));
+        self.chats.adds
+    }
+
+    pub(super) fn added(&mut self, number: u64, added: Added) {
+        let adding = &mut self.chats.adding;
+        let Some(i) = adding.iter().position(|(n, _)| *n == number) else {
+            return;
+        };
+        let (_, at) = adding.remove(i);
         self.say_failed(&at, &added.failed);
         let pictures = self.pictures.clone();
-        let draft = self.draft_for(at);
+        let draft = self.draft_for(at.clone());
         draft.images.extend(added.images);
         draft.files.extend(added.files);
         draft.decode(pictures.as_deref());
+        self.send_waiting(&at, !added.failed.is_empty());
     }
 
     pub fn remove_file(&mut self, i: usize) {
         if i < self.chats.draft.files.len() {
             self.chats.draft.files.remove(i);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::Receiver;
+    use std::time::{Duration, Instant};
+
+    use rune::{Env, Runtime, TextEdit};
+    use serde_json::json;
+
+    use super::*;
+    use crate::api::{Api, tests::answering};
+    use crate::conversation::Draft;
+    use crate::demo;
+
+    const OK: &str = "200 OK\r\nContent-Length: 4\r\n\r\nnull";
+
+    /// A window with `text` in the box of an idle session, and what its Mandor hears.
+    fn window(text: &str) -> (Runtime<App>, SessionRef, Receiver<String>) {
+        let (base, heard) = answering(&[OK; 12]);
+        let mut app = demo::app();
+        app.link.api = Some(Api::new(base, "t".into(), false));
+        let at = demo::here("stream");
+        app.open(at.clone());
+        app.chats.open.get_mut(&at).unwrap().model.busy = false;
+        app.chats.draft.text = TextEdit::new(text);
+        let mut rt = Runtime::new(
+            app,
+            crate::views::root,
+            (1240.0, 1500.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(0.02);
+        (rt, at, heard)
+    }
+
+    fn press_send(rt: &mut Runtime<App>) {
+        rt.invalidate();
+        rt.frame(0.02);
+        rt.click("send");
+        rt.frame(0.02);
+    }
+
+    fn file(path: &str) -> Added {
+        Added {
+            files: vec![path.into()],
+            ..Added::default()
+        }
+    }
+
+    /// The next thing sent to a chat within this time.
+    fn to_chat(heard: &Receiver<String>, wait: u64) -> Option<String> {
+        let until = Instant::now() + Duration::from_millis(wait);
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            let asked = heard.recv_timeout(left).ok()?;
+            if asked.starts_with("post /api/invoke/chat_") {
+                return Some(asked);
+            }
+        }
+    }
+
+    fn sent(heard: &Receiver<String>) -> String {
+        to_chat(heard, 5000).expect("something was sent")
+    }
+
+    fn nothing_sent(heard: &Receiver<String>) -> bool {
+        to_chat(heard, 200).is_none()
+    }
+
+    #[test]
+    fn a_message_waits_for_everything_that_is_added_to_it() {
+        let (mut rt, at, heard) = window("look");
+        let first = rt.state.begin_adding(&at);
+        let second = rt.state.begin_adding(&at);
+        press_send(&mut rt);
+        assert!(rt.find("waits").is_some() && rt.find("send").is_none());
+        assert_eq!(rt.state.chats.draft.text.text, "look");
+        rt.state.added(second, file("/b"));
+        assert!(rt.state.waits_to_send(&at));
+        assert!(nothing_sent(&heard));
+        rt.state.added(first, file("/a"));
+        let sent = sent(&heard);
+        assert!(sent.starts_with("post /api/invoke/chat_send"), "{sent}");
+        assert!(sent.contains("look") && sent.contains("/a") && sent.contains("/b"));
+        assert!(rt.state.chats.draft.is_empty());
+        assert!(nothing_sent(&heard), "only once");
+    }
+
+    #[test]
+    fn a_message_stays_when_adding_to_it_fails() {
+        let (mut rt, at, heard) = window("look");
+        let first = rt.state.begin_adding(&at);
+        let second = rt.state.begin_adding(&at);
+        press_send(&mut rt);
+        let failed = vec!["Can't add a: gone".to_owned()];
+        rt.state.added(
+            first,
+            Added {
+                failed,
+                ..Added::default()
+            },
+        );
+        assert!(!rt.state.waits_to_send(&at));
+        rt.state.added(second, file("/b"));
+        assert!(nothing_sent(&heard));
+        let draft = &rt.state.chats.draft;
+        assert_eq!((draft.text.text.as_str(), draft.files.len()), ("look", 1));
+        let told = &rt.state.chats.open[&at].model.entries;
+        let told = format!(
+            "{:?}",
+            told.iter()
+                .rev()
+                .take(2)
+                .map(|e| &e.kind)
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            told.contains("Can't add a: gone") && told.contains("wasn't sent"),
+            "{told}"
+        );
+    }
+
+    #[test]
+    fn a_message_waits_in_the_session_it_was_written_in() {
+        let (mut rt, at, heard) = window("look");
+        let number = rt.state.begin_adding(&at);
+        press_send(&mut rt);
+        rt.state.open(demo::here("config"));
+        rt.state.chats.draft.text = TextEdit::new("other");
+        rt.state.reconnect_chats(&|_| true);
+        rt.state.added(number, file("/a"));
+        let sent = sent(&heard);
+        assert!(
+            sent.contains(r#""id":"stream""#) && sent.contains("look"),
+            "{sent}"
+        );
+        assert_eq!(rt.state.chats.draft.text.text, "other");
+        assert!(rt.state.chats.draft_of(&at).is_none_or(Draft::is_empty));
+    }
+
+    #[test]
+    fn a_message_changed_while_it_waits_is_not_sent_by_itself() {
+        let (mut rt, at, heard) = window("look");
+        let number = rt.state.begin_adding(&at);
+        press_send(&mut rt);
+        rt.state.chats.draft.text = TextEdit::new("look at");
+        rt.invalidate();
+        rt.frame(0.02);
+        assert!(rt.find("send").is_some() && rt.find("waits").is_none());
+        rt.state.added(number, file("/a"));
+        assert!(nothing_sent(&heard));
+        assert_eq!(rt.state.chats.draft.files, ["/a"]);
+    }
+
+    #[test]
+    fn a_waiting_message_answers_only_what_was_asked_when_send_was_pressed() {
+        let ask = json!({"seq": 900, "type": "control_request", "request_id": "late", "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}});
+        let (mut rt, at, heard) = window("look");
+        let number = rt.state.begin_adding(&at);
+        press_send(&mut rt);
+        let c = rt.state.chats.open.get_mut(&at).unwrap();
+        c.receive(std::slice::from_ref(&ask), 0);
+        assert_eq!(c.model.asks.len(), 1);
+        rt.state.added(number, file("/a"));
+        assert!(sent(&heard).starts_with("post /api/invoke/chat_send"));
+
+        let (mut rt, at, heard) = window("no, look");
+        let c = rt.state.chats.open.get_mut(&at).unwrap();
+        c.receive(&[ask], 0);
+        let number = rt.state.begin_adding(&at);
+        press_send(&mut rt);
+        rt.state.chats.open.get_mut(&at).unwrap().model.asks.clear();
+        rt.state.added(number, file("/a"));
+        assert!(nothing_sent(&heard));
+        assert_eq!(rt.state.chats.draft.text.text, "no, look");
     }
 }

@@ -442,6 +442,8 @@ impl App {
         keys(&mut self.terminals.open, &call);
         keys(&mut self.own_names, &call);
         let on_the_way = self.chats.on_the_way.iter_mut().map(|(at, ..)| at);
+        let adding = self.chats.adding.iter_mut().map(|(_, at)| at);
+        let waiting = self.chats.waiting.iter_mut().map(|w| &mut w.at);
         self.current
             .iter_mut()
             .chain(&mut self.current_before)
@@ -449,6 +451,8 @@ impl App {
             .chain(&mut self.split_before)
             .chain(&mut self.chats.recent)
             .chain(on_the_way)
+            .chain(adding)
+            .chain(waiting)
             .for_each(call);
     }
 

@@ -79,7 +79,7 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
         }
         false => field,
     };
-    let foot = foot(app, ui, c, draft, what, current);
+    let foot = foot(app, ui, c, at, draft, what, current);
     let inside = inside.child(field).child(foot);
     let mut dock = dock(ui).child(inside);
     if !c.at_bottom && !c.is_empty() {
@@ -156,7 +156,15 @@ fn key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-fn foot(app: &App, ui: &Ui, c: &Conversation, draft: &Draft, what: BoxFor, current: bool) -> El {
+fn foot(
+    app: &App,
+    ui: &Ui,
+    c: &Conversation,
+    at: &SessionRef,
+    draft: &Draft,
+    what: BoxFor,
+    current: bool,
+) -> El {
     let info = &c.model.info;
     let mut foot = box_foot(ui);
     if what == BoxFor::Shell {
@@ -182,13 +190,16 @@ fn foot(app: &App, ui: &Ui, c: &Conversation, draft: &Draft, what: BoxFor, curre
         }
     }
     let no_command = what == BoxFor::Shell && draft.shell_command() == Some("");
-    let empty = draft.is_empty() || no_command;
+    let empty = (draft.is_empty() && !app.is_adding(at)) || no_command;
     let stop = c.model.busy.then(|| {
         send_button(ui, true, true)
             .key("stop")
             .on_press(|a: &mut App| a.stop())
     });
     let send = (!empty || !c.model.busy).then(|| {
+        if app.waits_to_send(at) {
+            return waiting_button(ui).key("waits");
+        }
         let send = send_button(ui, false, !empty).key("send");
         match empty {
             true => send,

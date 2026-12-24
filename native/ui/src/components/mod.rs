@@ -30,7 +30,8 @@ pub use composer::{
     jump_button, line_fact, link_button, menu, menu_at, menu_danger, menu_divider, menu_item,
     menu_item_with, menu_off, menu_part, message_box, message_field, path_line, path_text, picker,
     picker_row, picker_with, question_list, question_part, remove_button, resting_field,
-    send_button, shell_mark, spacer, suggestion, suggestion_list, take_button, wide_menu,
+    send_button, shell_mark, spacer, suggestion, suggestion_list, take_button, waiting_button,
+    wide_menu,
 };
 pub use dialog::{
     address_field, asking_dialog, check_row, dialog, dialog_list, dialog_text, end_buttons,

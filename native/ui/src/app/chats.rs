@@ -9,6 +9,7 @@ use rune::edit::TextEdit;
 use serde_json::{Value, json};
 
 use super::compose::Suggest;
+use super::mcp::is_own_command;
 use super::{App, Link, Msg, transcript_key};
 use crate::api::Api;
 use crate::chat::text::shell_words;
@@ -32,6 +33,10 @@ pub struct Chats {
     pub(super) drafts: HashMap<SessionRef, Draft>,
     /// What is being sent, by the number it shows under, until it is known to have arrived.
     pub(super) on_the_way: Vec<(SessionRef, u64, Draft)>,
+    /// What is still being made ready to add, by number, and the session it is for.
+    pub(super) adding: Vec<(u64, SessionRef)>,
+    pub(super) adds: u64,
+    pub(super) waiting: Vec<Waiting>,
     /// A queued message being taken back to edit, with its pictures.
     editing: Option<(String, Vec<Attachment>)>,
     /// How far back in the sent messages the box is.
@@ -43,7 +48,25 @@ pub struct Chats {
     pub(super) sent_whole: HashMap<Arc<str>, Arc<str>>,
 }
 
+/// A message to send once everything is added to it.
+pub(super) struct Waiting {
+    pub at: SessionRef,
+    /// What was written when send was pressed: something else isn't sent by itself.
+    text: String,
+    /// The request it answers.
+    ask: Option<String>,
+}
+
 impl Chats {
+    fn is_adding(&self, at: &SessionRef) -> bool {
+        self.adding.iter().any(|(_, a)| a == at)
+    }
+
+    /// Has something under way that needs its conversation.
+    fn is_needed(&self, at: &SessionRef) -> bool {
+        self.waiting.iter().any(|w| w.at == *at)
+    }
+
     pub(super) fn looked_at(&mut self, at: &SessionRef) {
         self.recent.retain(|r| r != at);
         self.recent.insert(0, at.clone());
@@ -261,11 +284,12 @@ impl App {
         for (at, ..) in &panes {
             self.chats.looked_at(at);
         }
-        for old in self
-            .chats
-            .recent
-            .split_off(KEPT.min(self.chats.recent.len()))
-        {
+        let kept = KEPT.min(self.chats.recent.len());
+        for old in self.chats.recent.split_off(kept) {
+            if self.chats.is_needed(&old) {
+                self.chats.recent.push(old);
+                continue;
+            }
             self.chats.open.remove(&old);
             self.terminals.open.remove(&old);
         }
@@ -303,7 +327,8 @@ impl App {
     /// The socket to where these are is new: nothing was sent since the last one closed.
     pub(super) fn reconnect_chats(&mut self, there: &impl Fn(&SessionRef) -> bool) {
         let panes = self.panes().to_vec();
-        let stays = |at: &SessionRef| panes.contains(at) || !there(at);
+        let needed: Vec<_> = self.chats.waiting.iter().map(|w| w.at.clone()).collect();
+        let stays = |at: &SessionRef| panes.contains(at) || needed.contains(at) || !there(at);
         self.chats.recent.retain(stays);
         self.chats.open.retain(|at, _| stays(at));
         for (_, c) in self.chats.open.iter_mut().filter(|(at, _)| there(at)) {
@@ -578,46 +603,128 @@ impl App {
     }
 
     /// Sends what is in the box: a message, a shell command (`!ls`), or what to do instead of
-    /// the thing claude asks to do.
+    /// the thing claude asks to do. While something is still being added, it waits for that.
     pub fn send(&mut self, tx: &mut Tx) {
-        self.send_draft(tx);
-        self.keep_drafts();
-    }
-
-    fn send_draft(&mut self, tx: &mut Tx) {
         let Some(at) = self.current.clone() else {
             return;
         };
-        if self.chats.draft.is_empty() || !self.link.can_write() {
+        let ask = self.first_ask(&at);
+        if self.chats.is_adding(&at) && !is_own_command(&self.chats.draft.text.text) {
+            let nothing = ask.is_none() && self.chats.draft.shell_command() == Some("");
+            if !nothing && self.link.can_write() && self.chats.open.contains_key(&at) {
+                let text = self.chats.draft.text.text.clone();
+                self.chats.waiting.retain(|w| w.at != at);
+                self.chats.waiting.push(Waiting { at, text, ask });
+            }
             return;
         }
-        let Some(c) = self.chats.open.get_mut(&at) else {
+        if self.send_draft(&at, ask) {
+            tx.scroll_to_bottom(transcript_key(&at));
+        }
+        self.keep_drafts();
+    }
+
+    /// Whether the message goes by itself once everything is added to it.
+    pub fn waits_to_send(&self, at: &SessionRef) -> bool {
+        let current = self.current.as_ref() == Some(at);
+        let draft = match current {
+            true => Some(&self.chats.draft),
+            false => self.chats.draft_of(at),
+        };
+        let written = draft.map_or("", |d| d.text.text.as_str());
+        let waits = |w: &Waiting| w.at == *at && w.text == written;
+        self.chats.waiting.iter().any(waits)
+    }
+
+    /// Whether something is on its way into the message.
+    pub fn is_adding(&self, at: &SessionRef) -> bool {
+        self.chats.is_adding(at)
+    }
+
+    /// Something was added, or `failed` to be: sends the message that waited for the last of it.
+    pub(super) fn send_waiting(&mut self, at: &SessionRef, failed: bool) {
+        if !failed && self.chats.is_adding(at) {
+            return;
+        }
+        let waits = self.waits_to_send(at);
+        let Some(i) = self.chats.waiting.iter().position(|w| w.at == *at) else {
             return;
         };
-        let text = self.chats.draft.message();
-        if !c.model.asks.is_empty() && self.chats.draft.images.is_empty() {
-            self.put_draft(Draft::default());
-            return self.answer_instead(text);
-        }
-        let command = self.chats.draft.shell_command().map(str::to_owned);
-        if command.as_deref() == Some("") {
+        let ask = self.chats.waiting.remove(i).ask;
+        if !waits {
             return;
+        }
+        let why = if failed {
+            "The message wasn't sent, because not everything could be added to it."
+        } else if !self.link.can_write() || !self.chats.open.contains_key(at) {
+            "The message wasn't sent, because its session can't be reached."
+        } else if ask.is_some() && ask != self.first_ask(at) && self.no_pictures(at) {
+            "The answer wasn't sent, because Claude no longer waits for it."
+        } else {
+            self.send_draft(at, ask);
+            return self.keep_drafts();
+        };
+        self.say_failed(at, &[why.to_owned()]);
+        if !self.on_screen(at) {
+            self.say_trouble(why.to_owned());
+        }
+    }
+
+    fn no_pictures(&mut self, at: &SessionRef) -> bool {
+        self.draft_for(at.clone()).images.is_empty()
+    }
+
+    fn first_ask(&self, at: &SessionRef) -> Option<String> {
+        let c = self.chats.open.get(at)?;
+        c.model.asks.first().map(|a| a.id.clone())
+    }
+
+    /// Takes what is written for a session, to send it.
+    fn take_draft(&mut self, at: &SessionRef) -> Draft {
+        match self.current.as_ref() == Some(at) {
+            true => self.put_draft(Draft::default()),
+            false => self.chats.drafts.remove(at).unwrap_or_default(),
+        }
+    }
+
+    /// Sends what is written for a session, as the answer to `ask` if there is one. Whether it
+    /// shows as a message now.
+    fn send_draft(&mut self, at: &SessionRef, ask: Option<String>) -> bool {
+        let writable = self.link.can_write();
+        let draft = self.draft_for(at.clone());
+        if draft.is_empty() || !writable {
+            return false;
+        }
+        let text = draft.message();
+        let command = draft.shell_command().map(str::to_owned);
+        let pictures = !draft.images.is_empty();
+        if !self.chats.open.contains_key(at) {
+            return false;
+        }
+        if ask.is_some() && !pictures {
+            self.take_draft(at);
+            self.answer_instead(at, text);
+            return false;
+        }
+        if command.as_deref() == Some("") {
+            return false;
         }
         if self.own_command(&text) {
-            self.put_draft(Draft::default());
-            return;
+            self.take_draft(at);
+            return false;
         }
-        let Some(c) = self.chats.open.get_mut(&at) else {
-            return;
+        let Some(c) = self.chats.open.get_mut(at) else {
+            return false;
         };
         if text == "/clear" || text.starts_with("/clear ") {
-            return c.model.say(
+            c.model.say(
                 "/clear isn't supported in chat sessions yet. Start a new session instead.",
                 false,
             );
+            return false;
         }
         let running = c.running;
-        let draft = self.put_draft(Draft::default());
+        let draft = self.take_draft(at);
         for i in &draft.images {
             self.chats
                 .sent_whole
@@ -627,14 +734,14 @@ impl App {
         let thumbs = draft.images.iter().map(|i| Some(i.thumb.to_string()));
         let shown = command.as_deref().map_or_else(|| text.clone(), shell_words);
         let Some(sending) = self
-            .conversation_of_mut(&at)
+            .conversation_of_mut(at)
             .map(|c| c.show_sending(shown, thumbs.collect()))
         else {
-            return;
+            return false;
         };
         let on_the_way = (at.clone(), sending, draft.clone());
         self.chats.on_the_way.push(on_the_way);
-        tx.scroll_to_bottom(transcript_key(&at));
+        let at = at.clone();
         self.link.work(async move |link, api| {
             let machine = at.place.machine.as_ref();
             let sent = async || -> Result<()> {
@@ -659,6 +766,7 @@ impl App {
             };
             link.chat(&at, told);
         });
+        true
     }
 
     pub fn stop(&mut self) {
@@ -697,12 +805,15 @@ impl App {
     }
 
     fn respond(&mut self, response: Value) {
-        let Some(at) = self.current.clone() else {
-            return;
-        };
+        if let Some(at) = self.current.clone() {
+            self.respond_in(&at, response);
+        }
+    }
+
+    fn respond_in(&mut self, at: &SessionRef, response: Value) {
         let readonly = self.link.api.as_ref().is_some_and(Api::readonly);
         let Some(ask) = self
-            .conversation_mut()
+            .conversation_of_mut(at)
             .and_then(|c| c.model.asks.first_mut())
             .filter(|a| !a.answering)
         else {
@@ -710,7 +821,7 @@ impl App {
         };
         ask.answering = !readonly;
         let args = json!({ "requestId": ask.id, "response": response });
-        self.link.on_chat(&at, "chat_permission", args);
+        self.link.on_chat(at, "chat_permission", args);
     }
 
     pub fn reply(&mut self, with: Reply) {
@@ -737,16 +848,23 @@ impl App {
         }
     }
 
-    fn answer_instead(&mut self, text: String) {
-        let ask = self.conversation().and_then(|c| c.model.asks.first());
-        match ask.map(|a| &a.kind) {
-            Some(AskKind::Questions(_)) => {
-                if let Some(c) = self.conversation_mut() {
-                    c.write_answer(text);
-                }
-                self.send_only_answer();
+    fn answer_instead(&mut self, at: &SessionRef, text: String) {
+        let Some(c) = self.conversation_of_mut(at) else {
+            return;
+        };
+        let Some(ask) = c.model.asks.first() else {
+            return;
+        };
+        let response = match &ask.kind {
+            AskKind::Questions(all) => {
+                let only = all.len() == 1;
+                c.write_answer(text);
+                only.then(|| c.answered()).flatten()
             }
-            _ => self.reply(Reply::Instead(text)),
+            _ => Some(reply(ask, Reply::Instead(text))),
+        };
+        if let Some(response) = response {
+            self.respond_in(at, response);
         }
     }
 

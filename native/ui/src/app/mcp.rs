@@ -31,6 +31,11 @@ pub enum Act {
     Address,
 }
 
+/// Whether the window answers this command itself.
+pub(super) fn is_own_command(text: &str) -> bool {
+    matches!(text.split_whitespace().next(), Some("/mcp" | "/usage"))
+}
+
 impl App {
     /// Such a command is written in full, so Enter runs it instead of completing it.
     pub fn typed_own_command(&self) -> bool {

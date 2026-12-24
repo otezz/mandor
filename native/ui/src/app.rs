@@ -114,7 +114,6 @@ pub enum Msg {
     Machines(Result<Value>),
     Store(Result<Value>),
     Settings(SettingsMsg),
-    /// Still waiting for an answer.
     /// What waits at a computer, and what was known to when it was asked.
     Approvals(Option<String>, Vec<Approval>, Vec<Value>),
     /// Whether a newer Mandor is installed than the one running.
@@ -129,8 +128,8 @@ pub enum Msg {
     AskClose(SessionRef, Option<Worktree>),
     /// A folder looked into.
     Folder(PickFor, Result<Folder>),
-    /// Pictures and files for a message.
-    Added(SessionRef, Added),
+    /// Pictures and files for a message, by the number they were asked for with.
+    Added(u64, Added),
     /// For the dialog that starts a session, by its visit.
     Start(u64, StartMsg),
 }
@@ -603,8 +602,8 @@ impl App {
                 self.settings_msg(SettingsMsg::Added)
             }
             Msg::Settings(msg) => self.settings_msg(msg),
-            Msg::Added(at, added) => {
-                self.added(at, added);
+            Msg::Added(number, added) => {
+                self.added(number, added);
                 true
             }
             Msg::Start(visit, msg) => self.start_msg(visit, msg),

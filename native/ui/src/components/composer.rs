@@ -2,7 +2,7 @@ use rune::edit::TextEdit;
 use rune::{Align, Color, El, Icon, Side, Tx, auto_grow, col, el, row, text, text_input};
 
 use super::icons::{
-    CHECK, CHEVRON_DOWN, CLOSE, DOWN, FILE, FOLDER, STOP, TERMINAL, UP, icon, small_icon,
+    CHECK, CHEVRON_DOWN, CLOSE, DOWN, FILE, FOLDER, HOURGLASS, STOP, TERMINAL, UP, icon, small_icon,
 };
 use super::layout::hairline;
 use crate::style::{COLUMN_W, Ui, radius, space};
@@ -228,6 +228,21 @@ pub fn send_button(ui: &Ui, stop: bool, enabled: bool) -> El {
     } else {
         button.fill(ui.c.control).child(icon(i, ui.c.faint))
     }
+}
+
+/// In place of the send button: the message goes by itself once everything is added to it.
+pub fn waiting_button(ui: &Ui) -> El {
+    let side = ui.pick(32.0, 36.0);
+    let label = "Sends once everything is added";
+    row()
+        .size(side, side)
+        .center()
+        .radius(9.0)
+        .role("status")
+        .label(label)
+        .help(label)
+        .fill(ui.c.control)
+        .child(icon(&HOURGLASS, ui.c.text))
 }
 
 /// A button with a word on it; the `main` one is what most people want.

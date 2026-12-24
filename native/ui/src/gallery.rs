@@ -571,7 +571,12 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
             "A shell command",
             message_box(ui, "box-shell", true, BoxFor::Shell)
                 .child(resting_field(ui, "", "!git status"))
-                .child(box_foot(ui).child(shell_mark(ui)).child(spacer())),
+                .child(
+                    box_foot(ui)
+                        .child(shell_mark(ui))
+                        .child(spacer())
+                        .child(waiting_button(ui)),
+                ),
         ))
         .child(one("Jump to the latest, and files held over", {
             let floating = dock(ui).child(above_box(ui, jump_button(ui)));
