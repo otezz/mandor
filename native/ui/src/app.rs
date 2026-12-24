@@ -115,7 +115,8 @@ pub enum Msg {
     Store(Result<Value>),
     Settings(SettingsMsg),
     /// Still waiting for an answer.
-    Approvals(Option<String>, Value),
+    /// What waits at a computer, and what was known to when it was asked.
+    Approvals(Option<String>, Vec<Approval>, Vec<Value>),
     /// Whether a newer Mandor is installed than the one running.
     Update(bool),
     Chat(SessionRef, ChatMsg),
@@ -260,6 +261,9 @@ pub struct App {
     pub viewing: Option<String>,
     /// The oldest is on screen.
     pub approvals: Vec<Approval>,
+    approvals_heard: u64,
+    /// The request on screen, by its number, and since when.
+    approval_since: Option<(u64, f64)>,
     /// A newer Mandor is installed than the one running.
     pub update: bool,
     /// The user is in this window.
@@ -359,6 +363,8 @@ impl App {
             find: None,
             viewing: None,
             approvals: Vec::new(),
+            approvals_heard: 0,
+            approval_since: None,
             update: false,
             focused: true,
             zoom: 1.0,
@@ -586,7 +592,7 @@ impl App {
             }
             Msg::AskClose(at, worktree) => self.answer_close(at, worktree),
             Msg::Folder(what, folder) => self.folder_msg(what, folder),
-            Msg::Approvals(from, list) => self.add_approvals(from, &list),
+            Msg::Approvals(from, known, found) => self.take_approvals(from, &known, found),
             Msg::Update(there) => {
                 let changed = there != self.update;
                 self.update = there;
@@ -657,7 +663,7 @@ impl App {
                 false
             }
             "approval-request" if machine.is_none() || self.phone => {
-                self.add_approvals(machine, &json!([p]))
+                self.add_approval(machine, p.clone())
             }
             "approval-closed" => self.drop_approval(machine.as_deref(), p["id"].as_u64()),
             "machines-changed" if machine.is_none() => {

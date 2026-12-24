@@ -1,7 +1,7 @@
 //! Every component in every state, in a few pictures: `mandor-native --scene gallery` for the
 //! sidebar's, `gallery-chat` for the conversation's.
 
-use rune::{Cx, El, col, row, text};
+use rune::{Cx, El, Tx, col, row, text};
 
 use crate::app::App;
 use crate::chat::diff::diff;
@@ -793,7 +793,7 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         "Close a session?",
         [dialog_text(ui, "Another session wants to close it.")],
         [button(ui, "Close it", false), button(ui, "Keep it", true)],
-        |_: &mut App| {},
+        |_: &mut App, _: &mut Tx| {},
     ));
     let open = dialog(
         ui,

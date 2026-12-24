@@ -32,7 +32,10 @@ fn approval(app: &App, ui: &Ui, a: &Approval) -> El {
     let rows = a.items.iter().map(|item| dialog_text(ui, item));
     let text = dialog_text(ui, &a.text);
     let content = there.into_iter().chain([text]).chain(rows);
-    let answer = |approved: bool| move |app: &mut App| app.answer_approval(approved);
+    let number = a.number;
+    let answer = |approved: bool| {
+        move |a: &mut App, tx: &mut Tx| a.answer_approval(number, approved, tx.clock())
+    };
     let buttons = [
         button(ui, &a.ok_label, false)
             .key("approval-ok")
@@ -44,6 +47,9 @@ fn approval(app: &App, ui: &Ui, a: &Approval) -> El {
             .on_press(answer(false)),
     ];
     asking_dialog(ui, &a.title, content, buttons, answer(false))
+        // A press that began on one request doesn't end on the next.
+        .key(format!("approval-{number}"))
+        .on_layout_tx(move |a: &mut App, _, tx: &mut Tx| a.approval_shown(number, tx.clock()))
 }
 
 /// An item that closes the menu, then does something.

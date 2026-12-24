@@ -34,8 +34,48 @@ fn an_approval_is_over_everything_and_answered_once() {
     assert!(rt.state.settings.is_none(), "it waits");
     rt.click("approval-deny");
     rt.frame(0.02);
+    assert_eq!(rt.state.approvals.len(), 1, "too soon to have read it");
+    rt.frame(0.6);
+    rt.click("approval-deny");
+    rt.frame(0.02);
     assert!(rt.state.approvals.is_empty());
     assert!(rt.find("dialog-cancel").is_some(), "the dialog under it");
+}
+
+#[test]
+fn a_press_right_after_another_request_came_up_answers_nothing() {
+    let mut app = demo::approval();
+    let mut second = app.approvals[0].clone();
+    (second.number, second.id) = (2, 2);
+    app.approvals.push(second);
+    let mut rt = window(app);
+    rt.frame(0.6);
+    let (x, y) = rt.find("approval-ok").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(0.02);
+    rt.state.approvals.remove(0);
+    rt.invalidate();
+    rt.frame(0.02);
+    rt.frame(0.6);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert_eq!(rt.state.approvals.len(), 1, "it was pressed for the first");
+
+    let mut third = rt.state.approvals[0].clone();
+    (third.number, third.id) = (3, 3);
+    rt.state.approvals = vec![third];
+    rt.invalidate();
+    rt.frame(0.02);
+    rt.frame(0.02);
+    rt.frame(0.3);
+    rt.click("approval-ok");
+    rt.frame(0.02);
+    assert_eq!(rt.state.approvals.len(), 1, "too soon");
+    rt.frame(0.3);
+    rt.click("approval-ok");
+    rt.frame(0.02);
+    assert!(rt.state.approvals.is_empty());
 }
 
 #[test]
@@ -109,6 +149,7 @@ fn enter_on_an_approval_denies_it_and_gives_the_keyboard_back() {
     rt.frame(0.02);
     rt.frame(0.02);
     assert_eq!(focused(&rt).as_deref(), Some("approval-deny"));
+    rt.frame(0.6);
     press(&mut rt, Key::Enter, Mods::NONE);
     assert!(rt.state.approvals.is_empty());
     assert_eq!(focused(&rt), before);

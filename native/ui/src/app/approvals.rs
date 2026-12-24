@@ -12,6 +12,9 @@ pub struct Approval {
     /// The computer that asks, if not the one this window is of. Each counts its own ids.
     #[serde(skip)]
     pub machine: Option<String>,
+    /// Which of all that this window ever heard of.
+    #[serde(skip)]
+    pub number: u64,
     pub id: u64,
     pub title: String,
     pub text: String,
@@ -20,31 +23,82 @@ pub struct Approval {
     pub deny_label: String,
 }
 
+/// How long a request is on screen before a press counts: it may have come up under the finger.
+const TO_SEE: f64 = 0.5;
+
+impl Approval {
+    fn is_from(&self, machine: Option<&str>, id: u64) -> bool {
+        self.machine.as_deref() == machine && self.id == id
+    }
+
+    /// Whether these are the same, whenever they came.
+    fn asks_like(&self, other: &Self) -> bool {
+        let number = self.number;
+        *self
+            == Self {
+                number,
+                ..other.clone()
+            }
+    }
+}
+
 impl App {
-    /// Those asked before this window was there to hear it.
+    /// Those asked before this window was there to hear it. Until they are read, those that are
+    /// known stay.
     pub(super) fn load_approvals(&mut self, machine: Option<String>) {
-        self.approvals.retain(|a| a.machine != machine);
+        let own = self.approvals.iter().filter(|a| a.machine == machine);
+        let known: Vec<_> = own.cloned().collect();
         self.link.work(async move |link, api| {
             let from = machine.as_ref();
-            let profiles = api
-                .invoke_on(from, "get_profiles", json!({}))
-                .await
-                .unwrap_or_default();
-            let own = profiles.as_array().into_iter().flatten();
-            let all = own.map(|p| p["id"].clone()).filter(|id| *id != "");
-            for id in [Value::Null].into_iter().chain(all) {
-                match api
-                    .invoke_on(from, "pending_approvals", json!({ "profileId": id }))
-                    .await
-                {
-                    Ok(list) => link.post(Msg::Approvals(machine.clone(), list)),
-                    Err(e) => log::warn!("{e:#}"),
+            let read = async || -> anyhow::Result<Vec<Value>> {
+                let profiles = api.invoke_on(from, "get_profiles", json!({})).await?;
+                let own = profiles.as_array().into_iter().flatten();
+                let all = own.map(|p| p["id"].clone()).filter(|id| *id != "");
+                let mut found = Vec::new();
+                for id in [Value::Null].into_iter().chain(all) {
+                    let args = json!({ "profileId": id });
+                    let list = api.invoke_on(from, "pending_approvals", args).await?;
+                    found.extend(list.as_array().into_iter().flatten().cloned());
                 }
+                Ok(found)
+            };
+            match read().await {
+                Ok(found) => link.post(Msg::Approvals(machine, known, found)),
+                Err(e) => log::warn!("{e:#}"),
             }
         });
     }
 
-    pub(super) fn add_approvals(&mut self, machine: Option<String>, list: &Value) -> bool {
+    /// Takes what waits at a computer now, where `known` was waiting when it was asked.
+    pub(super) fn take_approvals(
+        &mut self,
+        machine: Option<String>,
+        known: &[Approval],
+        found: Vec<Value>,
+    ) -> bool {
+        let before = self.approvals.clone();
+        let from = machine.as_deref();
+        let listed = |a: &Approval| found.iter().any(|f| f["id"].as_u64() == Some(a.id));
+        // What came meanwhile isn't in the list, and stays.
+        self.approvals
+            .retain(|a| listed(a) || !known.iter().any(|k| k.number == a.number));
+        for one in found {
+            let id = one["id"].as_u64();
+            let is = |a: &&Approval| Some(a.id) == id;
+            let here = self
+                .approvals
+                .iter()
+                .any(|a| a.is_from(from, id.unwrap_or(0)));
+            // Answered since.
+            if !here && known.iter().any(|k| is(&k)) {
+                continue;
+            }
+            self.add_approval(machine.clone(), one);
+        }
+        self.approvals != before
+    }
+
+    pub(super) fn add_approval(&mut self, machine: Option<String>, asked: Value) -> bool {
         // It may have been removed meanwhile.
         if machine
             .as_ref()
@@ -52,26 +106,33 @@ impl App {
         {
             return false;
         }
-        let before = self.approvals.len();
-        for one in list.as_array().into_iter().flatten() {
-            match serde_json::from_value::<Approval>(one.clone()) {
-                Ok(mut a) => {
-                    a.machine.clone_from(&machine);
-                    let same = |b: &Approval| (&b.machine, b.id) == (&a.machine, a.id);
-                    if !self.approvals.iter().any(same) {
-                        self.approvals.push(a);
-                    }
-                }
-                Err(e) => log::warn!("approval: {e}"),
+        let mut new: Approval = match serde_json::from_value(asked) {
+            Ok(new) => new,
+            Err(e) => {
+                log::warn!("approval: {e}");
+                return false;
             }
+        };
+        new.machine = machine;
+        let own = |a: &&mut Approval| a.is_from(new.machine.as_deref(), new.id);
+        let old = self.approvals.iter_mut().find(own);
+        if old.as_ref().is_some_and(|old| old.asks_like(&new)) {
+            return false;
         }
-        self.approvals.len() > before
+        self.approvals_heard += 1;
+        new.number = self.approvals_heard;
+        match old {
+            // A Mandor that started again counts from the start.
+            Some(old) => *old = new,
+            None => self.approvals.push(new),
+        }
+        true
     }
 
     pub(super) fn drop_approval(&mut self, machine: Option<&str>, id: Option<u64>) -> bool {
         let before = self.approvals.len();
         self.approvals
-            .retain(|a| a.machine.as_deref() != machine || Some(a.id) != id);
+            .retain(|a| !id.is_some_and(|id| a.is_from(machine, id)));
         self.approvals.len() < before
     }
 
@@ -86,11 +147,23 @@ impl App {
         });
     }
 
-    pub fn answer_approval(&mut self, approved: bool) {
-        if self.approvals.is_empty() {
+    /// The request with this number is on screen.
+    pub fn approval_shown(&mut self, number: u64, clock: f64) {
+        if self.approval_since.is_none_or(|(n, _)| n != number) {
+            self.approval_since = Some((number, clock));
+        }
+    }
+
+    /// Answers the request with this number, if that still waits and could be read.
+    pub fn answer_approval(&mut self, number: u64, approved: bool, clock: f64) {
+        let since = self.approval_since.filter(|(n, _)| *n == number);
+        if since.is_none_or(|(_, since)| clock - since < TO_SEE) {
             return;
         }
-        let a = self.approvals.remove(0);
+        let Some(i) = self.approvals.iter().position(|a| a.number == number) else {
+            return;
+        };
+        let a = self.approvals.remove(i);
         let args = json!({ "id": a.id, "approved": approved });
         let place = Place {
             machine: a.machine,
@@ -110,7 +183,14 @@ mod tests {
     use crate::sessions::Machine;
 
     fn asked(id: u64) -> Value {
-        json!([{ "id": id, "title": "Close it?" }])
+        json!({ "id": id, "title": "Close it?" })
+    }
+
+    /// Answers what is on screen, after a while.
+    fn answer(app: &mut App, approved: bool) {
+        let first = app.approvals[0].number;
+        app.approval_shown(first, 0.0);
+        app.answer_approval(first, approved, 1.0);
     }
 
     /// A phone whose Mandor is at `main`, which passes things on to the computer "m2".
@@ -137,20 +217,20 @@ mod tests {
         const OK: &str = "200 OK\r\nContent-Length: 4\r\n\r\nnull";
         let (main, heard) = answering(&[OK, OK]);
         let mut app = phone(main);
-        assert!(app.add_approvals(Some("m2".into()), &asked(1)));
-        assert!(app.add_approvals(None, &asked(1)));
-        assert!(!app.add_approvals(None, &asked(1)), "the same one again");
+        assert!(app.add_approval(Some("m2".into()), asked(1)));
+        assert!(app.add_approval(None, asked(1)));
+        assert!(!app.add_approval(None, asked(1)), "the same one again");
         assert_eq!(waiting(&app), [(Some("m2"), 1), (None, 1)]);
 
         let next = || heard.recv_timeout(Duration::from_secs(5)).unwrap();
-        app.answer_approval(true);
+        answer(&mut app, true);
         let passed_on = next();
         assert!(passed_on.starts_with("post /api/invoke/machine_invoke"));
         assert!(passed_on.contains(r#""machine":"m2""#), "{passed_on}");
         assert!(passed_on.contains(r#""approved":true"#), "{passed_on}");
         assert_eq!(waiting(&app), [(None, 1)]);
 
-        app.answer_approval(false);
+        answer(&mut app, false);
         let own = next();
         assert!(own.starts_with("post /api/invoke/approval_reply"), "{own}");
         assert!(own.contains(r#""approved":false"#), "{own}");
@@ -160,8 +240,8 @@ mod tests {
     #[test]
     fn one_computer_answered_elsewhere_leaves_the_others_waiting() {
         let mut app = phone("http://127.0.0.1:9".into());
-        app.add_approvals(None, &asked(1));
-        app.add_approvals(Some("m2".into()), &asked(1));
+        app.add_approval(None, asked(1));
+        app.add_approval(Some("m2".into()), asked(1));
         assert!(app.drop_approval(Some("m2"), Some(1)));
         assert_eq!(waiting(&app), [(None, 1)]);
         assert!(!app.drop_approval(Some("m2"), Some(1)));
@@ -170,21 +250,21 @@ mod tests {
     #[test]
     fn a_computer_that_is_gone_asks_nothing() {
         let mut app = phone("http://127.0.0.1:9".into());
-        app.add_approvals(Some("m2".into()), &asked(1));
-        app.add_approvals(None, &asked(2));
+        app.add_approval(Some("m2".into()), asked(1));
+        app.add_approval(None, asked(2));
         app.set_link("m2", false, None);
         assert_eq!(waiting(&app), [(None, 2)], "it can't be answered now");
-        app.add_approvals(Some("m2".into()), &asked(1));
+        app.add_approval(Some("m2".into()), asked(1));
         app.machines = Some(Vec::new());
         app.set_machines();
         assert_eq!(waiting(&app), [(None, 2)]);
-        assert!(!app.add_approvals(Some("m2".into()), &asked(3)));
+        assert!(!app.add_approval(Some("m2".into()), asked(3)));
     }
 
     #[test]
     fn a_computer_known_by_another_name_asks_once() {
         let mut app = phone("http://127.0.0.1:9".into());
-        app.add_approvals(Some("m2".into()), &asked(1));
+        app.add_approval(Some("m2".into()), asked(1));
         let mut twin = app.approvals[0].clone();
         twin.machine = Some("own".into());
         app.approvals.push(twin);
@@ -196,7 +276,7 @@ mod tests {
     fn a_desktop_hears_only_its_own() {
         let mut app = phone("http://127.0.0.1:9".into());
         app.phone = false;
-        let ask = asked(1)[0].clone();
+        let ask = asked(1);
         app.on_event(Some("m2".into()), "approval-request", &ask);
         assert_eq!(waiting(&app), []);
         app.on_event(None, "approval-request", &ask);
@@ -204,5 +284,53 @@ mod tests {
         app.phone = true;
         app.on_event(Some("m2".into()), "approval-request", &ask);
         assert_eq!(waiting(&app), [(None, 1), (Some("m2"), 1)]);
+    }
+
+    #[test]
+    fn a_press_for_a_request_that_is_gone_sends_nothing() {
+        let (main, heard) = answering(&["200 OK\r\nContent-Length: 4\r\n\r\nnull"]);
+        let mut app = phone(main);
+        app.add_approval(None, asked(1));
+        app.add_approval(None, asked(2));
+        let first = app.approvals[0].number;
+        app.approval_shown(first, 0.0);
+        app.drop_approval(None, Some(1));
+        app.answer_approval(first, true, 5.0);
+        assert_eq!(waiting(&app), [(None, 2)]);
+        // Nor when another one has its number at the server.
+        app.add_approval(None, json!({ "id": 2, "title": "Close all?" }));
+        app.answer_approval(first + 1, true, 5.0);
+        assert_eq!(waiting(&app), [(None, 2)]);
+        assert!(heard.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn reading_again_keeps_the_order() {
+        let mut app = phone("http://127.0.0.1:9".into());
+        app.add_approval(None, asked(1));
+        app.add_approval(Some("m2".into()), asked(1));
+        app.add_approval(None, asked(2));
+        let numbers = |app: &App| app.approvals.iter().map(|a| a.number).collect::<Vec<_>>();
+        let before = numbers(&app);
+        let own = |app: &App| {
+            let own = app.approvals.iter().filter(|a| a.machine.is_none());
+            own.cloned().collect::<Vec<_>>()
+        };
+        let known = own(&app);
+        app.load_approvals(None);
+        assert_eq!(
+            numbers(&app),
+            before,
+            "nothing goes until the answer is there"
+        );
+        assert!(!app.take_approvals(None, &known, vec![asked(2), asked(1)]));
+        assert_eq!(numbers(&app), before);
+
+        // One is over, one came while it was read, and one was answered here meanwhile.
+        app.add_approval(None, asked(3));
+        app.drop_approval(None, Some(2));
+        let found = vec![asked(2), asked(4)];
+        assert!(app.take_approvals(None, &known, found));
+        assert_eq!(waiting(&app), [(Some("m2"), 1), (None, 3), (None, 4)]);
     }
 }

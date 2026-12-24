@@ -13,6 +13,7 @@ pub fn dialog<S: 'static>(
     buttons: impl IntoIterator<Item = El>,
     close: impl Fn(&mut S) + 'static,
 ) -> El {
+    let close = move |s: &mut S, _: &mut Tx| close(s);
     over_all(ui, heading, content, buttons, true, close)
 }
 
@@ -22,7 +23,7 @@ pub fn asking_dialog<S: 'static>(
     heading: &str,
     content: impl IntoIterator<Item = El>,
     buttons: impl IntoIterator<Item = El>,
-    close: impl Fn(&mut S) + 'static,
+    close: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     over_all(ui, heading, content, buttons, false, close)
 }
@@ -33,7 +34,7 @@ fn over_all<S: 'static>(
     content: impl IntoIterator<Item = El>,
     buttons: impl IntoIterator<Item = El>,
     press_beside: bool,
-    close: impl Fn(&mut S) + 'static,
+    close: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let panel = col()
         .key("dialog")
@@ -57,7 +58,7 @@ fn over_all<S: 'static>(
         )
         .children(content)
         .child(end_buttons(buttons))
-        .modal(press_beside, close);
+        .modal_tx(press_beside, close);
     let [top, right, bottom, left] = ui.clear;
     col()
         // So that one dialog doesn't turn into the next.
