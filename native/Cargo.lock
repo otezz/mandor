@@ -992,6 +992,7 @@ dependencies = [
 name = "mandor-ios"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "mandor-ui",
  "rune",
 ]

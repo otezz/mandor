@@ -7,12 +7,14 @@ is the one agreed in `design/README.md` and `design/mockup.html`.
 
 - `ui/` (`mandor-ui`): everything on screen, with no platform code.
 - `desktop/` (`mandor-native`): the window around it.
-- `ios/` (`mandor-ios`): the same on an iPhone, a trial. `ios/simulator.sh` builds and starts it
+- `ios/` (`mandor-ios`): the same on an iPhone. `ios/simulator.sh` builds and starts it
   in a simulator. A debug build takes `MANDOR_URL` and `MANDOR_TOKEN` instead of asking.
-  `MANDOR_DEMO=1` shows made-up sessions, `MANDOR_DEMO=long` a long conversation. `ios/touch/touch.sh`
+  `MANDOR_DEMO=1` shows made-up sessions, `MANDOR_DEMO=long` a long conversation.
+  There is no camera in it: `MANDOR_SCAN` has the codes that the scanner sees instead. `ios/touch/touch.sh`
   taps, types and swipes in it, and takes pictures. `ios/phone.sh` signs it
   and installs it on a paired iPhone, and `ios/renew.sh on` has this Mac do that again every
-  fifth night.
+  fifth night, with the version installed last. Its id ends in "trial" too, for the same reason as
+  Android's.
 - `android/` (`mandor-android`): the same on an Android phone (`android/build.sh`). Its id still
   ends in "trial": with another one, phones would lose what the app keeps. Both phone programs
   only call `mandor_ui::phone`.

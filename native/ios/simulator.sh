@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the iPhone trial and starts it in a simulator of its own, without opening a window.
+# Builds the iPhone app and starts it in a simulator of its own, without opening a window.
 # On a Mac with Xcode and the Rust target aarch64-apple-ios-sim. Prints where the picture is.
 set -euo pipefail
 
@@ -9,14 +9,13 @@ out=${OUT:-$target/ios-trial}
 id=com.otezz.mandor-native.trial
 cd "$here"
 
+# As phone.sh has it.
+export IPHONEOS_DEPLOYMENT_TARGET=15.0
 # Without an identity of its own the app gets no keychain, and forgets its connections.
 cargo rustc -p mandor-ios --locked --target aarch64-apple-ios-sim -- \
     -C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$here/ios/simulator.entitlements"
-rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]\{7\}\).*/\1/p' Cargo.toml)
-rune=$(ls -d ~/.cargo/git/checkouts/rune-*/"$rev" | head -1)
-"$rune/scripts/ios-app" --manifest-path "$here/Cargo.toml" -p mandor-ios --name Mandor \
-    --bundle-id $id --target sim --debug \
-    --binary "$target/aarch64-apple-ios-sim/debug/mandor-ios" --out "$out"
+ios/bundle.sh "$target/aarch64-apple-ios-sim/debug/mandor-ios" "$out" --target sim --debug
+codesign --force --sign - --timestamp=none "$out/Mandor.app"
 
 device=$(xcrun simctl list devices | grep "mandor-trial (" | grep -oE "[0-9A-F-]{36}" | head -1 || true)
 [ -n "$device" ] || device=$(xcrun simctl create mandor-trial "iPhone 18 Pro")

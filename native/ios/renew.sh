@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs the iPhone trial again every fifth night, before a free account's 7 days are over:
+# Installs the iPhone app again every fifth night, before a free account's 7 days are over:
 #   TEAM=<Apple team id> DEVICE=<the iPhone's UDID> native/ios/renew.sh on
 #   native/ios/renew.sh off
 # It does so between 2 and 4 at night, or at any hour of the last day if that didn't work.

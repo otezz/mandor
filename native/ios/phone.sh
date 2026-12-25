@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the iPhone trial, signs it and installs it on an iPhone paired with this Mac:
+# Builds the iPhone app, signs it and installs it on an iPhone paired with this Mac:
 #   TEAM=<Apple team id> DEVICE=<the iPhone's UDID> native/ios/phone.sh
 # Xcode must know the Apple account. With a free account the app stops opening after 7 days;
 # every run signs it afresh for another 7 and keeps its data. With --again it signs and installs
@@ -53,13 +53,7 @@ if [ "$again" = --again ]; then
     rm -rf "$app"
     cp -R "$kept/Mandor.app" "$app"
 else
-    rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]\{7\}\).*/\1/p' Cargo.toml)
-    rune=$(ls -d ~/.cargo/git/checkouts/rune-*/"$rev" | head -1)
-    "$rune/scripts/ios-app" --manifest-path "$here/Cargo.toml" -p mandor-ios --name Mandor \
-        --display-name "Mandor Trial" --bundle-id $id --target device --release --no-sign \
-        --binary "$target/aarch64-apple-ios/release/mandor-ios" --out "$out"
-    plutil -insert NSLocalNetworkUsageDescription \
-        -string "To reach Mandor on a computer in the same network." "$app/Info.plist"
+    ios/bundle.sh "$target/aarch64-apple-ios/release/mandor-ios" "$out" --target device --release
 fi
 cp "$signed/embedded.mobileprovision" "$app/"
 codesign --force --sign "$identity" --entitlements "$out/entitlements.plist" "$app"
