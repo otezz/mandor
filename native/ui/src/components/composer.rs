@@ -88,13 +88,14 @@ pub fn resting_field(ui: &Ui, hint: &str, value: &str) -> El {
     field_place().child(words.max_lines(8))
 }
 
-/// A field with something to press beside it.
-pub fn field_with(field: El, end: El) -> El {
+/// A field with room for something to press beside it. It stays in here without that too: a
+/// field that moves in the tree has a phone's keyboard start over in the middle of a word.
+pub fn field_with(field: El, end: Option<El>) -> El {
     row()
         .w_full()
         .items_start()
         .child(col().grow(1.0).min_w(0.0).child(field))
-        .child(end)
+        .children(end)
 }
 
 /// Takes what a field suggests, where there is no key for it.

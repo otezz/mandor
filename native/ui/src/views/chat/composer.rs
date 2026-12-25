@@ -67,15 +67,16 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
         false => resting_field(ui, hint, &draft.text.text),
     };
     // A phone's keyboard has no Tab to take it with.
-    let field = match current && app.touch && app.suggested().is_some() {
+    let field = match app.touch {
         true => {
-            let take = take_button(ui, "Use").key("take-suggestion");
-            field_with(
-                field,
-                take.on_press(|a: &mut App| {
-                    a.take_suggestion();
-                }),
-            )
+            let take = (current && app.suggested().is_some()).then(|| {
+                take_button(ui, "Use")
+                    .key("take-suggestion")
+                    .on_press(|a: &mut App| {
+                        a.take_suggestion();
+                    })
+            });
+            field_with(field, take)
         }
         false => field,
     };

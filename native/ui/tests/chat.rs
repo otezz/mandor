@@ -241,6 +241,29 @@ fn sending_takes_the_composed_word_along() {
     assert_eq!(typed(&rt), "hello");
 }
 
+/// A phone's keyboard starts over when its field moves in the tree, and loses the word it writes.
+#[test]
+fn the_keyboard_keeps_its_field_from_the_first_letter() {
+    for (suggestion, busy) in [("Run the tests", false), ("", false), ("", true)] {
+        for words in [["w", "wh"], ["/", "/c"], ["!", "!l"]] {
+            let mut app = demo::app();
+            app.touch = true;
+            let model = &mut app.conversation_mut().unwrap().model;
+            (model.busy, model.suggestion) = (busy, suggestion.into());
+            let mut rt = window(app);
+            click(&mut rt, COMPOSER);
+            assert_eq!(rt.find("take-suggestion").is_some(), !suggestion.is_empty());
+            let moves = rt.kbd.focus_gen;
+            for word in words {
+                compose(&mut rt, word);
+                assert_eq!(rt.kbd.focus_gen, moves, "{word} with {suggestion:?}");
+            }
+            assert!(rt.find("take-suggestion").is_none());
+            assert_eq!(rt.state.chats.draft.message(), words[1]);
+        }
+    }
+}
+
 #[test]
 fn arrows_choose_among_the_suggestions() {
     let mut rt = window(demo::app());

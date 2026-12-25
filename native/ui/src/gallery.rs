@@ -557,7 +557,7 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
             "Suggested message",
             message_box(ui, "suggested", false, BoxFor::Message).child(field_with(
                 resting_field(ui, "What claude suggests", ""),
-                take_button(ui, "Use"),
+                Some(take_button(ui, "Use")),
             )),
         ))
         .child(one(
