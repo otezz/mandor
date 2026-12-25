@@ -390,6 +390,13 @@ fn sessions(app: &App, ui: &Ui) -> Vec<El> {
         flag(
             app,
             ui,
+            "messageWithoutAsking",
+            "Let sessions message each other without asking",
+            "In the chat view only. Terminal sessions keep asking.",
+        ),
+        flag(
+            app,
+            ui,
             "suspendIdle",
             "Suspend idle sessions",
             "Stops their claude to free memory. They stay in the list and continue when opened.",

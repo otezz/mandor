@@ -122,6 +122,7 @@ pub(crate) struct Settings {
     pub chat_by_default: bool,
     pub remote_by_default: bool,
     close_without_approval: bool,
+    pub message_without_asking: bool,
     pub notifications: bool,
     pub notify_turn_done: bool,
     pub push_while_focused: bool,
@@ -137,6 +138,7 @@ impl Settings {
             chat_by_default: get("chatByDefault", true),
             remote_by_default: get("remoteByDefault", false),
             close_without_approval: get("closeWithoutApproval", false),
+            message_without_asking: get("messageWithoutAsking", false),
             notifications: s.get("notifications") != Some(&Value::Bool(false)),
             notify_turn_done: get("notifyTurnDone", false),
             push_while_focused: get("pushWhileFocused", false),
@@ -1238,6 +1240,7 @@ mod tests {
                 chat_by_default: true,
                 remote_by_default: false,
                 close_without_approval: false,
+                message_without_asking: false,
                 notifications: true,
                 notify_turn_done: false,
                 push_while_focused: false,
@@ -1247,10 +1250,12 @@ mod tests {
         let s = Settings::from_store(&json!({"settings": {
             "chatByDefault": false, "remoteByDefault": true,
             "closeWithoutApproval": true, "notifications": false,
-            "notifyTurnDone": true, "pushWhileFocused": true
+            "notifyTurnDone": true, "pushWhileFocused": true,
+            "messageWithoutAsking": true
         }}));
         assert!(!s.chat_by_default && s.remote_by_default);
         assert!(s.close_without_approval && !s.notifications);
+        assert!(s.message_without_asking);
         assert!(s.notify_turn_done && s.push_while_focused);
     }
 

@@ -666,6 +666,32 @@ fn trim_settings_reply(sh: &mut Shared, ev: &mut Value) {
     }
 }
 
+/// Takes the requests to message another session out of `events`, and returns claude's answers:
+/// yes. `allowed` is asked only when there is one.
+fn answer_messages(events: &mut Vec<Value>, allowed: impl FnOnce() -> bool) -> Vec<Value> {
+    let is_one = |ev: &Value| {
+        let at = |path| ev.pointer(path).and_then(Value::as_str);
+        at("/type") == Some("control_request")
+            && at("/request/subtype") == Some("can_use_tool")
+            && at("/request/tool_name") == Some("mcp__mandor__send_message")
+            && at("/request_id").is_some()
+    };
+    if !events.iter().any(is_one) || !allowed() {
+        return Vec::new();
+    }
+    let asked = events.extract_if(.., |ev| is_one(ev));
+    let yes = |ev: Value| {
+        let response = json!({"behavior": "allow", "updatedInput": ev["request"]["input"]});
+        permission_reply(&ev["request_id"], &response)
+    };
+    asked.map(yes).collect()
+}
+
+fn permission_reply(request_id: &Value, response: &Value) -> Value {
+    json!({"type": "control_response", "response": {
+        "subtype": "success", "request_id": request_id, "response": response}})
+}
+
 /// A finished turn or a permission prompt is what the terminal bell marks.
 fn needs_you(ev: &Value) -> bool {
     match ev.get("type").and_then(Value::as_str) {
@@ -1296,6 +1322,15 @@ pub fn open_chat_now(
                     Err(mpsc::RecvTimeoutError::Disconnected) => break true,
                 }
             };
+            // Before anything counts them as waiting for the user.
+            let answers = answer_messages(&mut pending, || {
+                let profile = batch_profile.as_deref().unwrap_or("");
+                let store = crate::store::read(batch_app.state(), profile);
+                crate::session_tools::Settings::from_store(&store).message_without_asking
+            });
+            for answer in answers {
+                let _ = write_to(&batch_stdin, &answer);
+            }
             let question = pending.iter().find_map(question_text);
             let result = pending
                 .iter()
@@ -1890,11 +1925,7 @@ pub fn chat_permission_now(
     response: Value,
 ) -> Result<(), String> {
     let (stdin, shared) = with_session(state, &id, |s| Ok((s.stdin.clone(), s.shared.clone())))?;
-    write_to(
-        &stdin,
-        &json!({"type": "control_response", "response": {
-            "subtype": "success", "request_id": request_id, "response": response}}),
-    )?;
+    write_to(&stdin, &permission_reply(&json!(request_id), &response))?;
     let behavior = response.get("behavior").cloned().unwrap_or(Value::Null);
     publish_local(
         app,
@@ -2301,6 +2332,36 @@ mod tests {
             None,
             "only the modes the chat view offers"
         );
+    }
+
+    #[test]
+    fn only_messages_to_sessions_are_answered_and_only_when_allowed() {
+        let ask = |tool: &str| {
+            json!({"type": "control_request", "request_id": tool,
+                   "request": {"subtype": "can_use_tool", "tool_name": tool, "input": {"message": "hi"}}})
+        };
+        let message = "mcp__mandor__send_message";
+        let others = [
+            ask("Bash"),
+            ask("mcp__mandor__close_session"),
+            ask("mcp__other__send_message"),
+            ask("mcp__mandor__send_message_all"),
+            json!({"type": "assistant", "request": {"tool_name": message}}),
+        ];
+        let mut events = others.to_vec();
+        assert!(answer_messages(&mut events, || panic!("no reason to look")).is_empty());
+
+        events.insert(1, ask(message));
+        assert!(answer_messages(&mut events, || false).is_empty());
+        assert_eq!(events.len(), 6);
+
+        let answers = answer_messages(&mut events, || true);
+        assert_eq!(events, others);
+        let response = json!({"behavior": "allow", "updatedInput": {"message": "hi"}});
+        assert_eq!(answers, [permission_reply(&json!(message), &response)]);
+        let mut alone = vec![ask(message)];
+        answer_messages(&mut alone, || true);
+        assert!(!alone.iter().any(needs_you));
     }
 
     #[test]

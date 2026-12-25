@@ -146,6 +146,8 @@ Mandor sends desktop notifications and Web Push itself (subscribe with `push_sub
 - `notifyTurnDone`: also notify when a chat turn finishes. The body is the first line of the reply, or `Stopped with an error`. Not sent when the user stopped the turn, or when a question is still open.
 - `pushWhileFocused`: push to devices even while the desktop window is focused. Desktop notifications still wait until it isn't.
 
+With the setting `messageWithoutAsking` (off by default), Mandor itself allows a chat session's request to use `mcp__mandor__send_message`, in every permission mode. Clients never see that request.
+
 ## Chat sessions
 
 - `chat_snapshot { id }`: `{ init, events, busy }`. `init` is claude's `system/init` event (model, tools, slash commands). `events` is the recent log (capped), each with `seq` (rising per session) and `at` (ms since epoch). Render from this, then apply `chat-event`s with a higher `seq`. The log leaves out `stream_event`, `system/thinking_tokens` and `system/commands_changed`: they arrive only live, without `seq`. A reply to a `get_settings` control request keeps only `response.applied`. A `stream_event` keeps only `type`, `event` and a non-null `parent_tool_use_id`, without token `usage` or thinking `signature`.
