@@ -38,8 +38,7 @@ const server = Bun.serve<Link>({
         ? undefined
         : new Response("not a WebSocket", { status: 400 });
     }
-    const file =
-      pathname.startsWith("/app/") && (await own(pathname.slice(4)));
+    const file = pathname.startsWith("/app/") && (await own(pathname.slice(4)));
     if (file) return new Response(file);
     const answer = await fetch(mandor + path, {
       method: req.method,
@@ -47,7 +46,7 @@ const server = Bun.serve<Link>({
       body: req.body,
       redirect: "manual",
     });
-    if (pathname !== "/" || answer.status !== 200) return answer;
+    if (pathname !== "/" || answer.status === 401) return answer;
     // Mandor lets this browser in: our page instead of its own.
     const page = new Response(Bun.file(resolve(root, "index.html")));
     for (const cookie of answer.headers.getSetCookie())

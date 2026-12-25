@@ -703,6 +703,13 @@ pub(crate) mod tests {
         assert_eq!(with(&[token]).ok(), is("http://127.0.0.1:7420", "t"));
         let named = ("MANDOR_TOKEN_FILE", file.to_str().unwrap());
         assert_eq!(with(&[named]).ok(), is("http://127.0.0.1:7420", "own"));
+        if !cfg!(target_os = "macos") {
+            std::fs::write(&file, "{").unwrap();
+            assert!(
+                with(&[]).is_err(),
+                "not the usual port, which may be another's"
+            );
+        }
         std::fs::remove_file(&file).unwrap();
         if !cfg!(target_os = "macos") {
             let first = with(&[]).ok();
@@ -780,8 +787,10 @@ pub fn access(var: impl Fn(&str) -> Option<String>) -> Result<(String, String)> 
         return Err(anyhow!("set MANDOR_TOKEN or MANDOR_TOKEN_FILE too"));
     }
     // Mandor makes the file when it first starts.
-    let remote = own_remote_file(var).and_then(|path| read(&path).ok());
-    let remote = remote.unwrap_or_default();
+    let remote = match own_remote_file(var).filter(|path| path.exists()) {
+        Some(path) => read(&path)?,
+        None => Value::Null,
+    };
     let port = remote["port"].as_u64().unwrap_or(7420);
     Ok((format!("http://127.0.0.1:{port}"), word(&remote)))
 }

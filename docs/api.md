@@ -2,11 +2,11 @@
 
 The remote server that serves the browser UI is also the API for any other client (a native app, a script). It calls the same backend commands the desktop window calls, so a client sees and changes exactly what the window does.
 
-Turn it on under Settings, Remote access. It listens on `127.0.0.1:7420` by default; reach it through a tunnel you trust (SSH port-forward, `tailscale serve`, a Cloudflare tunnel), or opt in to binding the LAN.
+It is always on. It listens on `127.0.0.1:7420` by default; reach it through a tunnel you trust (SSH port-forward, `tailscale serve`, a Cloudflare tunnel), or opt in to binding the LAN.
 
 ## Auth
 
-Every request carries the remote token, as a header `Authorization: Bearer <token>` (preferred: it stays out of URLs and logs) or as a query parameter `?token=<token>`. A wrong or missing token gets `401`. The token is in Settings, Remote access. A page loaded with `?token=` also gets an HttpOnly cookie (`mandor_token_<port>`), so its scripts and styles load without the token in their URLs. No token set means no check at all: then the tunnel in front is the only lock.
+Every request carries the remote token, as a header `Authorization: Bearer <token>` (preferred: it stays out of URLs and logs) or as a query parameter `?token=<token>`. A wrong or missing token gets `401`. The token is in Settings, Remote access. A page loaded with `?token=` also gets an HttpOnly cookie (`mandor_token_<port>`), so its scripts and styles load without the token in their URLs. There is always a token: Mandor makes one at its first start.
 
 ## Calling commands
 
@@ -215,9 +215,9 @@ Each message replaces the last, and ends with the socket. Mandor answers with `{
 | `machines-changed` | `{}` | A machine was added, changed or removed: read `machines_list` again. Sent to every client. |
 | `machine-event` | `{ machine, event, payload }` | One of that machine's events (see Events). `chat-event` and `pty-output` only for the sessions in `show`. |
 
-## Running without a window
+## Starting and stopping it
 
-`mandor --headless` starts the backend with no desktop window, for a machine reached only through this API (another Mandor, a phone, a native client): WebKit doesn't run, which saves its memory. "Resume sessions on start" still applies, done by the backend. Where `mandor-native` is installed beside it and Remote access is on, `mandor` always runs like this and opens that window instead; `mandor --old-window` opens its own. Elsewhere, opening Mandor again (the tray, or launching `mandor` without the flag) opens its own window; closing it then closes the page, though WebKit keeps part of its memory until a restart. Quit stops the backend.
+`mandor serve` runs Mandor in the foreground, `mandor start` in the background, and `mandor service on` with the computer. `mandor status` prints its address with the token. `status`, `start`, `stop` and `restart` act only on the Mandor that uses the same data folder: they compare `instance` with the one in its `running.json`, and refuse when something else answers at the port.
 
 ## Store
 
@@ -230,7 +230,7 @@ Each message replaces the last, and ends with the socket. Mandor answers with `{
 - `create_dir { path, name }`: makes the folder `name` in `path` and returns its path.
 - `recent_dir_forget { profileId?, path }`: takes `path` off `recentDirs` in the store.
 - `POST /api/upload?token=&name=<file>` with the raw bytes: saves a file on the Mandor machine and returns `{ path }`, to reference in a message.
-- `app_info`: `{ version, description, host, window }`; `host` is the machine's name for itself, and `window` says whether its own window is there (that one plays the bell sound).
+- `app_info`: `{ version, description, host, instance, window }`; `host` is the machine's name for itself, `instance` is another one at each start (absent before 0.13), and `window` is always false since 0.13.
 - `get_profiles`.
 - `remote_config`: `{ enabled, port, bindLan, token }`, how this very API is reached; `token` only says whether one is set. `remote_config_update { patch }` changes the fields named in `patch` (here `token` is the new token, `""` for none) and returns the same. It takes effect when Mandor restarts, and refuses to open to the local network without a token.
 

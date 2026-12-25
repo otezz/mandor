@@ -26,8 +26,11 @@ fn program() -> Option<PathBuf> {
     };
     let path = std::env::var_os("PATH").unwrap_or_default();
     let on_path = std::env::split_paths(&path).map(|dir| dir.join("mandor"));
-    [PathBuf::from(known)]
+    let beside = std::env::current_exe().ok();
+    let beside = beside.map(|own| own.with_file_name("mandor"));
+    beside
         .into_iter()
+        .chain([PathBuf::from(known)])
         .chain(on_path)
         .find(|p| p.is_file())
 }

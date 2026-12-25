@@ -266,8 +266,7 @@ fn colour(v: &str) -> Option<String> {
     ok.then(|| format!("#{}", hex.to_lowercase()))
 }
 
-/// The palette of a Ghostty theme file, as the store keeps a theme's `term`. The same rules as
-/// `parseGhosttyTheme` in `ui/theme.js`.
+/// The palette of a Ghostty theme file, as the store keeps a theme's `term`.
 pub fn parse_palette(text: &str) -> Option<Value> {
     let mut ansi: [Option<String>; 16] = Default::default();
     let mut own = Map::new();

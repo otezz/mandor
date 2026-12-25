@@ -1,4 +1,4 @@
-//! What a user-role text from claude is, the way `ui/chat.js` reads it.
+//! What a user-role text from claude is.
 
 use std::borrow::Cow;
 

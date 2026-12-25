@@ -149,8 +149,44 @@ fn ask(config: &RemoteConfig, command: &str) -> Result<Option<Value>, String> {
     }
 }
 
-fn is_running(config: &RemoteConfig) -> bool {
-    !matches!(ask(config, "app_info"), Ok(None))
+#[derive(Debug)]
+enum Found {
+    /// The one that runs on this data folder, and how it is reached.
+    Own(RemoteConfig, Value),
+    /// From before 0.13, which can't tell whose data it has.
+    Older(Value),
+    Nothing,
+}
+
+/// The Mandor of this data folder. Only that one may be told to do anything: any other that
+/// answers at the port has somebody's sessions.
+fn find() -> Result<Found, String> {
+    let config = store::ready_remote_config()?;
+    if let Some(last) = store::last_running() {
+        let used = RemoteConfig {
+            port: last.port,
+            token: last.token,
+            ..config.clone()
+        };
+        if let Ok(Some(info)) = ask(&used, "app_info") {
+            if info["instance"] == last.instance.as_str() {
+                return Ok(Found::Own(used, info));
+            }
+        }
+    }
+    not_own(ask(&config, "app_info")?, &address(&config))
+}
+
+fn not_own(info: Option<Value>, address: &str) -> Result<Found, String> {
+    match info {
+        None => Ok(Found::Nothing),
+        Some(info) if info["instance"].is_null() => Ok(Found::Older(info)),
+        Some(_) => Err(format!("another Mandor, with other data, is at {address}")),
+    }
+}
+
+fn is_older() -> String {
+    "an older Mandor is running, which can't tell whose it is; end it in its window".into()
 }
 
 /// In the background, as the service where there is one.
@@ -177,42 +213,45 @@ fn detached(command: &mut Command) -> Result<(), String> {
         .map_err(|e| format!("{name}: {e}"))
 }
 
-fn wait_until(running: bool, config: &RemoteConfig) -> bool {
+/// Until the own Mandor is in reach, as `mandor start` may need a while.
+fn started() -> Result<RemoteConfig, String> {
     let start = Instant::now();
     while start.elapsed() < STARTS_WITHIN {
-        if is_running(config) == running {
-            return true;
+        if let Ok(Found::Own(config, _)) = find() {
+            return Ok(config);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    false
+    Err("it doesn't answer; `mandor serve` tells why".into())
 }
 
 fn start_and_wait() -> Result<(), String> {
-    let config = store::ready_remote_config()?;
-    if !is_running(&config) {
-        start()?;
-        if !wait_until(true, &config) {
-            return Err("it doesn't answer; `mandor serve` tells why".into());
+    let config = match find()? {
+        Found::Own(config, _) => config,
+        Found::Older(_) => return Err(is_older()),
+        Found::Nothing => {
+            start()?;
+            started()?
         }
-    }
+    };
     tell(&config);
     Ok(())
 }
 
 /// Doesn't wait for Mandor: the window tells when it can't be reached.
 fn open() -> Result<(), String> {
-    let config = store::ready_remote_config()?;
-    let running = is_running(&config);
-    if !running {
+    let found = find()?;
+    if matches!(found, Found::Nothing) {
         start()?;
     }
     if let Some(window) = window() {
         return become_program(&window);
     }
-    if !running && !wait_until(true, &config) {
-        return Err("it doesn't answer; `mandor serve` tells why".into());
-    }
+    let config = match found {
+        Found::Own(config, _) => config,
+        Found::Older(_) => store::ready_remote_config()?,
+        Found::Nothing => started()?,
+    };
     tell(&config);
     crate::programs::open_url(full_address(&config))
 }
@@ -253,7 +292,7 @@ fn serve(port: Option<u16>, lan: bool) -> Result<(), String> {
     if !patch.is_empty() {
         store::patch_remote_config(Value::Object(patch))?;
     }
-    let config = store::get_remote_config();
+    let config = store::get_remote_config()?;
     crate::backend::run(config.clone(), move || tell(&config))
 }
 
@@ -268,8 +307,15 @@ fn tell(config: &RemoteConfig) {
 }
 
 fn status() -> Result<(), String> {
-    let config = store::ready_remote_config()?;
-    let info = ask(&config, "app_info")?.ok_or("it isn't running")?;
+    let (config, info) = match find()? {
+        Found::Own(config, info) => (config, info),
+        Found::Older(info) => {
+            let version = info["version"].as_str().unwrap_or("?");
+            println!("An older Mandor, {version}, is running");
+            return Ok(());
+        }
+        Found::Nothing => return Err("it isn't running".into()),
+    };
     let list = ask(&config, "session_list")?.unwrap_or_default();
     let sessions = list["sessions"].as_array().map_or(&[][..], Vec::as_slice);
     let live = sessions.iter().filter(|s| s["live"] == true).count();
@@ -288,16 +334,21 @@ fn status() -> Result<(), String> {
 }
 
 fn stop() -> Result<(), String> {
-    let config = store::ready_remote_config()?;
-    if ask(&config, "app_info")?.is_none() {
-        return Ok(());
-    }
+    let config = match find()? {
+        Found::Own(config, _) => config,
+        Found::Older(_) => return Err(is_older()),
+        Found::Nothing => return Ok(()),
+    };
     // It may be gone before it has answered.
     let _ = ask(&config, "quit_app");
-    match wait_until(false, &config) {
-        true => Ok(()),
-        false => Err("it is still running".into()),
+    let start = Instant::now();
+    while start.elapsed() < STARTS_WITHIN {
+        if !matches!(find(), Ok(Found::Own(..))) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
+    Err("it is still running".into())
 }
 
 fn at_boot(on: bool) -> Result<(), String> {
@@ -353,6 +404,15 @@ mod tests {
         std::fs::write(dir.join(WINDOW), "").unwrap();
         assert_eq!(beside(&own), Some(dir.join(WINDOW)));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_the_own_mandor_is_told_anything() {
+        let of = |info| not_own(info, "there");
+        assert!(matches!(of(None), Ok(Found::Nothing)));
+        let old = json!({ "version": "0.12.0" });
+        assert!(matches!(of(Some(old)), Ok(Found::Older(_))));
+        assert!(of(Some(json!({ "instance": "x" }))).is_err());
     }
 
     #[test]

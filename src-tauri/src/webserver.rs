@@ -36,10 +36,6 @@ use crate::pty::{self, PtyState};
 use crate::restart::Program;
 use crate::store::{self, RemoteConfig, StoreState};
 
-#[derive(rust_embed::RustEmbed)]
-#[folder = "../ui"]
-struct UiAssets;
-
 /// Every interface only with `bind_lan`, so that no other setting lets a network in.
 pub async fn bind(config: &RemoteConfig) -> Result<TcpListener, String> {
     let host = if config.lets_network_in() {
@@ -70,7 +66,6 @@ pub async fn serve(app: App, listener: TcpListener, config: RemoteConfig) -> Res
                 .layer(tower_http::compression::CompressionLayer::new()),
         )
         .route("/api/upload", upload_route())
-        .fallback(get(asset_handler).layer(tower_http::compression::CompressionLayer::new()))
         .layer(axum::middleware::from_fn(move |req, next| {
             check_token(token.clone(), cookie.clone(), req, next)
         }))
@@ -166,7 +161,6 @@ async fn check_token(
 /// page's query string, so they can't carry the token. They're static and hold
 /// nothing private.
 fn is_install_asset(path: &str) -> bool {
-    let path = path.strip_prefix("/old").unwrap_or(path);
     !path.contains("..")
         && (path == "/manifest.webmanifest" || path == "/sw.js" || path.starts_with("/icons/"))
 }
@@ -179,36 +173,7 @@ fn query_param<'q>(query: &'q str, key: &str) -> Option<&'q str> {
     })
 }
 
-// --- static assets (the same ui/ the desktop webview loads) ---
-
-async fn asset_handler(uri: Uri, headers: HeaderMap) -> Response {
-    asset(uri.path().trim_start_matches('/'), &headers)
-}
-
-/// A file of the old window's page.
-pub fn asset(path: &str, headers: &HeaderMap) -> Response {
-    let Some(file) = UiAssets::get(path) else {
-        return (StatusCode::NOT_FOUND, "not found").into_response();
-    };
-    let etag = asset_etag(&file.metadata.sha256_hash());
-    // no-cache, not no-store: the browser must revalidate on every load, so a
-    // stale app.js can't linger (mobile heuristic caching did that before), but
-    // an unchanged file costs a 304 instead of a full download on a slow link.
-    let cache = [
-        (header::ETAG, etag.clone()),
-        (header::CACHE_CONTROL, "no-cache".to_string()),
-    ];
-    if etag_matches(headers, &etag) {
-        return (StatusCode::NOT_MODIFIED, cache).into_response();
-    }
-    let mime = mime_guess::from_path(path).first_or_octet_stream();
-    (
-        [(header::CONTENT_TYPE, mime.as_ref().to_string())],
-        cache,
-        file.data.into_owned(),
-    )
-        .into_response()
-}
+// --- what a browser may keep ---
 
 pub fn asset_etag(hash: &[u8; 32]) -> String {
     let hex: String = hash[..16].iter().map(|b| format!("{b:02x}")).collect();
@@ -820,7 +785,7 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
             store::save_profiles(args.get("profiles").cloned().unwrap_or(Value::Null))?;
             Ok(Value::Null)
         }
-        "remote_config" => Ok(store::remote_config_view(&store::get_remote_config())),
+        "remote_config" => Ok(store::remote_config_view(&store::get_remote_config()?)),
         "remote_config_update" => {
             store::patch_remote_config(args.get("patch").cloned().unwrap_or(Value::Null))
         }
@@ -877,6 +842,7 @@ fn app_info() -> Value {
         "version": env!("CARGO_PKG_VERSION"),
         "description": env!("CARGO_PKG_DESCRIPTION"),
         "host": crate::machines::self_host(),
+        "instance": crate::backend::instance(),
         // Of its own, which it had before 0.13.
         "window": false,
     })
@@ -1323,9 +1289,6 @@ mod tests {
         assert!(is_install_asset("/manifest.webmanifest"));
         assert!(is_install_asset("/sw.js"));
         assert!(is_install_asset("/icons/icon-192.png"));
-        assert!(is_install_asset("/old/sw.js"));
-        assert!(!is_install_asset("/old/"));
-        assert!(!is_install_asset("/old/app.js"));
         assert!(!is_install_asset("/"));
         assert!(!is_install_asset("/index.html"));
         assert!(!is_install_asset("/api/invoke/write_pty"));
@@ -1435,18 +1398,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&cache);
     }
 
-    fn get_asset(port: u16, extra_headers: &str) -> Vec<u8> {
-        let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        write!(
-            c,
-            "GET /app.js HTTP/1.1\r\nHost: x\r\n{extra_headers}Connection: close\r\n\r\n"
-        )
-        .unwrap();
-        let mut out = Vec::new();
-        c.read_to_end(&mut out).unwrap();
-        out
-    }
-
     #[test]
     fn etag_matching() {
         let etag = asset_etag(&[0xab; 32]);
@@ -1475,36 +1426,5 @@ mod tests {
         assert_eq!(full.watch.len(), 1);
         assert_eq!(full.show[0].session, "s1");
         assert_eq!(parse(json!({ "watch": "m1" })), None);
-    }
-
-    #[tokio::test]
-    async fn assets_compress_and_revalidate() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let router = Router::new()
-            .fallback(get(asset_handler).layer(tower_http::compression::CompressionLayer::new()));
-        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-
-        let (plain, gzip, cached) = tokio::task::spawn_blocking(move || {
-            let plain = String::from_utf8_lossy(&get_asset(port, "")).into_owned();
-            let etag = plain
-                .lines()
-                .find_map(|l| l.strip_prefix("etag: "))
-                .unwrap()
-                .to_string();
-            let gzip = get_asset(port, "Accept-Encoding: gzip\r\n");
-            let cached = get_asset(port, &format!("If-None-Match: {etag}\r\n"));
-            (plain, gzip, String::from_utf8_lossy(&cached).into_owned())
-        })
-        .await
-        .unwrap();
-
-        assert!(plain.starts_with("HTTP/1.1 200"), "{plain}");
-        assert!(plain.contains("cache-control: no-cache"), "{plain}");
-        let full = UiAssets::get("app.js").unwrap().data.len();
-        let gz_head = String::from_utf8_lossy(&gzip[..gzip.len().min(400)]).into_owned();
-        assert!(gz_head.contains("content-encoding: gzip"), "{gz_head}");
-        assert!(gzip.len() < full / 2, "gzip {} vs {full}", gzip.len());
-        assert!(cached.starts_with("HTTP/1.1 304"), "{cached}");
     }
 }

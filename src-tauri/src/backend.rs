@@ -4,10 +4,16 @@ use std::fs::File;
 use std::sync::OnceLock;
 
 use crate::app::App;
-use crate::store::RemoteConfig;
+use crate::store::{RemoteConfig, Running};
 
 /// Held as long as this process lives.
 static LOCK: OnceLock<File> = OnceLock::new();
+
+/// Tells this process from any other Mandor.
+pub fn instance() -> &'static str {
+    static INSTANCE: OnceLock<String> = OnceLock::new();
+    INSTANCE.get_or_init(crate::mcp::new_key)
+}
 
 /// Two of them would write over each other's sessions.
 fn lock() -> Result<(), String> {
@@ -40,6 +46,11 @@ pub fn run(config: RemoteConfig, ready: impl FnOnce()) -> Result<(), String> {
     let app = App::default();
     crate::task::block_on(async {
         let listener = crate::webserver::bind(&config).await?;
+        crate::store::set_running(&Running {
+            instance: instance().to_owned(),
+            port: config.port,
+            token: config.token.clone(),
+        })?;
         ready();
         crate::mcp::spawn(app.clone());
         crate::client_api::spawn_idle_sweep(app.clone());

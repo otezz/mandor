@@ -1,0 +1,14 @@
+Package: mandor
+Version: @version@
+Architecture: @arch@
+Maintainer: otezz <otezz@users.noreply.github.com>
+Section: devel
+Priority: optional
+Homepage: https://github.com/otezz/mandor
+Depends: libc6, libgcc-s1, libwayland-client0, libxkbcommon0, libfontconfig1, libvulkan1
+Recommends: mesa-vulkan-drivers
+Replaces: mandor-native
+Conflicts: mandor-native
+Description: Run and follow many claude sessions
+ Mandor runs claude sessions in the background and shows them in a window of
+ its own, in a browser and on phones.

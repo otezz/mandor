@@ -1,7 +1,7 @@
-# third-party libraries, served as-is
-ui/vendor/
-
 # build output / deps
 src-tauri/target/
+native/target/
+native/web/dist/
+native/web/head.html
 node_modules/
 bun.lock

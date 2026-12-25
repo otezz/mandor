@@ -70,7 +70,8 @@ fn unit(program: &Path) -> String {
     let program = program.to_string_lossy();
     let program = program.replace('\\', "\\\\").replace('"', "\\\"");
     let program = program.replace('%', "%%").replace('$', "$$");
-    include_str!("../linux/mandor.service").replace("/usr/bin/mandor", &format!("\"{program}\""))
+    include_str!("../../package/linux/mandor.service")
+        .replace("/usr/bin/mandor", &format!("\"{program}\""))
 }
 
 /// Whether it starts with the computer; `None` where that can't be set.

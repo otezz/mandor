@@ -3,21 +3,13 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "tauri": "tauri",
-    "dev": "tauri dev --config src-tauri/tauri.dev.conf.json",
-    "fmt": "prettier --write ui && cargo fmt --manifest-path src-tauri/Cargo.toml && cargo fmt --all --manifest-path native/Cargo.toml",
-    "fmt:check": "prettier --check ui && cargo fmt --check --manifest-path src-tauri/Cargo.toml && cargo fmt --all --check --manifest-path native/Cargo.toml",
-    "test": "bun test tests && cargo test --manifest-path src-tauri/Cargo.toml && cargo test --manifest-path native/Cargo.toml",
+    "dev": "XDG_DATA_HOME=$PWD/src-tauri/target/dev-data cargo run --manifest-path src-tauri/Cargo.toml -- serve --port 7431",
+    "fmt": "prettier --write native/web && cargo fmt --manifest-path src-tauri/Cargo.toml && cargo fmt --all --manifest-path native/Cargo.toml",
+    "fmt:check": "prettier --check native/web && cargo fmt --check --manifest-path src-tauri/Cargo.toml && cargo fmt --all --check --manifest-path native/Cargo.toml",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml && cargo test --manifest-path native/Cargo.toml",
     "prepare": "git config core.hooksPath .githooks"
   },
   "devDependencies": {
-    "@happy-dom/global-registrator": "^21.0.4",
-    "@tauri-apps/cli": "^2.11.4",
-    "@xterm/addon-fit": "^0.11.0",
-    "@xterm/addon-search": "^0.16.0",
-    "@xterm/xterm": "^6.0.0",
-    "dompurify": "^3.5.0",
-    "marked": "^18.3.0",
     "prettier": "^3.9.5"
   }
 }

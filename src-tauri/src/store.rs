@@ -303,15 +303,14 @@ pub fn update<T>(
 /// in the main window's Settings. Read once at startup: toggling it requires a
 /// restart (a bound listener can't be hot-swapped as cheaply as most settings,
 /// and this is rare enough to change that the tradeoff is an easy one).
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct RemoteConfig {
     pub enabled: bool,
     pub port: u16,
     /// "" = no token required — the loopback bind + your own tunnel (SSH
     /// port-forward, `tailscale serve`) is the trust boundary. Set one for
     /// defense-in-depth if more than one person/device can reach the tunnel.
-    #[serde(default)]
     pub token: String,
     /// Off (default): bind 127.0.0.1 only — nothing but a tunnel you run
     /// yourself (SSH -L, `tailscale serve`) can ever reach this. On: bind every
@@ -320,7 +319,6 @@ pub struct RemoteConfig {
     /// who can reach a full read/write control surface for your sessions — to
     /// anything on that network, not just your own devices — so it's a
     /// separate, explicit opt-in rather than folded into "enabled".
-    #[serde(default)]
     pub bind_lan: bool,
 }
 
@@ -345,11 +343,44 @@ fn remote_config_file() -> Option<PathBuf> {
     store_dir().map(|d| d.join("remote.json"))
 }
 
-pub fn get_remote_config() -> RemoteConfig {
-    remote_config_file()
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+pub fn get_remote_config() -> Result<RemoteConfig, String> {
+    read_remote_config(&remote_config_file().ok_or("no data directory available")?)
+}
+
+/// Never the defaults in place of a file that can't be read: their port may be another Mandor's.
+fn read_remote_config(path: &Path) -> Result<RemoteConfig, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(RemoteConfig::default()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    // Without serde's words, which can quote the token.
+    serde_json::from_slice(&bytes)
+        .map_err(|e| format!("{} is damaged at line {}", path.display(), e.line()))
+}
+
+/// The backend that runs on this data folder, as opposed to what else may answer at its port.
+#[derive(Serialize, Deserialize)]
+pub struct Running {
+    pub instance: String,
+    pub port: u16,
+    /// The one in use. A new one in the settings counts from the next start.
+    pub token: String,
+}
+
+fn running_file() -> Option<PathBuf> {
+    store_dir().map(|d| d.join("running.json"))
+}
+
+pub fn set_running(running: &Running) -> Result<(), String> {
+    let path = running_file().ok_or("no data directory available")?;
+    let bytes = serde_json::to_vec(running).map_err(|e| e.to_string())?;
+    write_private(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The last one that ran; it may be gone.
+pub fn last_running() -> Option<Running> {
+    serde_json::from_slice(&std::fs::read(running_file()?).ok()?).ok()
 }
 
 pub fn save_remote_config(config: RemoteConfig) -> Result<(), String> {
@@ -384,7 +415,7 @@ fn is_private(path: &Path) -> bool {
 
 /// How it is reached, with a token made up when there was none.
 pub fn ready_remote_config() -> Result<RemoteConfig, String> {
-    let mut config = get_remote_config();
+    let mut config = get_remote_config()?;
     let without = config.token.trim().is_empty();
     if without {
         config.token = crate::mcp::new_key();
@@ -431,7 +462,7 @@ fn patched_remote_config(config: &RemoteConfig, patch: Value) -> Result<RemoteCo
 }
 
 pub fn patch_remote_config(patch: Value) -> Result<Value, String> {
-    let new = patched_remote_config(&get_remote_config(), patch)?;
+    let new = patched_remote_config(&get_remote_config()?, patch)?;
     save_remote_config(new.clone())?;
     Ok(remote_config_view(&new))
 }
@@ -469,6 +500,27 @@ pub fn save_profiles(profiles: Value) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_damaged_remote_config_is_never_the_defaults() {
+        let path = std::env::temp_dir().join(format!("mandor-remote-{}", std::process::id()));
+        let of = |words: &str| {
+            std::fs::write(&path, words).unwrap();
+            read_remote_config(&path)
+        };
+        let only_port = RemoteConfig {
+            port: 7431,
+            ..RemoteConfig::default()
+        };
+        assert_eq!(of(r#"{"port":7431}"#), Ok(only_port));
+        for bad in ["", "{", r#"{"port":"x"}"#] {
+            assert!(of(bad).is_err(), "{bad}");
+        }
+        let told = of(r#"{"port":"secret"}"#).unwrap_err();
+        assert!(!told.contains("secret"), "{told}");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(read_remote_config(&path), Ok(RemoteConfig::default()));
+    }
 
     #[test]
     #[cfg(unix)]

@@ -1,5 +1,5 @@
-//! The interface's colours by role, derived the same way as `ui/theme.js`, whose built-in
-//! themes are exported to `assets/themes.json`.
+//! The interface's colours by role, derived from a theme. The built-in ones are in
+//! `assets/themes.json`.
 
 use std::collections::BTreeMap;
 
