@@ -1,12 +1,10 @@
 name: Release
 
-# Build the desktop bundles and attach them to the release for a pushed v* tag:
-#   Linux   → .deb, .rpm, AppImage, for x86_64 and arm64
-#   macOS   → universal .dmg (Apple Silicon + Intel), signed when the signing
-#             secrets below are set, else only ad-hoc signed
-#   Windows → NSIS .exe installer, unsigned (experimental — untested platform)
-# Also runnable manually (workflow_dispatch) to produce a test build whose
-# artifacts are saved to the run (no release touched).
+# Builds the packages and attaches them to the release of a pushed v* tag:
+#   Linux   .deb and .rpm, for x86_64 and arm64
+#   macOS   one .dmg for Apple silicon and Intel, signed when the signing secrets below are
+#           set, else only ad hoc
+# Run by hand (workflow_dispatch), it keeps them with the run and touches no release.
 on:
   push:
     tags:
@@ -16,13 +14,45 @@ on:
 permissions:
   contents: write
 
+env:
+  MANDOR_BUILD: ${{ github.workspace }}/target
+
 jobs:
+  # The page for browsers and phones is the same in every package.
+  page:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native -> ../target/web
+      - name: Read the version of wasm-bindgen
+        id: bindgen
+        run: |
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"/\1/p;}' native/Cargo.lock)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
+      - name: Build the page
+        run: |
+          cargo fetch --locked --manifest-path native/Cargo.toml
+          page=$(CARGO_TARGET_DIR=$MANDOR_BUILD/web native/web/build.sh | tail -1)
+          bun native/web/pack.ts "$page"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: page
+          path: native/web/dist
+          if-no-files-found: error
+
   linux:
-    # 22.04 links against an older glibc than the dev machine, so the bundles run
-    # on a wider range of end-user distros. arm64 builds natively on GitHub's arm
-    # runner rather than cross-compiling WebKitGTK.
+    needs: page
     strategy:
-      # One arch failing must not cancel the other's upload.
+      # One failing must not cancel the other's upload.
       fail-fast: false
       matrix:
         include:
@@ -30,79 +60,71 @@ jobs:
             runner: ubuntu-22.04
           - arch: arm64
             runner: ubuntu-22.04-arm
+    # 22.04 for its older glibc: the programs then run on more systems.
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
-
-      - name: Install system dependencies
+        with:
+          # The packages are numbered by the count of commits.
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: page
+          path: native/web/dist
+      - name: Install what the build needs
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libgtk-3-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            file \
-            wget \
-            build-essential \
-            libssl-dev
-
-      - uses: oven-sh/setup-bun@v2
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev rpm
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: |
+            backend -> ../target/backend
+            native -> ../target/window
+      - name: Build the packages
+        run: MANDOR_PAGE=ready package/linux.sh deb rpm
 
-      - name: Install JS dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Build bundles
-        run: bun run tauri build --bundles deb rpm appimage
-
-      - name: Attach bundles to the release
+      - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          # Keep curated notes if the release was pre-created; otherwise create one
-          # with auto-generated notes. `|| true` tolerates a race with the macOS job.
+          # Keeps the notes of a release that was made before. `|| true`: the other jobs may
+          # be making it at the same moment.
           gh release view "$tag" >/dev/null 2>&1 \
             || gh release create "$tag" --title "$tag" --generate-notes || true
-          gh release upload "$tag" \
-            src-tauri/target/release/bundle/deb/*.deb \
-            src-tauri/target/release/bundle/rpm/*.rpm \
-            src-tauri/target/release/bundle/appimage/*.AppImage \
-            --clobber
+          gh release upload "$tag" target/*.deb target/rpm/RPMS/*/*.rpm --clobber
 
-      - name: Save bundles as run artifacts (manual builds)
+      - name: Keep with the run (manual builds)
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
-          name: mandor-linux-${{ matrix.arch }}-bundles
+          name: mandor-linux-${{ matrix.arch }}
           path: |
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/rpm/*.rpm
-            src-tauri/target/release/bundle/appimage/*.AppImage
+            target/*.deb
+            target/rpm/RPMS/*/*.rpm
           if-no-files-found: error
 
   macos:
+    needs: page
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
-
-      - uses: oven-sh/setup-bun@v2
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: page
+          path: native/web/dist
       - uses: dtolnay/rust-toolchain@stable
         with:
-          # Both arches so we can build a universal (Apple Silicon + Intel) binary.
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
-
-      - name: Install JS dependencies
-        run: bun install --frozen-lockfile
+          workspaces: |
+            backend -> ../target/backend
+            native -> ../target/window
 
       # Optional: with a stable signing identity macOS keeps the user's privacy
       # answers (Photos, Documents, ...) across updates; an ad-hoc signed build
@@ -136,79 +158,40 @@ jobs:
           security list-keychains -d user -s "$keychain" \
             $(security list-keychains -d user | tr -d '"')
           rm "$RUNNER_TEMP/cert.p12"
-          # Read by the Tauri CLI in the build step.
+          # Read by package/mac.sh.
           echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
 
-      - name: Build universal .dmg
-        run: bun run tauri build --bundles dmg --target universal-apple-darwin
+      - name: Build the disk image
+        run: MANDOR_PAGE=ready package/mac.sh dmg aarch64-apple-darwin x86_64-apple-darwin
 
-      # The CLI deletes the intermediate .app once the .dmg is made, so check the
-      # one inside the .dmg, which is what users install.
-      - name: Check the privacy descriptions and the signature
+      - name: Check what users install
         run: |
-          dmg=$(ls src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
           mnt="$RUNNER_TEMP/dmg"
-          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mnt" > /dev/null
+          hdiutil attach target/*.dmg -nobrowse -readonly -mountpoint "$mnt" > /dev/null
           app="$mnt/Mandor.app"
-          plutil -p "$app/Contents/Info.plist" | grep UsageDescription
           plutil -p "$app/Contents/Info.plist" | grep -q NSPhotoLibraryUsageDescription
+          lipo -archs "$app/Contents/MacOS/mandor" "$app/Contents/MacOS/mandor-native"
+          "$app/Contents/MacOS/mandor" --version
           codesign -dv "$app" 2>&1 | grep -E "^(Identifier|Authority|TeamIdentifier|Signature)"
           hdiutil detach "$mnt" > /dev/null
 
-      - name: Attach .dmg to the release
+      - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${GITHUB_REF_NAME}"
+          # Keeps the notes of a release that was made before. `|| true`: the other jobs may
+          # be making it at the same moment.
           gh release view "$tag" >/dev/null 2>&1 \
             || gh release create "$tag" --title "$tag" --generate-notes || true
-          gh release upload "$tag" \
-            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg \
-            --clobber
+          gh release upload "$tag" target/*.dmg --clobber
 
-      - name: Save .dmg as a run artifact (manual builds)
+      - name: Keep with the run (manual builds)
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
-          name: mandor-macos-dmg
-          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
-          if-no-files-found: error
-
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: oven-sh/setup-bun@v2
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Install JS dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Build NSIS installer (unsigned)
-        run: bun run tauri build --bundles nsis
-
-      - name: Attach installer to the release
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          tag="${GITHUB_REF_NAME}"
-          gh release view "$tag" >/dev/null 2>&1 \
-            || gh release create "$tag" --title "$tag" --generate-notes || true
-          gh release upload "$tag" \
-            src-tauri/target/release/bundle/nsis/*-setup.exe \
-            --clobber
-
-      - name: Save installer as a run artifact (manual builds)
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v7
-        with:
-          name: mandor-windows-installer
-          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          name: mandor-macos
+          path: |
+            target/*.dmg
           if-no-files-found: error

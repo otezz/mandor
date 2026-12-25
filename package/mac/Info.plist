@@ -1,13 +1,37 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Mandor itself never
+  The reasons below: Mandor itself never
   touches these resources, but macOS attributes what the shells and programs
   run inside it do to Mandor (as it does for any terminal app), so the prompts
   name Mandor and need a reason to show.
 -->
 <plist version="1.0">
 <dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.otezz.mandor</string>
+  <key>CFBundleName</key>
+  <string>Mandor</string>
+  <key>CFBundleDisplayName</key>
+  <string>Mandor</string>
+  <key>CFBundleExecutable</key>
+  <string>mandor-native</string>
+  <key>CFBundleIconFile</key>
+  <string>icon</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@version@</string>
+  <key>CFBundleVersion</key>
+  <string>@build@</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>@system@</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.developer-tools</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
   <key>NSPhotoLibraryUsageDescription</key>
   <string>A program running in Mandor wants to access your photo library.</string>
   <key>NSDesktopFolderUsageDescription</key>

@@ -1,9 +1,11 @@
 # dependencies (bun install)
 node_modules
 
-# rust / tauri build output
-backend/target
+# build output
+target/
 *.deb
+*.rpm
+*.dmg
 
 # private planning notes (not published)
 internal/
