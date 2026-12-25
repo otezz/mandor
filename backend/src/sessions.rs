@@ -101,7 +101,7 @@ fn scan_sessions(profile_id: Option<&str>) -> Vec<SessionInfo> {
         }
     }
 
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
     files.truncate(SCAN_LIMIT);
     forget_heads_except(&projects, &files.iter().map(|(_, p)| p.as_path()).collect());
 
@@ -133,20 +133,6 @@ fn mtime_secs(entry: &std::fs::DirEntry) -> u64 {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs())
         .unwrap_or(0)
-}
-
-/// When something was last said in each session (Unix seconds), for the
-/// sidebar's Recent filter. Sessions without a transcript are left out.
-pub async fn session_mtimes(
-    ids: Vec<String>,
-    profile_id: Option<String>,
-) -> Result<HashMap<String, u64>, String> {
-    crate::task::spawn_blocking(move || {
-        let said = last_said(&ids, profile_id.as_deref());
-        said.into_iter().map(|(id, ms)| (id, ms / 1000)).collect()
-    })
-    .await
-    .map_err(|e| e.to_string())
 }
 
 /// When something was last said in each session (epoch ms). Blocking.
@@ -254,37 +240,6 @@ fn message_time(line: &[u8]) -> Option<u64> {
     }
     let at = OffsetDateTime::parse(line.timestamp?, &Rfc3339).ok()?;
     u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()
-}
-
-/// The transcript path for a session id running in `cwd` (project dir = the cwd
-/// with '/' and '.' turned into '-', matching Claude's on-disk layout).
-fn transcript_path(cwd: &str, id: &str, profile_id: Option<&str>) -> Option<PathBuf> {
-    let enc: String = cwd
-        .chars()
-        .map(|c| if c == '/' || c == '.' { '-' } else { c })
-        .collect();
-    Some(
-        projects_dir(profile_id)?
-            .join(enc)
-            .join(format!("{id}.jsonl")),
-    )
-}
-
-/// The PR (if any) claude opened/updated in a specific session — used to refresh
-/// a live session's PR badge without re-scanning every transcript.
-pub async fn session_pr(
-    id: String,
-    cwd: String,
-    profile_id: Option<String>,
-) -> Result<Option<PrInfo>, String> {
-    crate::task::spawn_blocking(move || {
-        transcript_path(&cwd, &id, profile_id.as_deref())
-            .as_deref()
-            .and_then(transcript_head)
-            .and_then(|h| h.pr)
-    })
-    .await
-    .map_err(|e| e.to_string())
 }
 
 /// The same, wherever the transcript is.

@@ -129,7 +129,7 @@ pub struct NewSession {
 }
 
 /// Starts a fresh session and saves it; returns its saved record. Group,
-/// worktree, model and remote control default as the window's New dialog does.
+/// worktree, model and remote control default to the settings.
 pub async fn session_create(
     app: App,
     profile_id: Option<String>,
@@ -362,7 +362,7 @@ impl Viewing {
     }
 
     /// Drops a disconnected client's reports: its own and its pages'
-    /// (`<clientId>:<page>`), as the window keys them.
+    /// (`<clientId>:<page>`).
     pub fn forget(&self, client_id: &str) {
         if let Ok(mut m) = self.0.lock() {
             m.retain(|k, _| {
@@ -395,9 +395,8 @@ pub fn set_viewing(state: &Viewing, client_id: String, ids: Vec<String>, focused
     state.set(client_id, ids, focused == Some(true), Instant::now());
 }
 
-/// "Resume sessions on start" for a Mandor with no window (--headless), where
-/// no page runs to do it: starts each saved session that isn't running or
-/// suspended, in sidebar order and spaced out, like the window does.
+/// "Resume sessions on start": starts each saved session that isn't running or
+/// suspended, in sidebar order and spaced out.
 pub async fn resume_on_start(app: App) {
     let store = crate::store::read(app.state(), "");
     if store["settings"]["resumeOnStart"] != true {

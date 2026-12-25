@@ -28,7 +28,6 @@ mod sessions;
 mod shell_path;
 mod store;
 mod task;
-mod webeditor;
 mod webserver;
 mod worktree;
 

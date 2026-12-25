@@ -1,7 +1,7 @@
 //! Small edits to a profile's saved state for any client: rename, regroup,
 //! reorder, mute or pin a session; create, edit, reorder or delete a group;
 //! change settings. Each is one `store::update`, so a client needs neither the
-//! whole store blob nor the stale-save retry the window does around it.
+//! whole store blob nor a retry when another client saved first.
 
 use crate::app::App;
 use serde_json::{json, Map, Value};
@@ -209,7 +209,7 @@ fn move_session(
     Ok(())
 }
 
-/// `base`, or `base 2`, `base 3`... when taken, as the window's uniqueGroupName.
+/// `base`, or `base 2`, `base 3`... when taken.
 fn unique_group_name(groups: &[GroupRecord], base: &str) -> String {
     let taken = |n: &str| groups.iter().any(|g| g.name.as_deref() == Some(n));
     if !taken(base) {
@@ -232,7 +232,7 @@ fn create_group(
         .map(str::trim)
         .filter(|n| !n.is_empty())
         .unwrap_or("New group");
-    // The window's defaults: model null falls back to the default model setting.
+    // Model null falls back to the default model setting.
     let group = json!({
         "id": id,
         "name": unique_group_name(&view.groups, base),

@@ -127,21 +127,21 @@ pub enum Msg {
     Located(SessionRef, Location),
     /// Whether Mandor is being started.
     Starting(bool),
-    Chat(SessionRef, ChatMsg),
+    Chat(SessionRef, Box<ChatMsg>),
     Terminal(SessionRef, TerminalMsg),
     /// A passing word for the user.
     Say(String),
     /// What the user asked for went wrong.
     Trouble(String),
-    /// To close a session, once it is known whether it has a worktree.
     /// A notification about this session was pressed.
     OpenTold(String),
     /// What the phone's system tells about notifications is different.
     Device,
     Push(Result<Push>),
+    /// To close a session, once it is known whether it has a worktree.
     AskClose(SessionRef, Option<Worktree>),
     /// A folder looked into.
-    Folder(PickFor, Result<Folder>),
+    Folder(PickFor, Box<Result<Folder>>),
     /// Pictures and files for a message, by the number they were asked for with.
     Added(u64, Added),
     /// For the dialog that starts a session, by its visit.
@@ -636,7 +636,7 @@ impl App {
                 }
                 true
             }
-            Msg::Chat(at, msg) => self.chat_msg(at, msg),
+            Msg::Chat(at, msg) => self.chat_msg(at, *msg),
             Msg::Terminal(at, msg) => self.terminal_msg(&at, msg),
             Msg::Say(words) => {
                 self.say(words);
@@ -656,7 +656,7 @@ impl App {
                 true
             }
             Msg::AskClose(at, worktree) => self.answer_close(at, worktree),
-            Msg::Folder(what, folder) => self.folder_msg(what, folder),
+            Msg::Folder(what, folder) => self.folder_msg(what, *folder),
             Msg::Approvals(from, known, found) => self.take_approvals(from, &known, found),
             Msg::Update(there) => {
                 let changed = there != self.update;

@@ -1,14 +1,14 @@
 //! Chat sessions: `claude -p` driven over stream-json instead of a PTY.
 //!
-//! An opt-in alternative to the terminal session type. Each chat session is one
+//! The default kind of session (the terminal is the other). Each chat session is one
 //! long-lived `claude` process reading user messages and control requests as
 //! JSON lines on stdin and writing events as JSON lines on stdout. Permission
 //! prompts arrive as `control_request{can_use_tool}` (via the hidden
 //! `--permission-prompt-tool stdio`) and are answered with `chat_permission`.
 //!
 //! Events are batched into one `chat-event` per flush, like `pty-output`, and
-//! the non-partial ones are kept in a per-session log so a reloaded or remote
-//! client can rebuild the view with `chat_snapshot`. Earlier turns of a resumed
+//! the non-partial ones are kept in a per-session log so a client that connects
+//! later can rebuild the view with `chat_snapshot`. Earlier turns of a resumed
 //! session are not replayed by claude; `chat_history` reads them from the
 //! transcript instead.
 
@@ -68,7 +68,6 @@ struct ChatSession {
     stdin: Arc<Mutex<ChildStdin>>,
     profile_id: Option<String>,
     mcp_key: String,
-    started_at_ms: u64,
     // Transcript length when the process started: history is read up to here,
     // and everything after it arrives as live events.
     history_offset: u64,
@@ -256,20 +255,6 @@ struct ChatEvents {
 #[derive(Clone, Serialize)]
 struct ChatExit {
     id: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RunningChat {
-    id: String,
-    cwd: String,
-    profile_id: Option<String>,
-    idle_ms: u64,
-    started_at_ms: u64,
-    busy: bool,
-    status: Status,
-    /// The last logged event's `seq`, so a remote client can tell it missed events.
-    seq: u64,
 }
 
 #[derive(Serialize)]
@@ -759,8 +744,7 @@ fn question_text(ev: &Value) -> Option<String> {
     })
 }
 
-/// Status after a batch of events, as the frontend's chat-event listener
-/// derives it: a turn end or permission prompt needs attention, anything else
+/// Status after a batch of events: a turn end or permission prompt needs attention, anything else
 /// mid-turn means it is working again.
 fn settle_batch(sh: &mut Shared, needs_you: bool) {
     if needs_you {
@@ -808,7 +792,7 @@ fn str_at<'a>(v: &'a Value, pointer: &str) -> &'a str {
     v.pointer(pointer).and_then(Value::as_str).unwrap_or("")
 }
 
-/// The argument a tool card shows, like chat.js's toolArg.
+/// The argument a tool card shows.
 fn tool_arg(input: &Value) -> &str {
     const KEYS: [&str; 10] = [
         "command",
@@ -1147,43 +1131,9 @@ fn observe(sh: &mut Shared, ev: &Value) -> bool {
     true
 }
 
-#[allow(clippy::too_many_arguments)]
-pub async fn open_chat(
-    app: App,
-    id: String,
-    cwd: String,
-    resume: Option<String>,
-    session_id: Option<String>,
-    name: Option<String>,
-    worktree: bool,
-    model: Option<String>,
-    profile_id: Option<String>,
-    yolo: bool,
-    prompt: Option<String>,
-) -> Result<(), String> {
-    crate::session_tools::blocking(move || {
-        open_chat_now(
-            app.state(),
-            app.state(),
-            app.clone(),
-            id,
-            cwd,
-            resume,
-            session_id,
-            name,
-            worktree,
-            model,
-            profile_id,
-            yolo,
-            prompt,
-        )
-    })
-    .await
-}
-
 /// Blocking body of `open_chat`: scans transcripts and starts claude.
 #[allow(clippy::too_many_arguments)]
-pub fn open_chat_now(
+pub fn open_chat(
     state: &ChatState,
     pty_state: &PtyState,
     app: App,
@@ -1304,11 +1254,7 @@ pub fn open_chat_now(
     let batch_profile = profile_id.clone();
     let batch_stdin = stdin.clone();
     std::thread::spawn(move || {
-        loop {
-            let first = match rx.recv() {
-                Ok(ev) => ev,
-                Err(_) => break,
-            };
+        while let Ok(first) = rx.recv() {
             let mut pending = vec![first];
             let deadline = Instant::now() + FLUSH_INTERVAL;
             let disconnected = loop {
@@ -1438,7 +1384,6 @@ pub fn open_chat_now(
             stdin,
             profile_id,
             mcp_key,
-            started_at_ms: now_ms(),
             history_offset,
             shared: shared.clone(),
             pending_bash: Vec::new(),
@@ -1465,7 +1410,7 @@ pub fn open_chat_now(
     }
 
     if let Some(p) = prompt.filter(|p| resume.is_none() && !p.trim().is_empty()) {
-        chat_send_now(&state, &app, id, p, Vec::new())?;
+        chat_send_now(state, &app, id, p, Vec::new())?;
     }
     Ok(())
 }
@@ -1613,7 +1558,7 @@ pub fn chat_queued_images(
     id: String,
     uuid: String,
 ) -> Result<Vec<ChatImage>, String> {
-    with_session(&state, &id, |s| {
+    with_session(state, &id, |s| {
         let sh = s.shared.lock().map_err(|e| e.to_string())?;
         Ok(sh.queued_images.get(&uuid).cloned().unwrap_or_default())
     })
@@ -1816,7 +1761,7 @@ pub async fn chat_bash(
     if command.is_empty() {
         return Err("no command to run".into());
     }
-    let (place, shared) = with_session(&state, &id, |s| Ok((s.place(), s.shared.clone())))?;
+    let (place, shared) = with_session(state, &id, |s| Ok((s.place(), s.shared.clone())))?;
     let mut run = BashRun {
         command,
         output: BashOutput::default(),
@@ -1835,7 +1780,7 @@ pub async fn chat_bash(
     let [_, finished] = bash_events(&run);
     publish_local(&app, &id, &shared, finished);
     // The session may have ended while the command ran; nothing to send then.
-    let taken = with_session(&state, &id, |s| {
+    let taken = with_session(state, &id, |s| {
         s.pending_bash.push(run);
         save_pending(pending_path(&id).as_deref(), &s.pending_bash);
         let context: Vec<String> = s.pending_bash.iter().flat_map(bash_context).collect();
@@ -1857,7 +1802,7 @@ pub async fn chat_bash(
             &json!({"type": "user", "message": {"role": "user", "content": content}}),
         )
     })();
-    settle_pending(&state, &id, bash, written.is_ok());
+    settle_pending(state, &id, bash, written.is_ok());
     Ok(())
 }
 
@@ -1943,35 +1888,6 @@ pub fn close_chat(state: &ChatState, id: String) -> Result<(), String> {
         let _ = session.child.kill();
     }
     Ok(())
-}
-
-pub fn running_chats(state: &ChatState) -> Vec<RunningChat> {
-    let Ok(map) = state.sessions.lock() else {
-        return Vec::new();
-    };
-    map.iter()
-        .map(|(id, s)| {
-            let (busy, idle_ms, status, seq) = s
-                .shared
-                .lock()
-                .map(|mut sh| {
-                    let idle = sh.last_active.map(|t| t.elapsed().as_millis() as u64);
-                    let status = sh.status(Instant::now());
-                    (sh.busy, idle.unwrap_or(0), status, sh.seq)
-                })
-                .unwrap_or((false, 0, Status::Idle, 0));
-            RunningChat {
-                id: id.clone(),
-                cwd: s.cwd.clone(),
-                profile_id: s.profile_id.clone(),
-                idle_ms,
-                started_at_ms: s.started_at_ms,
-                busy,
-                status,
-                seq,
-            }
-        })
-        .collect()
 }
 
 /// Everything a client needs to rebuild a running chat's live part.
@@ -2250,7 +2166,7 @@ pub async fn chat_status(
     id: String,
     profile_id: Option<String>,
 ) -> Result<ChatStatus, String> {
-    let (mut status, until) = with_session(&state, &id, |s| {
+    let (mut status, until) = with_session(state, &id, |s| {
         let sh = s.shared.lock().map_err(|e| e.to_string())?;
         let status = ChatStatus {
             busy: sh.busy,

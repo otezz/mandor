@@ -54,7 +54,7 @@ impl App {
                 let found = api.invoke_on(machine, "browse_dir", look).await?;
                 Ok(serde_json::from_value(found)?)
             };
-            link.post(Msg::Folder(what, folder().await));
+            link.post(Msg::Folder(what, Box::new(folder().await)));
         });
     }
 

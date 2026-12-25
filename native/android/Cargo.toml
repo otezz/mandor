@@ -13,10 +13,8 @@ crate-type = ["cdylib"]
 [lints.rust]
 unsafe_code = "deny"
 
-[dependencies]
+[target.'cfg(target_os = "android")'.dependencies]
 mandor-ui = { path = "../ui" }
 log = "0.4"
 rune = { workspace = true, features = ["default"] }
-
-[target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

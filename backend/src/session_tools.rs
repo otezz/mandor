@@ -1,8 +1,7 @@
 //! The session tools that change sessions: create, message, resume, suspend and
-//! close. They run here rather than in a window, so they work with no window
-//! open. Each acts like one more client: it starts or stops claude with the same
-//! commands a window calls, then saves the session list to the shared store,
-//! whose `store-update` brings every window and browser up to date.
+//! close. Each acts like one more client: it starts or stops claude, then saves
+//! the session list to the shared store, whose `store-update` brings every client
+//! up to date.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -116,7 +115,7 @@ pub(crate) fn snapshot_now(app: &App, profile: Option<&str>) -> Snapshot {
     }
 }
 
-/// The settings these tools follow, with the window's defaults.
+/// The settings the backend follows, with their defaults.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Settings {
     pub chat_by_default: bool,
@@ -147,8 +146,7 @@ impl Settings {
     }
 }
 
-/// `settings.suspendIdle` and `Number(settings.suspendIdleHours) || 0`, as the
-/// window read them: off unless both are set.
+/// Off unless both are set. The hours may be saved as text.
 fn suspend_idle(s: &Value) -> Option<Duration> {
     if !s.get("suspendIdle").is_some_and(truthy) {
         return None;
@@ -162,7 +160,7 @@ fn suspend_idle(s: &Value) -> Option<Duration> {
     Some(Duration::from_secs_f64(hours * 3600.0))
 }
 
-/// JavaScript truthiness, as the window reads its records and arguments.
+/// JavaScript truthiness: claude and older saved lists aren't strict about types.
 fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
@@ -185,7 +183,7 @@ pub(crate) fn record_flag(e: &Entry, key: &str) -> bool {
     e.record.as_ref().is_some_and(|r| extra_flag(&r.extra, key))
 }
 
-/// By id, or by name ignoring case, as the window's findGroup.
+/// By id, or by name ignoring case.
 fn find_group<'a>(groups: &'a [GroupRecord], r: &str) -> Option<&'a GroupRecord> {
     let lower = r.trim().to_lowercase();
     groups
@@ -193,7 +191,7 @@ fn find_group<'a>(groups: &'a [GroupRecord], r: &str) -> Option<&'a GroupRecord>
         .find(|g| g.id == r || g.name.as_deref().is_some_and(|n| n.to_lowercase() == lower))
 }
 
-/// The group whose folder holds `cwd`, as the window's autoGroupFor.
+/// The group whose folder holds `cwd`.
 pub(crate) fn auto_group_for(groups: &[GroupRecord], cwd: &str) -> Option<String> {
     groups
         .iter()
@@ -331,7 +329,7 @@ pub(crate) fn spawn(
     };
     let profile = profile.map(str::to_string);
     if chat {
-        crate::chat::open_chat_now(
+        crate::chat::open_chat(
             app.state(),
             app.state(),
             app.clone(),
@@ -358,7 +356,7 @@ pub(crate) fn spawn(
     } else {
         // --remote-control with --resume fails to reattach, so fresh only.
         let remote = remote && resume.is_none();
-        crate::pty::open_pty_now(
+        crate::pty::open_pty(
             app.state(),
             app.state(),
             app.clone(),
@@ -509,7 +507,7 @@ fn create(app: &App, caller: &Caller, a: &Value) -> Result<String, String> {
     ))
 }
 
-/// A session record as the window's sharedSessions writes one.
+/// A session as it is saved.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn new_record(
     id: &str,
@@ -781,7 +779,7 @@ pub(crate) async fn suspend_now(
     .await
 }
 
-/// `a.sessions.map(String)`, as the window read the list.
+/// A list of sessions as text, whatever claude sent for each.
 fn refs_arg(v: &Value) -> Vec<String> {
     match v {
         Value::Array(items) => items
@@ -1065,8 +1063,7 @@ pub async fn peer_call(app: &App, a: &Value, profile: Option<String>) -> Result<
 
 // --- approval ---
 
-/// Asks the user, in whichever Mandor client they answer first (the desktop
-/// window or a browser), to approve a session tool's action, whatever the
+/// Asks the user, in whichever Mandor client they answer first, to approve a session tool's action, whatever the
 /// calling claude's own permission settings allow.
 #[derive(Default)]
 pub struct Approvals {

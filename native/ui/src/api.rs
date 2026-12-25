@@ -468,6 +468,50 @@ impl Api {
     }
 }
 
+/// Where Mandor keeps how it is reached, on this computer (`store_dir` in the backend).
+fn own_remote_file(var: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let home = || var("HOME").map(PathBuf::from);
+    let data = if cfg!(target_os = "macos") {
+        home()?.join("Library/Application Support")
+    } else {
+        match var("XDG_DATA_HOME") {
+            Some(data) => data.into(),
+            None => home()?.join(".local/share"),
+        }
+    };
+    Some(data.join("mandor/store/remote.json"))
+}
+
+/// The address and token of the Mandor to talk to: the one on this computer, unless
+/// `MANDOR_URL`, `MANDOR_TOKEN` or `MANDOR_TOKEN_FILE` say otherwise. Never logged.
+pub fn access(var: impl Fn(&str) -> Option<String>) -> Result<(String, String)> {
+    let usual = || "http://127.0.0.1:7420".to_owned();
+    let url = var("MANDOR_URL");
+    if let Some(token) = var("MANDOR_TOKEN") {
+        return Ok((url.unwrap_or_else(usual), token));
+    }
+    let named = var("MANDOR_TOKEN_FILE").map(PathBuf::from);
+    let read = |path: &Path| -> Result<Value> {
+        let file = std::fs::read(path).with_context(|| format!("can't read {}", path.display()))?;
+        Ok(serde_json::from_slice(&file)?)
+    };
+    let word = |remote: &Value| remote["token"].as_str().unwrap_or_default().to_owned();
+    if let Some(path) = named {
+        return Ok((url.unwrap_or_else(usual), word(&read(&path)?)));
+    }
+    if url.is_some() {
+        // This computer's token is no business of another address.
+        return Err(anyhow!("set MANDOR_TOKEN or MANDOR_TOKEN_FILE too"));
+    }
+    // Mandor makes the file when it first starts.
+    let remote = match own_remote_file(var).filter(|path| path.exists()) {
+        Some(path) => read(&path)?,
+        None => Value::Null,
+    };
+    let port = remote["port"].as_u64().unwrap_or(7420);
+    Ok((format!("http://127.0.0.1:{port}"), word(&remote)))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -749,48 +793,4 @@ pub(crate) mod tests {
         assert!(asked.contains("/api/upload?name=a%20note.txt"), "{asked}");
         assert!(asked.ends_with("{own words}"));
     }
-}
-
-/// Where Mandor keeps how it is reached, on this computer (`store_dir` in the backend).
-fn own_remote_file(var: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    let home = || var("HOME").map(PathBuf::from);
-    let data = if cfg!(target_os = "macos") {
-        home()?.join("Library/Application Support")
-    } else {
-        match var("XDG_DATA_HOME") {
-            Some(data) => data.into(),
-            None => home()?.join(".local/share"),
-        }
-    };
-    Some(data.join("mandor/store/remote.json"))
-}
-
-/// The address and token of the Mandor to talk to: the one on this computer, unless
-/// `MANDOR_URL`, `MANDOR_TOKEN` or `MANDOR_TOKEN_FILE` say otherwise. Never logged.
-pub fn access(var: impl Fn(&str) -> Option<String>) -> Result<(String, String)> {
-    let usual = || "http://127.0.0.1:7420".to_owned();
-    let url = var("MANDOR_URL");
-    if let Some(token) = var("MANDOR_TOKEN") {
-        return Ok((url.unwrap_or_else(usual), token));
-    }
-    let named = var("MANDOR_TOKEN_FILE").map(PathBuf::from);
-    let read = |path: &Path| -> Result<Value> {
-        let file = std::fs::read(path).with_context(|| format!("can't read {}", path.display()))?;
-        Ok(serde_json::from_slice(&file)?)
-    };
-    let word = |remote: &Value| remote["token"].as_str().unwrap_or_default().to_owned();
-    if let Some(path) = named {
-        return Ok((url.unwrap_or_else(usual), word(&read(&path)?)));
-    }
-    if url.is_some() {
-        // This computer's token is no business of another address.
-        return Err(anyhow!("set MANDOR_TOKEN or MANDOR_TOKEN_FILE too"));
-    }
-    // Mandor makes the file when it first starts.
-    let remote = match own_remote_file(var).filter(|path| path.exists()) {
-        Some(path) => read(&path)?,
-        None => Value::Null,
-    };
-    let port = remote["port"].as_u64().unwrap_or(7420);
-    Ok((format!("http://127.0.0.1:{port}"), word(&remote)))
 }

@@ -88,7 +88,7 @@ pub fn ensure_tools_on_path() {
                 .and_then(|m| m.modified())
                 .ok()
                 .and_then(|t| t.elapsed().ok())
-                .map_or(true, |age| age.as_secs() > 24 * 60 * 60);
+                .is_none_or(|age| age.as_secs() > 24 * 60 * 60);
             if stale {
                 let path = path.clone();
                 std::thread::spawn(move || write_shell_path_cache(&path, &probe_shell_path()));

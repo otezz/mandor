@@ -44,7 +44,6 @@ impl Program {
 pub fn quit(app: &App) -> ! {
     app.state::<crate::pty::PtyState>().kill_all();
     app.state::<crate::chat::ChatState>().kill_all();
-    app.state::<crate::webeditor::WebEditor>().stop();
     std::process::exit(0)
 }
 

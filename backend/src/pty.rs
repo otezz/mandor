@@ -12,8 +12,8 @@ use serde::Serialize;
 
 use crate::runtime::{PtyRuntime, RuntimeHandle, SessionRuntime};
 
-/// PTY output is a high-frequency stream; per-read Tauri events jank WebKitGTK's
-/// IPC. A reader thread pushes raw chunks over a channel and a batcher thread
+/// PTY output is a high-frequency stream, and each event has a cost of its own
+/// in every client. A reader thread pushes raw chunks over a channel and a batcher thread
 /// coalesces them — flushing once ~8ms have passed or ~16KB has accumulated —
 /// then emits a single base64 `pty-output` event.
 const FLUSH_BYTES: usize = 16 * 1024;
@@ -26,17 +26,13 @@ struct PtySession {
     child: Box<dyn Child + Send + Sync>,
     // For incognito sessions: a throwaway CLAUDE_CONFIG_DIR to delete on teardown.
     incognito_dir: Option<PathBuf>,
-    // The window/profile that owns this session (None = default window). Lets each
-    // window reconnect only to its own PTYs on reload.
+    // The profile this session belongs to (None = the default one).
     profile_id: Option<String>,
     // When output last flowed or input was last sent — the one ground-truth idle
-    // clock, shared by every connected client (desktop + any remote browser via
-    // webserver.rs). Frontend idle-auto-suspend used to guess this per-client from
-    // whatever that client happened to observe, which left a freshly-connected
-    // client with no history to guess from — see running_ptys' idle_ms.
+    // clock, shared by every client (see running_ptys' idle_ms).
     last_active: Arc<Mutex<Instant>>,
     // Every currently-known client's own desired (cols, rows) for this session.
-    // Multiple clients (desktop + any remote browser) can view and type into the
+    // Multiple clients can view and type into the
     // same session at once, but a resize is exclusive — the PTY only has one
     // real size. Absent an explicit pin (below), the applied size is the min
     // across every entry here, so nothing gets cut off for anyone (same idea as
@@ -140,8 +136,8 @@ fn profiles_base() -> Option<PathBuf> {
     data.map(|d| d.join("mandor").join(name))
 }
 
-/// A single profile's config dir, `profiles_base/<id>`. `id` is a UUID from the
-/// frontend; reject anything path-like as a traversal guard.
+/// A single profile's config dir, `profiles_base/<id>`. `id` is a UUID from a
+/// client; reject anything path-like as a traversal guard.
 pub fn profile_dir(id: &str) -> Option<PathBuf> {
     if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
         return None;
@@ -521,7 +517,7 @@ pub(crate) fn slugify(name: &str) -> String {
 }
 
 /// Tells every client a session's process is up, so one that didn't start it
-/// (the desktop, when a phone did) can show it as live.
+/// (the window, when a phone did) can show it as live.
 pub(crate) fn emit_started(app: &App, id: &str) {
     app.emit("session-started", SessionStarted { id: id.to_string() });
 }
@@ -548,51 +544,7 @@ pub(crate) fn emit_started(app: &App, id: &str) {
 /// - `prompt`: first message for a fresh session (claude's positional prompt),
 ///   used when another session creates this one through the session tools.
 #[allow(clippy::too_many_arguments)]
-pub async fn open_pty(
-    app: App,
-    id: String,
-    cwd: String,
-    cols: u16,
-    rows: u16,
-    resume: Option<String>,
-    name: Option<String>,
-    worktree: bool,
-    session_id: Option<String>,
-    model: Option<String>,
-    remote_control: bool,
-    incognito: bool,
-    profile_id: Option<String>,
-    yolo: bool,
-    prompt: Option<String>,
-) -> Result<(), String> {
-    crate::session_tools::blocking(move || {
-        open_pty_now(
-            app.state(),
-            app.state(),
-            app.clone(),
-            id,
-            cwd,
-            cols,
-            rows,
-            resume,
-            name,
-            worktree,
-            session_id,
-            model,
-            remote_control,
-            incognito,
-            profile_id,
-            yolo,
-            prompt,
-        )
-    })
-    .await
-}
-
-/// Blocking body of `open_pty`: scans transcripts, may copy a config dir, and
-/// starts claude.
-#[allow(clippy::too_many_arguments)]
-pub fn open_pty_now(
+pub fn open_pty(
     state: &PtyState,
     chat_state: &crate::chat::ChatState,
     app: App,
@@ -653,8 +605,8 @@ pub fn open_pty_now(
     {
         cmd.env("LC_CTYPE", "UTF-8");
     }
-    // Make claude ring the terminal bell on its notifications so our onBell hook
-    // fires (attention indicator, desktop notification, bell sound). Scoped to
+    // Make claude ring the terminal bell on its notifications so that the
+    // session is marked as needing the user. Scoped to
     // this session via --settings; the user's global config is untouched, and it
     // works on resume too (unlike --remote-control).
     cmd.arg("--settings");
@@ -765,11 +717,7 @@ pub fn open_pty_now(
     let batch_profile = profile_id.clone().filter(|p| !p.is_empty());
     std::thread::spawn(move || {
         let engine = base64::engine::general_purpose::STANDARD;
-        loop {
-            let mut pending = match rx.recv() {
-                Ok(chunk) => chunk,
-                Err(_) => break,
-            };
+        while let Ok(mut pending) = rx.recv() {
             let disconnected = loop {
                 if pending.len() >= FLUSH_BYTES {
                     break false;
@@ -932,7 +880,7 @@ pub fn set_claude_path(state: &PtyState, path: Option<String>) {
     }
 }
 
-/// Live PTYs (id + cwd), for reconnect-on-reload.
+/// Live PTYs, for a client that connects while they run.
 pub fn running_ptys(state: &PtyState) -> Vec<RunningPty> {
     let now = Instant::now();
     state

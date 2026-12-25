@@ -11,14 +11,10 @@ serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
 portable-pty = "0.9.0"
 base64 = "0.22.1"
-# Cross-platform system-font enumeration for the terminal-font picker.
-fontdb = "0.23"
 notify-rust = "4"
 axum = { version = "0.8.9", features = ["ws"] }
 tower-http = { version = "0.7.0", features = ["fs", "compression-gzip", "compression-br"] }
 tokio = { version = "1.53.1", features = ["sync", "rt", "macros", "net", "io-util", "rt-multi-thread", "signal", "time"] }
-hyper = { version = "1", features = ["client", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
 rust-embed = "8.12.0"
 # Already part of tower-http's compression (page.rs).
 brotli-decompressor = "5"
@@ -38,5 +34,4 @@ vt100 = "0.18.1"
 time = { version = "0.3", features = ["parsing"] }
 
 [target.'cfg(unix)'.dependencies]
-# Stops the whole `code serve-web` process group (see webeditor.rs).
 libc = "0.2"

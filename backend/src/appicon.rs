@@ -178,7 +178,7 @@ mod tests {
             dir.join("icons/hicolor/64x64/apps/com.example.Ed.png"),
             "small",
         );
-        let url = icon_for("ed --wait", &[dir.clone()]).unwrap();
+        let url = icon_for("ed --wait", std::slice::from_ref(&dir)).unwrap();
         assert_eq!(url, "data:image/png;base64,c21hbGw=");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -187,9 +187,9 @@ mod tests {
     fn falls_back_to_an_icon_named_after_the_program() {
         let dir = scratch("fallback");
         write(dir.join("pixmaps/kitty.svg"), "<svg/>");
-        let url = icon_for("kitty --directory {path}", &[dir.clone()]).unwrap();
+        let url = icon_for("kitty --directory {path}", std::slice::from_ref(&dir)).unwrap();
         assert!(url.starts_with("data:image/svg+xml;base64,"));
-        assert_eq!(icon_for("nothing-here", &[dir.clone()]), None);
+        assert_eq!(icon_for("nothing-here", std::slice::from_ref(&dir)), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -203,7 +203,7 @@ mod tests {
             &format!("[Desktop Entry]\nExec=/x/zed %U\nIcon={}\n", icon.display()),
         );
         assert_eq!(
-            icon_for("zed", &[dir.clone()]).as_deref(),
+            icon_for("zed", std::slice::from_ref(&dir)).as_deref(),
             Some("data:image/png;base64,eg==")
         );
         std::fs::remove_dir_all(dir).unwrap();

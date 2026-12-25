@@ -299,9 +299,9 @@ fn starts_words(typed: &str, name: &str) -> bool {
             .split_once(['-', '_', ':', '/', ' '])
             .unwrap_or((left, ""));
         let both = typed.chars().zip(word.chars());
-        let mut shared = both.take_while(|(a, b)| a == b).map(|(a, _)| a);
+        let shared = both.take_while(|(a, b)| a == b).map(|(a, _)| a);
         let mut upto = 0;
-        while let Some(c) = shared.next() {
+        for c in shared {
             upto += c.len_utf8();
             if starts_words(&typed[upto..], rest) {
                 return true;

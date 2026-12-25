@@ -328,7 +328,7 @@ pub(crate) struct Entry {
     pub record: Option<SessionRecord>,
 }
 
-/// Status as the frontend's sessionStatus reports it.
+/// The one word for what a session is doing.
 pub(crate) fn status_of(
     live: Option<&RuntimeHandle>,
     suspended: bool,
@@ -356,7 +356,7 @@ pub(crate) fn status_of(
     }
 }
 
-/// `rec.name || baseName(rec.cwd)`, as the window names a saved session.
+/// A saved session's name, or else its folder's.
 fn display_name(name: Option<String>, cwd: Option<&str>) -> String {
     if let Some(name) = name.filter(|n| !n.is_empty()) {
         return name;
@@ -481,7 +481,7 @@ struct SessionOut<'a> {
     created_by: Option<&'a str>,
 }
 
-/// The same JSON the window's list_sessions returns: `JSON.stringify(v, null, 1)`.
+/// What list_sessions returns, indented by one space to save tokens.
 fn list_json(
     you: &str,
     machines: &[String],
@@ -522,7 +522,7 @@ fn list_json(
     String::from_utf8(buf).map_err(|e| e.to_string())
 }
 
-/// `String(a.session || "")`, as the window reads a session argument.
+/// The session argument as text, whatever claude sent for it.
 pub(crate) fn ref_arg(v: &Value) -> String {
     match v {
         Value::Null | Value::Bool(false) => String::new(),
@@ -531,7 +531,7 @@ pub(crate) fn ref_arg(v: &Value) -> String {
     }
 }
 
-/// By id first, then by exact name, with the window's error messages.
+/// By id first, then by exact name.
 pub(crate) fn find_ref<'a>(entries: &'a [Entry], r: &str) -> Result<&'a Entry, String> {
     if let Some(e) = entries.iter().find(|e| e.id == r) {
         return Ok(e);
@@ -648,7 +648,6 @@ mod tests {
         a.created_by = Some("s0".into());
         let b = entry("s2", "two", Some("gone"), "suspended");
         let out = list_json("s0", &[], &groups, &[a, b]).unwrap();
-        // What JSON.stringify(value, null, 1) prints for the same value.
         let expected = [
             "{",
             " \"you\": \"s0\",",

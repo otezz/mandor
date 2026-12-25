@@ -183,7 +183,7 @@ pub(super) fn attachments(images: &[Attachment]) -> Vec<Value> {
 
 impl Link {
     pub(super) fn chat(&self, at: &SessionRef, msg: ChatMsg) {
-        self.post(Msg::Chat(at.clone(), msg));
+        self.post(Msg::Chat(at.clone(), Box::new(msg)));
     }
 
     /// Runs `work` off the window's thread.

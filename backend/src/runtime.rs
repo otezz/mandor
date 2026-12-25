@@ -243,8 +243,7 @@ impl SessionRuntime for PtyRuntime {
         self.title.clone()
     }
 
-    /// Scrollback plus screen, trailing blank rows dropped, like the frontend's
-    /// screenText over xterm's buffer.
+    /// Scrollback plus screen, trailing blank rows dropped.
     fn text(&mut self, lines: usize) -> String {
         let screen = self.parser.screen_mut();
         let (rows, cols) = screen.size();
@@ -400,9 +399,8 @@ mod tests {
         let mut titles = Vec::new();
         for chunk in bytes.chunks(512) {
             rt.feed(chunk, at);
-            let t = rt.title();
-            if t.is_some() && titles.last() != t.as_ref() {
-                titles.push(t.unwrap());
+            if let Some(t) = rt.title().filter(|t| titles.last() != Some(t)) {
+                titles.push(t);
             }
         }
         titles

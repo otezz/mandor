@@ -1,24 +1,9 @@
-//! Shared app state (sessions, groups, settings, ...) owned by the backend so
-//! every connected client — the local desktop webview *and* any remote browser
-//! attached via the web server (see `webserver.rs`) — sees the same data.
+//! The state every client shares (sessions, groups, settings), kept by the backend so
+//! that the window, a browser and a phone all see the same.
 //!
-//! Before this module the sidebar's sessions/groups/settings lived only in the
-//! webview's own `localStorage`, which is why a remote browser could never share
-//! them: it's a different browser origin with its own storage bucket entirely.
-//! Moving the source of truth here means "the same session, viewed
-//! independently" is real, not cosmetic.
-//!
-//! Each profile (see `pty::profile_dir`) gets its own store file, mirroring the
-//! pre-existing per-profile `mandor-term.sidebar.<id>` localStorage
-//! partitioning. The store's *contents* are opaque JSON to Rust — whatever blob
-//! the frontend wants persisted — so the frontend's evolving session/settings
-//! schema doesn't have to be duplicated as Rust structs; this module's job is
-//! durability and fan-out, not understanding the shape.
-//!
-//! Per-client UI state (which session is focused, split-view layout, whether
-//! the sidebar is collapsed) deliberately stays OUT of this store and in each
-//! client's own localStorage — that's what makes two simultaneous clients have
-//! independent views of the same shared sessions.
+//! Each profile has its own file. What a client doesn't know about in it is kept as it
+//! is, so an older one can't lose what a newer one saved. What belongs to one client
+//! only (the session it shows, whether its sidebar is open) stays with that client.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -33,10 +18,7 @@ pub struct StoreState {
     cache: Mutex<HashMap<String, Value>>,
 }
 
-/// Broadcast to every window/client when any one of them saves, so a remote
-/// browser (and any other open window) picks up changes made elsewhere without
-/// polling. Desktop windows already have a `listen("store-update", ...)`-style
-/// hookup for other events; this follows the same shape.
+/// Sent to every client when any of them changes something.
 #[derive(Clone, Serialize)]
 struct StoreUpdate {
     #[serde(rename = "profileId")]
@@ -78,10 +60,7 @@ fn load_from_disk(profile_id: &str) -> Value {
 }
 
 /// Write via a temp file + rename so a crash mid-write can't leave a corrupt,
-/// half-written store — this file is now the single source of truth for the
-/// session list, so torn writes are a real risk worth guarding against (unlike
-/// localStorage's own backing store, an app crash here has no journal to recover
-/// from).
+/// half-written store: the session list is nowhere else.
 fn save_to_disk(profile_id: &str, value: &Value) {
     if let Some(path) = store_file(profile_id) {
         let _ = save_to_disk_at(&path, value);
@@ -99,7 +78,7 @@ fn save_to_disk_at(path: &Path, value: &Value) -> Result<(), String> {
 }
 
 pub fn get_store(state: &StoreState, profile_id: Option<String>) -> Value {
-    read(&state, &profile_id.unwrap_or_default())
+    read(state, &profile_id.unwrap_or_default())
 }
 
 /// A profile's store blob ("" = the default profile), cached after first load.
@@ -114,7 +93,7 @@ pub fn read(state: &StoreState, profile_id: &str) -> Value {
 }
 
 /// A typed, read-only view of the fields the backend needs from a store blob.
-/// The frontend owns the shape: unknown fields are kept in `extra`, and an
+/// Unknown fields are kept in `extra`, and an
 /// entry that doesn't parse is skipped rather than failing the whole view.
 #[derive(Default, Deserialize, Serialize)]
 pub struct StoreView {
@@ -197,23 +176,11 @@ where
     })
 }
 
-pub(crate) const STALE: &str = "stale store";
-
 fn rev(value: &Value) -> u64 {
     value.get("rev").and_then(Value::as_u64).unwrap_or(0)
 }
 
-/// Saves `value` as the next revision, unless the store moved past `base_rev`:
-/// a client that missed someone else's save (a phone asleep through it) would
-/// otherwise write its old session list back over theirs.
-fn next_revision(
-    current: &Value,
-    mut value: Value,
-    base_rev: Option<u64>,
-) -> Result<Value, String> {
-    if base_rev != Some(rev(current)) {
-        return Err(STALE.into());
-    }
+fn next_revision(current: &Value, mut value: Value) -> Result<Value, String> {
     let obj = value
         .as_object_mut()
         .ok_or("store value must be an object")?;
@@ -221,53 +188,8 @@ fn next_revision(
     Ok(value)
 }
 
-pub async fn save_store(
-    app: App,
-    profile_id: Option<String>,
-    value: Value,
-    base_rev: Option<u64>,
-) -> Result<u64, String> {
-    crate::session_tools::blocking(move || {
-        save_store_now(&app, app.state(), profile_id, value, base_rev)
-    })
-    .await
-}
-
-/// Blocking body of `save_store`: writes the store file.
-fn save_store_now(
-    app: &App,
-    state: &StoreState,
-    profile_id: Option<String>,
-    value: Value,
-    base_rev: Option<u64>,
-) -> Result<u64, String> {
-    let key = profile_id.unwrap_or_default();
-    let value = {
-        let mut cache = state.cache.lock().unwrap();
-        let current = cache
-            .entry(key.clone())
-            .or_insert_with(|| load_from_disk(&key));
-        let value = next_revision(current, value, base_rev)?;
-        *current = value.clone();
-        save_to_disk(&key, &value);
-        value
-    };
-    let saved = rev(&value);
-    // Fire-and-forget: the saving client already has this value locally, so a
-    // failed/absent listener elsewhere is fine — this is only for OTHER clients.
-    app.emit(
-        "store-update",
-        StoreUpdate {
-            profile_id: key,
-            value,
-        },
-    );
-    Ok(saved)
-}
-
 /// Changes a profile's store on the backend's own behalf (the session tools),
-/// saving it as the next revision and telling every client, like a save from
-/// one more client. Nothing is saved when `change` fails.
+/// saving it as the next revision and telling every client. Nothing is saved when `change` fails.
 pub fn update<T>(
     app: &App,
     profile_id: &str,
@@ -282,7 +204,7 @@ pub fn update<T>(
         let mut view = StoreView::from_value(current.clone());
         let out = change(&mut view)?;
         let value = serde_json::to_value(view).map_err(|e| e.to_string())?;
-        let value = next_revision(current, value, Some(rev(current)))?;
+        let value = next_revision(current, value)?;
         *current = value.clone();
         save_to_disk(profile_id, &value);
         (value, out)
@@ -467,8 +389,7 @@ pub fn patch_remote_config(patch: Value) -> Result<Value, String> {
     Ok(remote_config_view(&new))
 }
 
-/// The profile registry (`[{ id, name }]`), shared by every window and remote
-/// browser so any of them can list and switch profiles. App-wide like the
+/// The profile registry (`[{ id, name }]`), shared by every client so any of them can list and switch profiles. App-wide like the
 /// remote config, so it sits in its own file next to the per-profile stores.
 /// Dev builds keep their own, matching their separate profile dirs.
 fn profiles_file() -> Option<PathBuf> {
@@ -609,16 +530,11 @@ mod tests {
     }
 
     #[test]
-    fn saves_on_top_of_the_current_revision_only() {
-        let first = next_revision(&json!({}), json!({"sessions": []}), Some(0)).unwrap();
+    fn each_save_is_the_next_revision() {
+        let first = next_revision(&json!({}), json!({"sessions": []})).unwrap();
         assert_eq!(first["rev"], 1);
-        let second = next_revision(&first, json!({"sessions": [1]}), Some(1)).unwrap();
+        let second = next_revision(&first, json!({"sessions": [1]})).unwrap();
         assert_eq!(second, json!({"sessions": [1], "rev": 2}));
-        assert_eq!(
-            next_revision(&second, json!({"sessions": []}), Some(1)).unwrap_err(),
-            STALE
-        );
-        assert_eq!(next_revision(&second, json!({}), None).unwrap_err(), STALE);
-        assert!(next_revision(&second, json!([]), Some(2)).is_err());
+        assert!(next_revision(&second, json!([])).is_err());
     }
 }

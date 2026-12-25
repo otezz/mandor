@@ -198,13 +198,16 @@ fn copyable<S: 'static>(ui: &Ui, shown: El, code: &str, copy: Copier<S>) -> El {
     col().w_full().hover_group().child(shown).child(button)
 }
 
+/// Changes whether the lines of a block of code are wrapped, by its number.
+pub type Flip<S> = Rc<dyn Fn(&mut S, usize)>;
+
 /// What can be done with the blocks of code in Markdown.
 pub struct CodeActions<S> {
     pub copy: Copier<S>,
     /// The blocks whose long lines scroll sideways instead of being wrapped.
     pub unwrapped: Vec<usize>,
     /// Changes that for one; without it they stay wrapped.
-    pub flip: Option<Rc<dyn Fn(&mut S, usize)>>,
+    pub flip: Option<Flip<S>>,
 }
 
 impl<S> CodeActions<S> {
@@ -226,7 +229,7 @@ fn code_card<S: 'static>(
     card: El,
     code: &CodeFrame,
     copy: Copier<S>,
-    flip: Option<Rc<dyn Fn(&mut S, usize)>>,
+    flip: Option<Flip<S>>,
 ) -> El {
     let long = code.source.lines().any(|l| l.chars().count() > LONG_LINE);
     let index = code.index;
@@ -330,6 +333,7 @@ fn linked<S>(prose: El, links: &Links<S>) -> El {
 }
 
 /// What claude says, as Markdown.
+#[allow(clippy::too_many_arguments)]
 pub fn prose<S: 'static>(
     ui: &Ui,
     source: &Arc<str>,

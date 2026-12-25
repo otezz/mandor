@@ -26,7 +26,7 @@ const PING_EVERY: Duration = Duration::from_secs(30);
 const SILENT_LIMIT: Duration = Duration::from_secs(75);
 
 /// A session's live output is relayed only to who shows it: every event
-/// crosses into a webview or a network, and a busy peer streams a lot.
+/// crosses a network, and a busy peer streams a lot.
 const STREAMS: [&str; 2] = ["chat-event", "pty-output"];
 
 /// A session on a machine: (machine, session).

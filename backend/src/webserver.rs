@@ -56,7 +56,7 @@ pub async fn serve(app: App, listener: TcpListener, config: RemoteConfig) -> Res
     let token = config.token.trim().to_string();
     let cookie = token_cookie_name(config.port);
     let router = crate::page::mount(Router::new());
-    let router = crate::webeditor::mount(router, editor_proxy)
+    let router = router
         .route("/ws", get(ws_handler))
         // Above the 2 MB default: a chat message can carry pasted images.
         .route(
@@ -195,10 +195,6 @@ const UPLOAD_RETENTION: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 fn uploads_dir() -> Option<PathBuf> {
     pty::mandor_cache_dir().map(|c| c.join("uploads"))
-}
-
-async fn editor_proxy(State(app): State<App>, req: axum::extract::Request) -> Response {
-    crate::webeditor::proxy(app, req).await
 }
 
 fn upload_route<S: Clone + Send + Sync + 'static>() -> axum::routing::MethodRouter<S> {
@@ -384,27 +380,6 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
     let chat_state = app.state::<ChatState>();
     let store_state = app.state::<StoreState>();
     match command {
-        "open_pty" => {
-            pty::open_pty(
-                app.clone(),
-                req_str(&args, "id")?,
-                req_str(&args, "cwd")?,
-                num_u16(&args, "cols")?,
-                num_u16(&args, "rows")?,
-                opt_str(&args, "resume"),
-                opt_str(&args, "name"),
-                flag(&args, "worktree"),
-                opt_str(&args, "sessionId"),
-                opt_str(&args, "model"),
-                flag(&args, "remoteControl"),
-                flag(&args, "incognito"),
-                opt_str(&args, "profileId"),
-                flag(&args, "yolo"),
-                opt_str(&args, "prompt"),
-            )
-            .await?;
-            Ok(Value::Null)
-        }
         "write_pty" => {
             pty::write_pty(pty_state, req_str(&args, "id")?, req_str(&args, "data")?)?;
             Ok(Value::Null)
@@ -425,10 +400,6 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
                 req_str(&args, "id")?,
                 req_str(&args, "clientId")?,
             )?;
-            Ok(Value::Null)
-        }
-        "close_pty" => {
-            pty::close_pty(pty_state, req_str(&args, "id")?)?;
             Ok(Value::Null)
         }
         "set_claude_path" => {
@@ -626,23 +597,6 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
             );
             Ok(Value::Null)
         }
-        "open_chat" => {
-            chat::open_chat(
-                app.clone(),
-                req_str(&args, "id")?,
-                req_str(&args, "cwd")?,
-                opt_str(&args, "resume"),
-                opt_str(&args, "sessionId"),
-                opt_str(&args, "name"),
-                flag(&args, "worktree"),
-                opt_str(&args, "model"),
-                opt_str(&args, "profileId"),
-                flag(&args, "yolo"),
-                opt_str(&args, "prompt"),
-            )
-            .await?;
-            Ok(Value::Null)
-        }
         "chat_send" => {
             chat::chat_send(
                 app.clone(),
@@ -694,11 +648,6 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
             .await?;
             Ok(Value::Null)
         }
-        "close_chat" => {
-            chat::close_chat(chat_state, req_str(&args, "id")?)?;
-            Ok(Value::Null)
-        }
-        "running_chats" => to_value(chat::running_chats(chat_state)),
         "chat_location" => to_value(
             chat::chat_location(chat_state, req_str(&args, "id")?, req_str(&args, "cwd")?).await?,
         ),
@@ -738,22 +687,6 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
         "list_sessions" => {
             to_value(crate::sessions::list_sessions(opt_str(&args, "profileId")).await?)
         }
-        "session_mtimes" => to_value(
-            crate::sessions::session_mtimes(
-                serde_json::from_value(args.get("ids").cloned().unwrap_or_default())
-                    .map_err(|e| format!("ids: {e}"))?,
-                opt_str(&args, "profileId"),
-            )
-            .await?,
-        ),
-        "session_pr" => to_value(
-            crate::sessions::session_pr(
-                req_str(&args, "id")?,
-                req_str(&args, "cwd")?,
-                opt_str(&args, "profileId"),
-            )
-            .await?,
-        ),
         "session_worktree" => to_value(
             crate::worktree::session_worktree(req_str(&args, "id")?, opt_str(&args, "profileId"))
                 .await?,
@@ -772,14 +705,6 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
             &req_str(&args, "name")?
         )?)),
         "get_store" => Ok(store::get_store(store_state, opt_str(&args, "profileId"))),
-        "save_store" => store::save_store(
-            app.clone(),
-            opt_str(&args, "profileId"),
-            args.get("value").cloned().unwrap_or(Value::Null),
-            args.get("baseRev").and_then(Value::as_u64),
-        )
-        .await
-        .map(Value::from),
         "get_profiles" => Ok(store::get_profiles()),
         "save_profiles" => {
             store::save_profiles(args.get("profiles").cloned().unwrap_or(Value::Null))?;
@@ -795,10 +720,8 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
             Ok(json!(crate::service::at_boot()))
         }
         "app_info" => Ok(app_info()),
-        "is_dev" => Ok(json!(cfg!(debug_assertions))),
         "detect_editors" => to_value(crate::programs::detect_editors().await),
         "detect_terminals" => to_value(crate::programs::detect_terminals().await),
-        "list_fonts" => to_value(crate::files::list_fonts().await?),
         "push_public_key" => Ok(json!(crate::push::push_public_key()?)),
         "push_subscribe" => {
             let sub = serde_json::from_value(args.get("subscription").cloned().unwrap_or_default())
@@ -818,10 +741,6 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
                 req_str(&args, "with")?,
             )
             .await?;
-            Ok(Value::Null)
-        }
-        "open_url" => {
-            crate::programs::open_url(req_str(&args, "url")?)?;
             Ok(Value::Null)
         }
         "read_audio_data" => Ok(json!(

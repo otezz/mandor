@@ -100,7 +100,7 @@ impl App {
         });
         let link = self.link.clone();
         match started {
-            Ok(mut window) => drop(crate::task::run(async move || drop(window.wait()))),
+            Ok(mut window) => crate::task::run(async move || drop(window.wait())),
             Err(e) => link.post(Msg::Trouble(format!("No window can be opened: {e}"))),
         }
     }

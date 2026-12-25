@@ -400,7 +400,7 @@ mod tests {
         make("cursor", 0o644); // not executable
         make("unrelated", 0o755);
         std::fs::create_dir(dir.join("subl")).unwrap(); // a directory, not a program
-        let found = installed_editors(&[dir.clone()]);
+        let found = installed_editors(std::slice::from_ref(&dir));
         let _ = std::fs::remove_dir_all(&dir);
         let names: Vec<_> = found.iter().map(|e| (e.name, e.command)).collect();
         #[cfg(not(target_os = "macos"))]
@@ -432,7 +432,7 @@ mod tests {
             std::fs::write(&p, "").unwrap();
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let found = installed_terminals(&[dir.clone()]);
+        let found = installed_terminals(std::slice::from_ref(&dir));
         let _ = std::fs::remove_dir_all(&dir);
         let names: Vec<_> = found.iter().map(|t| t.name).collect();
         assert_eq!(names, ["Ghostty", "Ptyxis"]); // table order, not PATH order
