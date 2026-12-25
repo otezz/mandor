@@ -503,6 +503,7 @@ pub fn suggestion_list(
         .shadow(10.0, 30.0, ui.c.shadow)
         .role("listbox")
         .label("Commands")
+        .scroll(rune::ScrollSpec::default())
         .anchored_fit(anchor, Side::Top, Align::Start, space::S1)
         .anchored_in(within)
         .children(items)

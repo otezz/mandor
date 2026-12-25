@@ -129,7 +129,13 @@ fn key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if (plain(ev, Key::Up) && app.move_suggestion(-1))
         || (plain(ev, Key::Down) && app.move_suggestion(1))
-        || (plain(ev, Key::Escape) && app.close_suggestions())
+    {
+        if let Some((found, chosen)) = app.suggestions() {
+            tx.scroll_into_view_in("suggestions", format!("command-{}", found[chosen].name));
+        }
+        return true;
+    }
+    if (plain(ev, Key::Escape) && app.close_suggestions())
         || ((plain(ev, Key::Tab) || (plain(ev, Key::Enter) && !app.typed_own_command()))
             && app.take_command(None))
     {

@@ -271,11 +271,7 @@ impl Info {
                 }
                 None => {}
             }
-            let mut left = q.chars().peekable();
-            for c in name.chars() {
-                left.next_if_eq(&c);
-            }
-            left.peek().is_none().then_some(3)
+            starts_words(&q, &name).then_some(3)
         };
         let ranked = self
             .commands
@@ -288,6 +284,33 @@ impl Info {
         let mut found: Vec<_> = ranked.collect();
         found.sort_by_key(|(rank, _)| *rank);
         found.into_iter().map(|(_, c)| c).collect()
+    }
+}
+
+/// Whether `typed` is made of the beginnings of words of `name`, in order: "cr" or "corev" for
+/// "code-review".
+fn starts_words(typed: &str, name: &str) -> bool {
+    if typed.is_empty() {
+        return true;
+    }
+    let mut left = name;
+    loop {
+        let (word, rest) = left
+            .split_once(['-', '_', ':', '/', ' '])
+            .unwrap_or((left, ""));
+        let both = typed.chars().zip(word.chars());
+        let mut shared = both.take_while(|(a, b)| a == b).map(|(a, _)| a);
+        let mut upto = 0;
+        while let Some(c) = shared.next() {
+            upto += c.len_utf8();
+            if starts_words(&typed[upto..], rest) {
+                return true;
+            }
+        }
+        if rest.is_empty() {
+            return false;
+        }
+        left = rest;
     }
 }
 
@@ -383,7 +406,9 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(names("rev"), ["review", "code-review", "preview"]);
-        assert_eq!(names("crw"), ["code-review"]);
+        assert_eq!(names("cr"), ["code-review"]);
+        assert_eq!(names("corev"), ["code-review"]);
+        assert!(names("cw").is_empty(), "letters from anywhere are no match");
         assert_eq!(names("").len(), 4 + OWN.len());
         assert_eq!(names("mcp"), ["mcp"]);
         assert!(names("zzz").is_empty());

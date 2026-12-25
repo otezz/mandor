@@ -16,6 +16,15 @@ static THIS: AtomicBool = AtomicBool::new(false);
 pub fn notice() {
     THIS.store(std::env::var_os(MARK).is_some(), Ordering::Relaxed);
     std::env::remove_var(MARK);
+    if is_a_trial(cfg!(debug_assertions), own_data()) {
+        std::env::set_var("DISABLE_AUTOUPDATER", "1");
+    }
+}
+
+/// One whose claude mustn't update itself: that puts the update in XDG_DATA_HOME, but points
+/// the user's own ~/.local/bin/claude at it.
+fn is_a_trial(debug: bool, own_data: bool) -> bool {
+    debug || !own_data
 }
 
 pub fn is_this() -> bool {
@@ -112,10 +121,10 @@ pub fn set_at_boot(on: bool) -> Result<(), String> {
         systemctl(&["daemon-reload"])?;
     }
     systemctl(&["enable", UNIT])?;
+    leave_autostart();
     // Without this the user's services start when the user logs in.
     run(Command::new("loginctl").arg("enable-linger"))
         .map_err(|e| format!("it starts when you log in, not before: {e}"))?;
-    leave_autostart();
     Ok(())
 }
 
@@ -233,6 +242,12 @@ pub fn apart(program: &str) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_installed_mandor_lets_claude_update() {
+        assert!(!is_a_trial(false, true));
+        assert!(is_a_trial(true, true) && is_a_trial(false, false));
+    }
 
     #[test]
     fn a_session_gets_what_the_desktop_added_later() {

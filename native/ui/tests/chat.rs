@@ -1,12 +1,17 @@
 //! Drives a conversation and its message box without a window.
 
 use mandor_ui::app::{App, COMPOSER, Menu};
+use mandor_ui::chat::info::Command;
 use mandor_ui::chat::model::Kind;
 use mandor_ui::{demo, views};
 use rune::{Env, Key, Runtime};
 
 fn window(app: App) -> Runtime<App> {
-    let mut rt = Runtime::new(app, views::root, (1240.0, 1500.0), Env::new(true, 1.0));
+    window_of(app, (1240.0, 1500.0))
+}
+
+fn window_of(app: App, size: (f32, f32)) -> Runtime<App> {
+    let mut rt = Runtime::new(app, views::root, size, Env::new(true, 1.0));
     rt.frame(0.0);
     rt.frame(0.02);
     rt
@@ -205,6 +210,32 @@ fn arrows_choose_among_the_suggestions() {
     press(&mut rt, Key::Down);
     press(&mut rt, Key::Tab);
     assert_eq!(typed(&rt), "/compact ");
+}
+
+#[test]
+fn suggestions_scroll_where_there_is_little_room() {
+    let mut rt = window_of(demo::app(), (1240.0, 360.0));
+    let command = |n| Command {
+        name: format!("many-{n}"),
+        ..Command::default()
+    };
+    let info = &mut rt.state.conversation_mut().unwrap().model.info;
+    info.commands = (0..8).map(command).collect();
+    click(&mut rt, COMPOSER);
+    for c in "/many".chars() {
+        press(&mut rt, Key::Text(c.to_string()));
+    }
+    let end = |rt: &Runtime<App>, key: &str| {
+        let [_, y, _, h] = rt.presented(key).unwrap().0;
+        y + h
+    };
+    assert!(end(&rt, "suggestions") <= rt.presented(COMPOSER).unwrap().0[1]);
+    assert!(end(&rt, "command-many-7") > end(&rt, "suggestions"));
+    press(&mut rt, Key::Up);
+    for n in 1..60 {
+        rt.frame(1.0 + f64::from(n) / 60.0);
+    }
+    assert!(end(&rt, "command-many-7") <= end(&rt, "suggestions"));
 }
 
 #[test]
