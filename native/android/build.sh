@@ -38,7 +38,7 @@ python3 "$rune/scripts/check_android_so.py" --so "$so" --clang "$ndk/$triple$min
 
 out=$target/android/$abi-$profile
 rm -rf "$out"
-mkdir -p "$out/apk/lib/$abi" "$out/res/mipmap-xxhdpi"
+mkdir -p "$out/apk/lib/$abi" "$out/res"
 
 # Rune's side in Kotlin, and ours.
 jars=~/.gradle/caches/modules-2/files-2.1
@@ -63,7 +63,6 @@ fi
 "$tools/d8" --lib "$android" --min-api $min --output "$out/apk" "$out/rune.jar" "$stdlib"
 
 cp -r android/res/. "$out/res"
-cp "../package/icons/128x128@2x.png" "$out/res/mipmap-xxhdpi/icon.png"
 "$tools/aapt2" compile --dir "$out/res" -o "$out/res.zip"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../backend/Cargo.toml | head -1)
 "$tools/aapt2" link -I "$android" --version-name "$version" \
