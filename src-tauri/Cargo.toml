@@ -45,6 +45,7 @@ http = "1"
 # Per-session keys for the session tools (mcp.rs).
 getrandom = "0.3"
 vt100 = "0.18.1"
+time = { version = "0.3", features = ["parsing"] }
 
 [target.'cfg(unix)'.dependencies]
 # Stops the whole `code serve-web` process group (see webeditor.rs).

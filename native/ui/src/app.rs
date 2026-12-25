@@ -798,12 +798,15 @@ impl App {
             place: place.clone(),
             id: id.to_owned(),
         });
+        // Resuming a session or having looked at it is no activity.
+        if [status, &s.status].contains(&"working") {
+            s.last_active_at = Some(now);
+        }
         status.clone_into(&mut s.status);
         s.live = true;
         if let Some(tasks) = p["backgroundTasks"].as_u64() {
             s.background_tasks = tasks as usize;
         }
-        s.last_active_at = Some(now);
         let done = status == "idle" || status == "needs-attention";
         let ended = (done && s.kind == "terminal").then(|| SessionRef {
             place: place.clone(),
@@ -1010,5 +1013,28 @@ impl App {
             _ if g.collapsed => drop(self.collapsed.remove(&g.key)),
             _ => drop(self.collapsed.insert(g.key.clone())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo;
+
+    #[test]
+    fn only_a_turn_makes_a_session_recent() {
+        let mut app = demo::app();
+        let at = demo::here("config");
+        let mut told = |status: &str, clock| {
+            app.clock_ms = Some(clock);
+            let p = json!({ "id": at.id, "status": status, "waiting": false });
+            app.on_event(None, "session-status", &p);
+            app.session(&at).and_then(|s| s.1.last_active_at)
+        };
+        assert_eq!(told("working", 1), Some(1));
+        assert_eq!(told("needs-attention", 2), Some(2));
+        assert_eq!(told("idle", 3), Some(2), "it was only looked at");
+        assert_eq!(told("idle", 4), Some(2));
+        assert_eq!(told("working", 5), Some(5));
     }
 }

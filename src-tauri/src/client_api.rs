@@ -44,17 +44,8 @@ fn list(app: &AppHandle, profile: Option<&str>) -> Value {
         .iter()
         .filter_map(|e| Some((e.id.as_str(), idle_for(app, &e.id)?)))
         .collect();
-    let stopped: Vec<String> = snap
-        .entries
-        .iter()
-        .filter(|e| !idle.contains_key(e.id.as_str()))
-        .map(|e| e.id.clone())
-        .collect();
-    let mtimes = if stopped.is_empty() {
-        HashMap::new()
-    } else {
-        crate::sessions::mtimes_for(&stopped, profile)
-    };
+    let ids: Vec<String> = snap.entries.iter().map(|e| e.id.clone()).collect();
+    let said = crate::sessions::last_said(&ids, profile);
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
@@ -99,7 +90,7 @@ fn list(app: &AppHandle, profile: Option<&str>) -> Value {
             obj.insert("idleMs".into(), json!(idle.map(|d| d.as_millis() as u64)));
             obj.insert(
                 "lastActiveAt".into(),
-                json!(last_active_at(now_ms, idle, mtimes.get(&e.id).copied())),
+                json!(last_active_at(now_ms, idle, said.get(&e.id).copied())),
             );
             v
         })
@@ -111,13 +102,10 @@ fn list(app: &AppHandle, profile: Option<&str>) -> Value {
     })
 }
 
-/// Epoch ms of a session's last activity: its idle time while live, else when
-/// its transcript was last written.
-fn last_active_at(now_ms: u64, idle: Option<Duration>, mtime_secs: Option<u64>) -> Option<u64> {
-    match idle {
-        Some(d) => Some(now_ms.saturating_sub(d.as_millis() as u64)),
-        None => mtime_secs.map(|s| s * 1000),
-    }
+/// Epoch ms of a session's last activity: when something was last said in it, or
+/// its idle time while nothing has been.
+fn last_active_at(now_ms: u64, idle: Option<Duration>, said: Option<u64>) -> Option<u64> {
+    said.or_else(|| Some(now_ms.saturating_sub(idle?.as_millis() as u64)))
 }
 
 #[derive(Default, Deserialize)]
@@ -531,19 +519,14 @@ mod tests {
     }
 
     #[test]
-    fn last_active_at_prefers_live_idle_then_transcript() {
+    fn last_active_at_is_the_last_message_even_right_after_a_resume() {
         let now = 1_800_000_000_000;
         let idle = Some(Duration::from_secs(61));
-        assert_eq!(last_active_at(now, idle, Some(5)), Some(now - 61_000));
-        assert_eq!(
-            last_active_at(now, None, Some(1_700_000_000)),
-            Some(1_700_000_000_000)
-        );
+        assert_eq!(last_active_at(now, idle, Some(5)), Some(5));
+        assert_eq!(last_active_at(now, None, Some(5)), Some(5));
+        assert_eq!(last_active_at(now, idle, None), Some(now - 61_000));
         assert_eq!(last_active_at(now, None, None), None);
-        assert_eq!(
-            last_active_at(10, Some(Duration::from_secs(1)), None),
-            Some(0)
-        );
+        assert_eq!(last_active_at(10, idle, None), Some(0));
     }
 
     #[test]

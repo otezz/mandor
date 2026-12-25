@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 /// Newest transcripts to inspect. `cs` capped this at 120 for fzf speed, but the
 /// GUI picker can afford more — the scan only reads each file's head, off-thread,
@@ -135,26 +136,29 @@ fn mtime_secs(entry: &std::fs::DirEntry) -> u64 {
         .unwrap_or(0)
 }
 
-/// When each session's transcript was last written (Unix seconds), for the
+/// When something was last said in each session (Unix seconds), for the
 /// sidebar's Recent filter. Sessions without a transcript are left out.
 #[tauri::command]
 pub async fn session_mtimes(
     ids: Vec<String>,
     profile_id: Option<String>,
 ) -> Result<HashMap<String, u64>, String> {
-    tauri::async_runtime::spawn_blocking(move || mtimes_for(&ids, profile_id.as_deref()))
-        .await
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let said = last_said(&ids, profile_id.as_deref());
+        said.into_iter().map(|(id, ms)| (id, ms / 1000)).collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
-/// Blocking body of `session_mtimes`.
-pub(crate) fn mtimes_for(ids: &[String], profile_id: Option<&str>) -> HashMap<String, u64> {
+/// When something was last said in each session (epoch ms). Blocking.
+pub(crate) fn last_said(ids: &[String], profile_id: Option<&str>) -> HashMap<String, u64> {
     projects_dir(profile_id)
-        .map(|dir| transcript_mtimes(&dir, ids))
+        .map(|dir| last_said_in(&dir, ids))
         .unwrap_or_default()
 }
 
-fn transcript_mtimes(projects: &Path, ids: &[String]) -> HashMap<String, u64> {
+fn last_said_in(projects: &Path, ids: &[String]) -> HashMap<String, u64> {
     let wanted: HashSet<String> = ids.iter().map(|id| format!("{id}.jsonl")).collect();
     let mut out = HashMap::new();
     for dir in std::fs::read_dir(projects).into_iter().flatten().flatten() {
@@ -168,12 +172,90 @@ fn transcript_mtimes(projects: &Path, ids: &[String]) -> HashMap<String, u64> {
                 continue;
             };
             let id = name.trim_end_matches(".jsonl").to_string();
-            let mtime = mtime_secs(&entry);
-            let newest = out.entry(id).or_insert(mtime);
-            *newest = (*newest).max(mtime);
+            let at = said_at(&entry.path()).unwrap_or_else(|| mtime_secs(&entry) * 1000);
+            let newest = out.entry(id).or_insert(at);
+            *newest = (*newest).max(at);
         }
     }
     out
+}
+
+/// How much of a transcript's end is searched for its last message.
+const TAIL_FIRST: u64 = 64 * 1024;
+const TAIL_MOST: u64 = 16 * 1024 * 1024;
+
+struct Said {
+    len: u64,
+    modified: Option<SystemTime>,
+    at: Option<u64>,
+}
+
+/// The last message's time of each transcript, until the file changes.
+static SAID: LazyLock<Mutex<HashMap<PathBuf, Said>>> = LazyLock::new(Default::default);
+
+/// When a transcript's last message was written (epoch ms). The file's own time
+/// won't do: claude also writes to it when a session is only resumed.
+fn said_at(path: &Path) -> Option<u64> {
+    let meta = std::fs::metadata(path).ok()?;
+    let (len, modified) = (meta.len(), meta.modified().ok());
+    let known = |said: &HashMap<PathBuf, Said>| {
+        let s = said.get(path)?;
+        (s.len == len && s.modified == modified).then_some(s.at)
+    };
+    if let Some(at) = known(&SAID.lock().unwrap_or_else(PoisonError::into_inner)) {
+        return at;
+    }
+    let at = read_said_at(path, len);
+    let said = Said { len, modified, at };
+    SAID.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(path.to_path_buf(), said);
+    at
+}
+
+fn read_said_at(path: &Path, len: u64) -> Option<u64> {
+    let mut file = File::open(path).ok()?;
+    let mut size = TAIL_FIRST;
+    loop {
+        let from = len.saturating_sub(size);
+        file.seek(SeekFrom::Start(from)).ok()?;
+        let mut tail = Vec::new();
+        (&mut file).take(len - from).read_to_end(&mut tail).ok()?;
+        // A line whose start is cut off doesn't parse.
+        let at = tail.rsplit(|&b| b == b'\n').find_map(message_time);
+        if at.is_some() || from == 0 || size >= TAIL_MOST {
+            return at;
+        }
+        size *= 4;
+    }
+}
+
+/// The time of a line that is a message, but none of those that claude adds by
+/// itself when it resumes a session.
+fn message_time(line: &[u8]) -> Option<u64> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Line<'a> {
+        r#type: Option<&'a str>,
+        timestamp: Option<&'a str>,
+        #[serde(default)]
+        is_meta: bool,
+        message: Option<Message>,
+    }
+    #[derive(Deserialize)]
+    struct Message {
+        model: Option<String>,
+    }
+    let line: Line = serde_json::from_slice(line).ok()?;
+    let by_itself = line.is_meta
+        || line
+            .message
+            .is_some_and(|m| m.model.as_deref() == Some("<synthetic>"));
+    if by_itself || !matches!(line.r#type, Some("user" | "assistant")) {
+        return None;
+    }
+    let at = OffsetDateTime::parse(line.timestamp?, &Rfc3339).ok()?;
+    u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()
 }
 
 /// The transcript path for a session id running in `cwd` (project dir = the cwd
@@ -549,8 +631,8 @@ fn user_text(entry: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        conversation_tail, find_transcript, forget_heads_except, last_cwd, start_args,
-        transcript_head, transcript_mtimes, HEADS,
+        conversation_tail, find_transcript, forget_heads_except, last_cwd, last_said_in, said_at,
+        start_args, transcript_head, HEADS,
     };
     use std::io::Write;
 
@@ -641,8 +723,8 @@ mod tests {
     }
 
     #[test]
-    fn transcript_mtimes_finds_wanted_ids_across_project_dirs() {
-        let root = std::env::temp_dir().join(format!("mandor-mtimes-{}", std::process::id()));
+    fn last_said_finds_wanted_ids_across_project_dirs() {
+        let root = std::env::temp_dir().join(format!("mandor-said-{}", std::process::id()));
         for dir in ["-repo-a", "-repo-b"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
@@ -652,13 +734,41 @@ mod tests {
         std::fs::write(root.join("-repo-b").join("aaa.txt"), "{}").unwrap();
 
         let ids = ["aaa", "bbb", "missing"].map(String::from);
-        let got = transcript_mtimes(&root, &ids);
+        let got = last_said_in(&root, &ids);
         let mut keys: Vec<_> = got.keys().cloned().collect();
         keys.sort();
         assert_eq!(keys, ["aaa", "bbb"]);
-        assert!(got.values().all(|&t| t > 1_700_000_000));
-        assert!(transcript_mtimes(&root.join("nope"), &ids).is_empty());
+        // Without any message, the file's own time.
+        assert!(got.values().all(|&t| t > 1_700_000_000_000));
+        assert!(last_said_in(&root.join("nope"), &ids).is_empty());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn resuming_a_session_says_nothing() {
+        let path = std::env::temp_dir().join(format!("mandor-resumed-{}", std::process::id()));
+        let line = |kind: &str, day: u32, more: &str| {
+            format!(r#"{{"type":"{kind}","timestamp":"2026-11-{day}T09:15:00.250Z"{more}}}"#)
+        };
+        let filler = format!(r#"{{"type":"mode","x":"{}"}}"#, "x".repeat(100_000));
+        let resumed = [
+            line("assistant", 10, r#","message":{"model":"m","content":[]}"#),
+            line(
+                "user",
+                20,
+                r#","isMeta":true,"message":{"content":"Continue"}"#,
+            ),
+            line("assistant", 20, r#","message":{"model":"<synthetic>"}"#),
+            line("system", 20, ""),
+            filler,
+        ];
+        std::fs::write(&path, resumed.join("\n") + "\n").unwrap();
+        assert_eq!(said_at(&path), Some(1_794_302_100_250));
+
+        let asked = line("user", 11, r#","message":{"content":"More"}"#);
+        std::fs::write(&path, format!("{}\n{asked}\n", resumed.join("\n"))).unwrap();
+        assert_eq!(said_at(&path), Some(1_794_302_100_250 + 86_400_000));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

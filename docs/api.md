@@ -91,7 +91,7 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 - `live`: claude is running. `waiting`: it is blocked on a prompt only the user can answer.
 - `backgroundTasks`: how many commands and agents claude left running, in a chat session; a terminal session always says 0. A session with any isn't suspended for idling.
 - `idleMs`: time since the session last did anything, while live; else `null`.
-- `lastActiveAt`: epoch ms of the session's last activity, from `idleMs` while live, else when its transcript was last written; `null` if it has no transcript.
+- `lastActiveAt`: epoch ms of the last message in the session, by the user or Claude; resuming it changes nothing. Without a message yet, from `idleMs` while live, else `null`.
 - `kind` is what runs now when live, else what the record says.
 - `pr`: `{ prNumber, prUrl }`, the last pull request claude opened in the session; not there without one. Mandor looks for it at start and whenever a turn ends.
 - `incognito`: only there, and `true`, for a session that is saved nowhere.
