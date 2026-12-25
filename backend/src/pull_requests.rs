@@ -11,7 +11,7 @@ use crate::store::{self, StoreState, StoreView};
 /// The transcript is written a moment after the turn's last event.
 const SETTLE: Duration = Duration::from_millis(500);
 
-fn profiles() -> Vec<String> {
+pub fn profiles() -> Vec<String> {
     let named = store::get_profiles();
     let named = named.as_array().into_iter().flatten();
     let ids = named.filter_map(|p| p["id"].as_str()).map(str::to_owned);

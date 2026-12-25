@@ -395,20 +395,29 @@ pub fn set_viewing(state: &Viewing, client_id: String, ids: Vec<String>, focused
     state.set(client_id, ids, focused == Some(true), Instant::now());
 }
 
-/// "Resume sessions on start": starts each saved session that isn't running or
-/// suspended, in sidebar order and spaced out.
+/// "Resume sessions on start", which each profile sets for itself: starts each saved session
+/// that isn't running or suspended, in sidebar order and spaced out.
 pub async fn resume_on_start(app: App) {
-    let store = crate::store::read(app.state(), "");
+    let Ok(profiles) = blocking(|| Ok(crate::pull_requests::profiles())).await else {
+        return;
+    };
+    for profile in profiles {
+        resume_profile(&app, Some(profile).filter(|p| !p.is_empty())).await;
+    }
+}
+
+async fn resume_profile(app: &App, profile: Option<String>) {
+    let store = crate::store::read(app.state(), profile.as_deref().unwrap_or(""));
     if store["settings"]["resumeOnStart"] != true {
         return;
     }
-    let Ok(snap) = snapshot(&app, None).await else {
+    let Ok(snap) = snapshot(app, profile.clone()).await else {
         return;
     };
     let records: Vec<SessionRecord> = snap.entries.into_iter().filter_map(|e| e.record).collect();
-    for record in to_resume(records, |id| running(&app, id)) {
+    for record in to_resume(records, |id| running(app, id)) {
         let id = record.id.clone();
-        if let Err(e) = start_saved(&app, None, record).await {
+        if let Err(e) = start_saved(app, profile.clone(), record).await {
             eprintln!("[mandor] couldn't resume {id} on start: {e}");
         }
         tokio::time::sleep(RESUME_GAP).await;
