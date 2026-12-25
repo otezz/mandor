@@ -7,6 +7,7 @@ mod chats;
 mod compose;
 mod computers;
 mod connect;
+mod device;
 mod drafts;
 mod find;
 mod folders;
@@ -57,6 +58,7 @@ use chats::{ChatMsg, Chats};
 use compose::Added;
 pub use computers::Way;
 pub use connect::{Connecting, Whom};
+pub use device::{Device, Registration};
 pub use find::FIND;
 pub use folders::{PickFor, Picking};
 pub use mcp::{Act, Servers};
@@ -134,6 +136,8 @@ pub enum Msg {
     /// To close a session, once it is known whether it has a worktree.
     /// A notification about this session was pressed.
     OpenTold(String),
+    /// What the phone's system tells about notifications is different.
+    Device,
     Push(Result<Push>),
     AskClose(SessionRef, Option<Worktree>),
     /// A folder looked into.
@@ -317,6 +321,11 @@ pub struct App {
     page: Option<page::Page>,
     /// The session of a notification, until it is known.
     told: Option<String>,
+    /// What a phone's program does for notifications, and how it is with them.
+    device: Option<&'static dyn Device>,
+    registered: Option<Registration>,
+    /// The sessions on screen that `device` was told last.
+    on_device: Vec<String>,
     /// Which Mandor to talk to is being asked.
     pub connecting: Option<Connecting>,
     /// The window goes to the tray when it is closed.
@@ -415,6 +424,9 @@ impl App {
             touch: false,
             page: None,
             told: None,
+            device: None,
+            registered: None,
+            on_device: Vec::new(),
             connecting: None,
             tray: false,
             show_tray: None,
@@ -486,6 +498,7 @@ impl App {
         }
         self.open_pages(tx);
         self.follow_history(tx);
+        self.show_device();
         if let Some(left) = self.watch_login(clock) {
             tx.wake_after(Duration::from_secs_f64(left));
         }
@@ -583,6 +596,9 @@ impl App {
                 self.look_for_update();
                 self.look_for_programs();
                 self.look_for_push();
+                if let Some(api) = &self.link.api {
+                    self.subscribe(api.clone());
+                }
                 false
             }
             Msg::Lost(None, why) => {
@@ -634,6 +650,7 @@ impl App {
                 self.open_told(&id);
                 true
             }
+            Msg::Device => self.device_changed(),
             Msg::Push(push) => {
                 self.push_changed(push);
                 true
@@ -966,6 +983,11 @@ impl App {
         }
     }
 
+    /// Mandor then notifies no device, so a phone in the hand doesn't count.
+    fn at_computer(&self) -> bool {
+        self.focused && !self.phone
+    }
+
     /// Keeps the sessions on screen from being suspended for idling.
     fn report_viewing(&self) {
         let Some(api) = &self.link.api else { return };
@@ -986,7 +1008,7 @@ impl App {
         let ids = shown_on(None);
         self.link.change(
             "set_viewing",
-            json!({ "clientId": api.client_id(), "ids": ids, "focused": self.focused }),
+            json!({ "clientId": api.client_id(), "ids": ids, "focused": self.at_computer() }),
         );
     }
 
@@ -1036,5 +1058,13 @@ mod tests {
         assert_eq!(told("idle", 3), Some(2), "it was only looked at");
         assert_eq!(told("idle", 4), Some(2));
         assert_eq!(told("working", 5), Some(5));
+    }
+
+    #[test]
+    fn a_phone_in_the_hand_silences_nothing() {
+        let mut app = demo::app();
+        assert!(app.at_computer());
+        app.on_phone();
+        assert!(!app.at_computer());
     }
 }

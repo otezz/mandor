@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use rune::{AppSpec, ColorScheme, Tx};
 
 use crate::api::Api;
-use crate::app::App;
+use crate::app::{App, Device};
 use crate::{demo, style, views};
 
 /// The Mandor that a test names, instead of asking for it.
@@ -42,12 +42,17 @@ fn folder() -> Option<PathBuf> {
     }
 }
 
+thread_local!(static DEVICE: Cell<Option<&'static dyn Device>> = const { Cell::new(None) });
+
 fn load() -> App {
     if let Some(app) = made_up() {
         return app;
     }
     let mut app = App::new(given());
     app.on_phone();
+    if let Some(device) = DEVICE.get() {
+        app.on_device(device);
+    }
     if let Some(folder) = folder() {
         app.remember_in(folder.join("window.json"));
     }
@@ -64,6 +69,12 @@ fn match_bars(app: &App, tx: &mut Tx) {
             false => ColorScheme::Light,
         });
     }
+}
+
+/// With notifications while the app is closed.
+pub fn run_with(device: &'static dyn Device) {
+    DEVICE.set(Some(device));
+    run();
 }
 
 pub fn run() {
@@ -87,6 +98,7 @@ pub fn run() {
     .on_focus(App::focus_changed)
     .on_key_capture(App::shortcut)
     .on_popup_menu(App::open_text_menu)
+    .on_open_url(App::open_address)
     .on_close(App::closing)
     .run();
 }

@@ -9,9 +9,14 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib"]
 
-[lints]
-workspace = true
+# Java finds the functions it calls by their names, which Rust counts as unsafe.
+[lints.rust]
+unsafe_code = "deny"
 
 [dependencies]
 mandor-ui = { path = "../ui" }
+log = "0.4"
 rune = { workspace = true, features = ["default"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"

@@ -5,7 +5,9 @@ mod phone;
 use rune::{El, Image, Side, Tx};
 use serde_json::{Value, json};
 
-use crate::app::{App, BELL_FILE, Confirm, Dialog, GroupEdit, Joins, Menu, PickFor, short_path};
+use crate::app::{
+    App, BELL_FILE, Confirm, Dialog, GroupEdit, Joins, Menu, PickFor, Push, short_path,
+};
 use crate::components::icons::{BACK, CLOSE, CODE, TERMINAL};
 use crate::components::*;
 use crate::sessions::Place;
@@ -422,6 +424,17 @@ fn sessions(app: &App, ui: &Ui) -> Vec<El> {
     rows
 }
 
+/// Whether what this runs on gets notifications while it is closed.
+fn notify(ui: &Ui, push: Push, set: fn(&mut App, bool)) -> El {
+    let name = "Notify this device";
+    let switch = push.switch().map_or_else(spacer, |on| {
+        switch(ui, name, on)
+            .key("set-push")
+            .on_press(move |a: &mut App| set(a, !on))
+    });
+    setting_row(ui, name, push.about(), switch)
+}
+
 fn notifications(app: &App, ui: &Ui) -> Vec<El> {
     let sound = app.prefs.string(BELL_FILE);
     let file_name = |path: &str| match path {
@@ -439,15 +452,7 @@ fn notifications(app: &App, ui: &Ui) -> Vec<El> {
     });
     let hear = act(ui, "try-sound", "Play", App::try_bell);
     let buttons = usual.into_iter().chain([choose, hear]);
-    let here = app.push().map(|push| {
-        let name = "Notify this device";
-        let switch = push.switch().map_or_else(spacer, |on| {
-            switch(ui, name, on)
-                .key("set-push")
-                .on_press(move |a: &mut App| a.set_push(!on))
-        });
-        setting_row(ui, name, push.about(), switch)
-    });
+    let here = app.push().map(|push| notify(ui, push, App::set_push));
     let rows = vec![
         flag(
             app,
@@ -475,7 +480,7 @@ fn notifications(app: &App, ui: &Ui) -> Vec<El> {
             or_phone(
                 app,
                 "Even while you are at this computer. Phones are set up from the phone.",
-                "To phones that use Mandor in a browser, even while you are at that computer.",
+                "Also to this one, even while somebody is at that computer.",
             ),
         ),
         flag(

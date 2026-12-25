@@ -22,6 +22,12 @@ pub enum Push {
     HomeScreenFirst,
     Unsupported,
     Blocked,
+    /// A phone needs an app that brings them.
+    NoHelper,
+    /// That app hasn't answered yet.
+    Joining,
+    /// On, but the phone's settings show none of this app.
+    Muted,
 }
 
 impl Push {
@@ -37,13 +43,18 @@ impl Push {
             }
             Self::Unsupported => "This browser can't.",
             Self::Blocked => "Blocked for this page in the browser's own settings.",
+            Self::NoHelper => {
+                "Needs the app ntfy, from Google Play or F-Droid. It brings them here."
+            }
+            Self::Joining => "Waiting for the app that brings them.",
+            Self::Muted => "Turned off for this app in the phone's own settings.",
         }
     }
 
     /// Whether it is on, where that can be changed.
     pub fn switch(self) -> Option<bool> {
         match self {
-            Self::On => Some(true),
+            Self::On | Self::Joining | Self::Muted => Some(true),
             Self::Off => Some(false),
             _ => None,
         }
@@ -141,7 +152,9 @@ impl App {
 
     /// Opens the session a notification was about, once it is known.
     pub fn open_told(&mut self, id: &str) {
-        let known = self.sections.iter().filter(|s| s.place.machine.is_none());
+        // Elsewhere Mandor passes other computers on, and theirs notify by themselves.
+        let known = self.sections.iter();
+        let known = known.filter(|s| self.phone || s.place.machine.is_none());
         let at = known
             .flat_map(|s| s.list.sessions.iter().map(move |one| (s, one)))
             .find(|(_, one)| one.id == id)

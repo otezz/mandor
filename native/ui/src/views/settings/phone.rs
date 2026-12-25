@@ -3,7 +3,7 @@
 
 use rune::El;
 
-use super::{act, event_line, flag_copy, rows};
+use super::{act, event_line, flag_copy, notify, rows};
 use crate::app::{App, Confirm, Dialog, Way};
 use crate::components::icons::BACK;
 use crate::components::*;
@@ -46,6 +46,10 @@ fn away(app: &App, ui: &Ui, why: &str) -> El {
 fn first_page(app: &App, ui: &Ui, state: &Result<(), String>) -> Vec<El> {
     let mut all = computers(app, ui, state);
     all.push(setting_head(ui, "This phone"));
+    all.extend(
+        app.phone_push()
+            .map(|push| notify(ui, push, App::set_phone_push)),
+    );
     all.push(flag_copy(app, ui));
     all.push(setting_row(
         ui,

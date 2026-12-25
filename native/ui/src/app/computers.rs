@@ -85,6 +85,10 @@ impl Computer {
         &self.kept.name
     }
 
+    pub(super) fn api(&self) -> &Api {
+        &self.api
+    }
+
     pub fn address(&self) -> &str {
         &self.kept.access.url
     }
@@ -205,6 +209,7 @@ impl App {
             to(Msg::Connected),
             move |why| losses.post(Msg::Lost(Some(lost.clone()), lost_words(why))),
         );
+        let address = kept.access.url.clone();
         let new = Computer {
             kept,
             api,
@@ -212,7 +217,12 @@ impl App {
             trouble: None,
         };
         match self.computers.get(&new.kept.id) {
-            Some(old) => *old = new,
+            Some(old) => {
+                let old = std::mem::replace(old, new);
+                if old.kept.access.url != address {
+                    self.unsubscribe(&old.api);
+                }
+            }
             None => self.computers.all.push(new),
         }
     }
@@ -281,6 +291,8 @@ impl App {
         };
         c.up = true;
         c.trouble = None;
+        let api = c.api.clone();
+        self.subscribe(api);
         self.set_link(id, true, None);
         self.reconnect_to(id);
         self.compare();
@@ -368,6 +380,7 @@ impl App {
             return;
         };
         let gone = self.computers.all.remove(i);
+        self.unsubscribe(&gone.api);
         if let Some(api) = &self.link.api {
             api.drop_direct(id);
         }

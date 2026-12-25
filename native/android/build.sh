@@ -40,7 +40,7 @@ out=$target/android/$abi-$profile
 rm -rf "$out"
 mkdir -p "$out/apk/lib/$abi" "$out/res/mipmap-xxhdpi"
 
-# Rune's side in Kotlin.
+# Rune's side in Kotlin, and ours for notifications.
 jars=~/.gradle/caches/modules-2/files-2.1
 found() { find "$jars/$1" -name "$2" ! -name '*-sources.jar' 2> /dev/null | sort -V | tail -1; }
 if command -v kotlinc > /dev/null; then
@@ -58,10 +58,11 @@ else
     kotlin=(java -cp "$classes" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect)
 fi
 "${kotlin[@]}" -nowarn -cp "$android:$stdlib" -jvm-target 11 -d "$out/rune.jar" \
-    "$rune"/crates/rune/android/src/main/java/dev/rune/*.kt 2> "$out/kotlin.log" ||
+    "$rune"/crates/rune/android/src/main/java/dev/rune/*.kt android/java/com/otezz/mandornative/*.kt 2> "$out/kotlin.log" ||
     { cat "$out/kotlin.log" >&2; exit 1; }
 "$tools/d8" --lib "$android" --min-api $min --output "$out/apk" "$out/rune.jar" "$stdlib"
 
+cp -r android/res/. "$out/res"
 cp "../src-tauri/icons/128x128@2x.png" "$out/res/mipmap-xxhdpi/icon.png"
 "$tools/aapt2" compile --dir "$out/res" -o "$out/res.zip"
 "$tools/aapt2" link -I "$android" --manifest android/AndroidManifest.xml -o "$out/raw.apk" "$out/res.zip"

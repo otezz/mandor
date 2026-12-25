@@ -201,6 +201,9 @@ impl App {
             Some(access) => {
                 self.keep_drafts();
                 if self.address().is_some_and(|before| before != access.url) {
+                    if let Some(before) = &self.link.api {
+                        self.unsubscribe(before);
+                    }
                     self.host.clear();
                 }
                 self.start_over();
@@ -225,6 +228,10 @@ impl App {
         fresh.link.waker = self.link.waker.clone();
         fresh.phone = self.phone;
         fresh.touch = self.touch;
+        if let Some(device) = self.device {
+            fresh.on_device(device);
+        }
+        fresh.told = self.told.take();
         fresh.pictures = self.pictures.take();
         fresh.kept = self.kept.take();
         fresh.zoom = self.zoom;
@@ -293,6 +300,7 @@ impl App {
 
     /// Forgets the Mandor and its token.
     pub(super) fn forget_access(&mut self) {
+        self.leave_device();
         self.forget_drafts();
         self.start_over();
         self.host.clear();

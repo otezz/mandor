@@ -14,7 +14,7 @@ is the one agreed in `design/README.md` and `design/mockup.html`.
   taps, types and swipes in it, and takes pictures. `ios/phone.sh` signs it
   and installs it on a paired iPhone, and `ios/renew.sh on` has this Mac do that again every
   fifth night.
-- `android/` (`mandor-android`): the same on an Android phone, tried in the emulator only so far (`android/build.sh`). Both phone programs
+- `android/` (`mandor-android`): the same on an Android phone, also in use on a real one (`android/build.sh`). Both phone programs
   only call `mandor_ui::phone::run`.
 
 ## Run
@@ -129,6 +129,10 @@ Then what the web interface has besides:
 - [x] Pictures: those sent, returned by tools and shown in replies, and each one large
 - [x] Approval requests from sessions
 - [x] Dialogs: close (with its worktree), quit, restart after an update
+- [x] Notifications on an Android phone while the app is closed ("Notify this device" under "This
+  phone"): an app such as ntfy receives them and passes them on (UnifiedPush), encrypted by Mandor
+  for this phone alone. Pressing one opens its session, and the session on screen makes none. Not on
+  an iPhone, as that needs a paid Apple account.
 - [x] Notifications: Mandor sends them, and holds them back while this window has the focus. The
       bell is played by Mandor's own window, or by this one when Mandor runs without a window;
       the sound can be chosen and tried
