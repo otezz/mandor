@@ -102,3 +102,17 @@ fn a_command_written_in_full_runs_at_once() {
     app.chats.draft.text = rune::edit::TextEdit::new("/mc");
     assert!(!app.typed_own_command());
 }
+
+#[test]
+fn what_is_known_never_covers_the_computers_name() {
+    for width in [1240.0, 1000.0, 800.0, 720.0] {
+        let size = (width, 900.0);
+        let mut rt = Runtime::new(demo::servers(), views::root, size, Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+        let [x, y, w, h] = rt.presented("place").unwrap().0;
+        let [known_x, known_y, ..] = rt.presented("known").unwrap().0;
+        assert!(x + w <= known_x || y + h <= known_y, "covered at {width}");
+        assert!(w > 60.0, "no room for the name at {width}: {w}");
+    }
+}

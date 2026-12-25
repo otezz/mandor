@@ -601,7 +601,8 @@ pub fn attachment_row(items: impl IntoIterator<Item = El>) -> El {
         .children(items)
 }
 
-/// Under the box: where the session works, and `line_fact`s about it.
+/// Under the box: where the session works, and `line_fact`s about it, on a line of their own
+/// if they don't fit beside it.
 pub fn fact_line(place: El, facts: impl IntoIterator<Item = El>) -> El {
     row()
         .key("facts")
@@ -610,8 +611,15 @@ pub fn fact_line(place: El, facts: impl IntoIterator<Item = El>) -> El {
         .pt(space::S2)
         .gap(space::S4)
         .center_y()
-        .child(row().grow(1.0).min_w(0.0).child(place))
-        .children(facts)
+        .flex_wrap()
+        .child(row().key("place").grow(1.0).child(place.truncate()))
+        .child(
+            row()
+                .key("known")
+                .gap(space::S4)
+                .flex_wrap()
+                .children(facts),
+        )
 }
 
 /// A few quiet words in a `fact_line`, unless something is `wrong`.
