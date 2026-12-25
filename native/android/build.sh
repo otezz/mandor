@@ -32,6 +32,9 @@ cd "$native"
 upper=$(tr 'a-z-' 'A-Z_' <<< "$triple")
 export "CC_${triple//-/_}=$clang" "AR_${triple//-/_}=$ndk/llvm-ar"
 export "CARGO_TARGET_${upper}_LINKER=$clang"
+# Rust leaves NEON off for 32-bit ARM, though nearly every device with Android 8 has it, and
+# scrolling drops about three times as many frames without.
+[ "$abi" != armeabi-v7a ] || export "CARGO_TARGET_${upper}_RUSTFLAGS=-C target-feature=+neon"
 flags=(--locked -p mandor-android --target "$triple")
 [ "$profile" = debug ] || flags+=(--release)
 cargo build "${flags[@]}"
