@@ -48,6 +48,10 @@ final class Touch: XCTestCase {
         let rest = parts.count > 1 ? parts[1] : ""
         switch parts[0] {
         case "tap": middle(rest).tap()
+        case "answer":
+            let button = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons[rest].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 5), "the phone asks nothing with \(rest)")
+            button.tap()
         case "hold": middle(rest).press(forDuration: 0.8)
         case "at":
             let xy = rest.split(separator: " ").compactMap { Double($0) }

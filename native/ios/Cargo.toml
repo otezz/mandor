@@ -1,14 +1,18 @@
 [package]
 name = "mandor-ios"
-description = "Mandor's sessions on an iPhone, a trial"
+description = "Mandor's sessions on an iPhone"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[lints]
-workspace = true
+# The camera's screen is Objective-C, and calling it counts as unsafe.
+[lints.rust]
+unsafe_code = "deny"
 
 [dependencies]
 mandor-ui = { path = "../ui" }
 rune = { workspace = true, features = ["default"] }
+
+[build-dependencies]
+cc = "1"
