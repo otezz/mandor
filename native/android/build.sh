@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Builds the Android app without Gradle, signed with this computer's debug key:
-#   native/android/build.sh [x86_64|arm64-v8a] [debug|release]
-# x86_64 is for the emulator, arm64-v8a for phones. Needs an Android SDK with an NDK, and kotlinc
-# or a Kotlin compiler that Gradle has downloaded before. The last line it prints is the APK.
+#   native/android/build.sh [x86_64|arm64-v8a|armeabi-v7a] [debug|release]
+# x86_64 is for the emulator, arm64-v8a for phones, armeabi-v7a for devices with 32-bit Android.
+# The last one needs a Rune without the size check in rune-staging/src/owned.rs, which can't hold
+# on 32-bit; the pinned one still has it.
+# Needs an Android SDK with an NDK, and kotlinc or a Kotlin compiler that Gradle has downloaded
+# before. The last line it prints is the APK.
 set -euo pipefail
 
 abi=${1:-x86_64}
@@ -10,6 +13,7 @@ profile=${2:-debug}
 case $abi in
     x86_64) triple=x86_64-linux-android ;;
     arm64-v8a) triple=aarch64-linux-android ;;
+    armeabi-v7a) triple=armv7-linux-androideabi ;;
     *) echo "unknown: $abi" >&2; exit 2 ;;
 esac
 
@@ -21,11 +25,13 @@ ndk=$(newest "$sdk"/ndk/*)/toolchains/llvm/prebuilt/linux-x86_64/bin
 tools=$(newest "$sdk"/build-tools/*)
 android=$(newest "$sdk"/platforms/android-*)/android.jar
 min=26
+# The NDK names the 32-bit one differently from Rust.
+clang=$ndk/${triple/#armv7-/armv7a-}$min-clang
 cd "$native"
 
 upper=$(tr 'a-z-' 'A-Z_' <<< "$triple")
-export "CC_${triple//-/_}=$ndk/$triple$min-clang" "AR_${triple//-/_}=$ndk/llvm-ar"
-export "CARGO_TARGET_${upper}_LINKER=$ndk/$triple$min-clang"
+export "CC_${triple//-/_}=$clang" "AR_${triple//-/_}=$ndk/llvm-ar"
+export "CARGO_TARGET_${upper}_LINKER=$clang"
 flags=(--locked -p mandor-android --target "$triple")
 [ "$profile" = debug ] || flags+=(--release)
 cargo build "${flags[@]}"
@@ -33,7 +39,7 @@ so=$target/$triple/$profile/libmandor_android.so
 
 rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]\{7\}\).*/\1/p' Cargo.toml)
 rune=$(newest ~/.cargo/git/checkouts/rune-*/"$rev")
-python3 "$rune/scripts/check_android_so.py" --so "$so" --clang "$ndk/$triple$min-clang" \
+python3 "$rune/scripts/check_android_so.py" --so "$so" --clang "$clang" \
     --nm "$ndk/llvm-nm" --readelf "$ndk/llvm-readelf" --require-symbol JNI_OnLoad --max-tls-keys 24
 
 out=$target/android/$abi-$profile
