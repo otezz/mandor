@@ -194,7 +194,7 @@ impl Start {
 
     /// The earlier sessions the filter leaves, of the folder or of all.
     pub fn found(&self, everywhere: bool) -> Vec<&Earlier> {
-        let query = self.query.text.trim().to_lowercase();
+        let query = crate::typing::typed(&self.query).trim().to_lowercase();
         let all: Vec<&Earlier> = match everywhere {
             true => self.earlier.iter().flatten().collect(),
             false => self.here().collect(),

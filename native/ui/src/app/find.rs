@@ -43,7 +43,7 @@ impl App {
         let Some(find) = &self.find else {
             return false;
         };
-        let query = find.text.text.clone();
+        let query = crate::typing::typed(&find.text).into_owned();
         let other = query != find.searched;
         if !other && (!went_on || query.is_empty()) {
             return false;

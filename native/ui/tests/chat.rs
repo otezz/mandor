@@ -4,7 +4,7 @@ use mandor_ui::app::{App, COMPOSER, Menu};
 use mandor_ui::chat::info::Command;
 use mandor_ui::chat::model::Kind;
 use mandor_ui::{demo, views};
-use rune::{Env, Key, Runtime};
+use rune::{Env, Ime, Key, Runtime};
 
 fn window(app: App) -> Runtime<App> {
     window_of(app, (1240.0, 1500.0))
@@ -85,7 +85,7 @@ fn a_command_for_the_shell_is_marked() {
     press(&mut rt, Key::Text("!".into()));
     assert!(rt.find("shell").is_some() && rt.find("pick-mode").is_none());
     press(&mut rt, Key::Text("ls".into()));
-    assert_eq!(rt.state.chats.draft.shell_command(), Some("ls"));
+    assert_eq!(rt.state.chats.draft.shell_command().as_deref(), Some("ls"));
     press(&mut rt, Key::Enter);
     assert_eq!(typed(&rt), "!ls", "nothing is lost without a server");
 }
@@ -200,6 +200,45 @@ fn a_command_is_suggested_and_written() {
     press(&mut rt, Key::Enter);
     assert_eq!(typed(&rt), "use /compact ");
     assert!(rt.find("suggestions").is_none());
+}
+
+/// As a phone's keyboard writes: the word is in the text only once it is finished.
+fn compose(rt: &mut Runtime<App>, word: &str) {
+    let end = Some((word.len(), word.len()));
+    rt.ime(Ime::Preedit(word.into(), end, Vec::new()));
+    rt.frame(0.02);
+}
+
+#[test]
+fn commands_match_a_word_that_is_still_composed() {
+    let mut rt = window(demo::app());
+    click(&mut rt, COMPOSER);
+    press(&mut rt, Key::Text("/".into()));
+    let all = rt.state.suggestions().unwrap().0.len();
+    compose(&mut rt, "comp");
+    let (found, _) = rt.state.suggestions().unwrap();
+    assert!(found.len() < all && found[0].name == "compact");
+    click(&mut rt, "command-compact");
+    assert_eq!(typed(&rt), "/compact ");
+    compose(&mut rt, "now");
+    assert!(rt.find("suggestions").is_none());
+
+    let mut rt = window(demo::app());
+    click(&mut rt, COMPOSER);
+    press(&mut rt, Key::Text("/".into()));
+    compose(&mut rt, "jira");
+    assert!(rt.find("suggestions").is_none(), "none has that name");
+}
+
+#[test]
+fn sending_takes_the_composed_word_along() {
+    let mut rt = window(demo::app());
+    click(&mut rt, COMPOSER);
+    compose(&mut rt, "hello");
+    assert!(!rt.state.chats.draft.is_empty());
+    assert_eq!(rt.state.chats.draft.message(), "hello");
+    rt.state.send(&mut rune::Tx::default());
+    assert_eq!(typed(&rt), "hello");
 }
 
 #[test]

@@ -146,7 +146,7 @@ pub fn servers_dialog(app: &App, ui: &Ui, s: &Servers) -> El {
         App::servers_query,
     );
     let mut rows = Vec::new();
-    for (label, servers) in by_status(&info.servers, &s.query.text) {
+    for (label, servers) in by_status(&info.servers, &crate::typing::typed(&s.query)) {
         rows.push(label_header(ui, label, servers.len()).key(format!("state-{label}")));
         rows.extend(servers.into_iter().map(|x| server(ui, c, s, x)));
     }

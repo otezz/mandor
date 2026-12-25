@@ -328,7 +328,7 @@ fn rest(ui: &Ui, s: &Start, found: usize, none: &str) -> Option<El> {
         None => "Loading".into(),
         Some(_) if found > LISTED => format!("{} more: filter to find them", found - LISTED),
         Some(_) if found > 0 => return None,
-        Some(_) if s.query.text.trim().is_empty() => none.into(),
+        Some(_) if crate::typing::typed(&s.query).trim().is_empty() => none.into(),
         Some(_) => "No matches".into(),
     };
     Some(empty_line(ui, &words).key("rest"))

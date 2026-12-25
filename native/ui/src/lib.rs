@@ -26,5 +26,6 @@ mod task;
 pub mod term;
 pub mod terminal;
 pub mod theme;
+pub mod typing;
 pub mod views;
 mod when;

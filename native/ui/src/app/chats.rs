@@ -620,9 +620,10 @@ impl App {
         let Some(at) = self.current.clone() else {
             return;
         };
+        self.chats.draft.text.finish_composition();
         let ask = self.first_ask(&at);
         if self.chats.is_adding(&at) && !is_own_command(&self.chats.draft.text.text) {
-            let nothing = ask.is_none() && self.chats.draft.shell_command() == Some("");
+            let nothing = ask.is_none() && self.chats.draft.shell_command().as_deref() == Some("");
             if !nothing && self.link.can_write() && self.chats.open.contains_key(&at) {
                 let text = self.chats.draft.text.text.clone();
                 self.chats.waiting.retain(|w| w.at != at);
@@ -708,7 +709,7 @@ impl App {
             return false;
         }
         let text = draft.message();
-        let command = draft.shell_command().map(str::to_owned);
+        let command = draft.shell_command();
         let pictures = !draft.images.is_empty();
         if !self.chats.open.contains_key(at) {
             return false;

@@ -10,6 +10,7 @@ use crate::chat::info::{Command, slash_word};
 use crate::conversation::{Attachment, Conversation};
 use crate::pictures::{is_picture, prepare};
 use crate::sessions::SessionRef;
+use crate::typing::{caret, typed};
 
 /// The most suggestions shown at once.
 const MOST: usize = 8;
@@ -71,12 +72,12 @@ enum Source {
 
 impl App {
     /// The word after a slash at the caret, and where the slash is.
-    fn typed_command(&self) -> Option<(usize, &str)> {
+    fn typed_command(&self) -> Option<(usize, String)> {
         let field = &self.chats.draft.text;
-        let (from, to) = field.range();
-        (field.focused && from == to)
-            .then(|| slash_word(&field.text, to))
-            .flatten()
+        let at = caret(field).filter(|_| field.focused)?;
+        let text = typed(field);
+        let (slash, word) = slash_word(&text, at)?;
+        Some((slash, word.to_owned()))
     }
 
     /// Commands for what is typed after a slash, and the chosen one.
@@ -87,14 +88,13 @@ impl App {
         if same && s.closed {
             return None;
         }
-        let mut found = self.conversation()?.model.info.matching_commands(typed);
+        let mut found = self.conversation()?.model.info.matching_commands(&typed);
         found.truncate(MOST);
         (!found.is_empty()).then_some((found, if same { s.chosen } else { 0 }))
     }
 
     fn set_suggest(&mut self, chosen: usize, closed: bool) {
         if let Some((_, typed)) = self.typed_command() {
-            let typed = typed.to_owned();
             self.chats.suggest = Suggest {
                 typed,
                 chosen,
@@ -134,6 +134,7 @@ impl App {
         };
         let end = start + 1 + typed.len();
         let field = &mut self.chats.draft.text;
+        field.finish_composition();
         let after = field.text[end..].starts_with(' ');
         field.set_selection(start, end + usize::from(after));
         field.insert(&format!("/{name} "));

@@ -93,6 +93,20 @@ fn searching_filters_and_escape_clears() {
 }
 
 #[test]
+fn a_search_follows_a_word_that_is_still_composed() {
+    let mut rt = window(1240.0);
+    click(&mut rt, "search");
+    rt.ime(rune::Ime::Preedit(
+        "export".into(),
+        Some((6, 6)),
+        Vec::new(),
+    ));
+    rt.frame(0.02);
+    assert!(has(&rt, "session---menu") && has(&rt, "clear-search"));
+    assert!(!has(&rt, "session---stream"));
+}
+
+#[test]
 fn the_search_is_cleared_with_its_button_too() {
     let mut rt = window(1240.0);
     click(&mut rt, "search");

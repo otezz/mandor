@@ -920,7 +920,7 @@ impl App {
     pub fn items(&self) -> Vec<Item> {
         let view = ListView {
             filter: self.filter,
-            query: &self.query.text,
+            query: &crate::typing::typed(&self.query),
             collapsed: &self.collapsed,
             current: self.current.as_ref(),
             now_ms: self.now_ms(),

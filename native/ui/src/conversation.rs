@@ -15,6 +15,7 @@ use crate::chat::mcp::Work;
 use crate::chat::text::shell_words;
 use crate::chat::{Ask, AskKind, ChatModel, Kind, Question};
 use crate::pictures::quote_paths;
+use crate::typing::typed;
 
 /// A change bigger than this stays folded until it is asked for.
 const SMALL_DIFF: usize = 14;
@@ -468,18 +469,20 @@ pub struct Draft {
 
 impl Draft {
     /// The command after a `!`, for the shell instead of claude.
-    pub fn shell_command(&self) -> Option<&str> {
-        let text = self.text.text.trim_start();
-        text.strip_prefix('!').map(str::trim)
+    pub fn shell_command(&self) -> Option<String> {
+        let text = typed(&self.text);
+        let command = text.trim_start().strip_prefix('!')?;
+        Some(command.trim().to_owned())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.text.text.trim().is_empty() && self.images.is_empty() && self.files.is_empty()
+        typed(&self.text).trim().is_empty() && self.images.is_empty() && self.files.is_empty()
     }
 
     /// The text to send.
     pub fn message(&self) -> String {
-        let text = self.text.text.trim();
+        let text = typed(&self.text);
+        let text = text.trim();
         let files = quote_paths(&self.files);
         let both = [text, &files].into_iter().filter(|t| !t.is_empty());
         both.collect::<Vec<_>>().join("\n")

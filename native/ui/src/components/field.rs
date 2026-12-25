@@ -25,7 +25,7 @@ pub fn search_field<S: 'static>(
     if value.focused {
         around = around.fill(ui.c.raised);
     }
-    let clear = (!value.text.is_empty()).then(|| {
+    let clear = (!crate::typing::typed(value).is_empty()).then(|| {
         let button = if ui.narrow { icon_button } else { mini_button };
         button(ui, &CLOSE, "Clear")
             .key(format!("clear-{key}"))
@@ -44,7 +44,7 @@ pub fn search_field<S: 'static>(
         .label(label)
         .on_edit(field)
         .on_input_key(move |s: &mut S, ev, _: &mut Tx| {
-            let clear = ev.key == rune::Key::Escape && !field(s).text.is_empty();
+            let clear = ev.key == rune::Key::Escape && !crate::typing::typed(field(s)).is_empty();
             if clear {
                 field(s).clear();
             }

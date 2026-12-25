@@ -39,7 +39,10 @@ pub(super) fn is_own_command(text: &str) -> bool {
 impl App {
     /// Such a command is written in full, so Enter runs it instead of completing it.
     pub fn typed_own_command(&self) -> bool {
-        matches!(self.chats.draft.text.text.trim(), "/mcp" | "/usage")
+        matches!(
+            crate::typing::typed(&self.chats.draft.text).trim(),
+            "/mcp" | "/usage"
+        )
     }
 
     /// Commands the window answers itself. Whether `text` was one.

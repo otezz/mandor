@@ -190,7 +190,7 @@ fn foot(
             foot = foot.child(pick(Menu::Effort, "Effort", &effort));
         }
     }
-    let no_command = what == BoxFor::Shell && draft.shell_command() == Some("");
+    let no_command = what == BoxFor::Shell && draft.shell_command().as_deref() == Some("");
     let empty = (draft.is_empty() && !app.is_adding(at)) || no_command;
     let stop = c.model.busy.then(|| {
         send_button(ui, true, true)
