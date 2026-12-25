@@ -69,11 +69,12 @@ Text needs a contrast of at least 4.5 to 1 against what it sits on.
   faint, with a small moon before the age. A pinned session, which isn't
   suspended for idling, has a small pin before all of that.
 - **Filters:** All, Active with its count, Recent, as plain words with an
-  underline on the selected one. All and Active are grouped. Recent is one flat
-  list split into Active and Inactive, each row led by its project tile.
+  underline on the selected one. All and Active are grouped. Recent has no groups:
+  it is split into Active and Inactive, each row led by its project tile.
 - **Project tile:** one letter on the project's colour, with a lighter edge.
-- **Other machines:** a section under a hairline, headed by the machine's name
-  and connection state, with the same rows.
+- **Other machines and profiles:** a section under a hairline, headed by the
+  name and a machine's connection state, with the same rows. The same under all
+  three filters.
 - **Your message:** a raised bubble on the right, 80% wide at most. A queued one
   is an outline with Edit and Send now under it.
 - **Claude's reply:** plain text on the surface, no bubble. No copy button:

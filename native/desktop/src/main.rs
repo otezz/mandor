@@ -27,6 +27,10 @@ type Scene = (&'static str, fn(&mut App));
 /// Made-up content, for pictures: `mandor-native --scene sidebar --snap out.png`.
 const SCENES: &[Scene] = &[
     ("sidebar", |a| replace(a, demo::app())),
+    ("recent", |a| {
+        replace(a, demo::app());
+        a.filter = mandor_ui::sessions::Filter::Recent;
+    }),
     ("asking", |a| {
         replace(a, demo::app());
         a.open(demo::here("titles"));

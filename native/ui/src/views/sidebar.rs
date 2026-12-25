@@ -127,7 +127,9 @@ fn item(app: &App, ui: &Ui, item: &Item) -> El {
             let header = with_new(ui, header, &p.place, None);
             with_menu(header, Target::Group(p.place.clone(), None))
         }
-        Item::Label { name, count } => label_header(ui, name, *count).key(format!("label-{name}")),
+        Item::Label { place, name, count } => {
+            label_header(ui, name, *count).key(format!("label-{place}-{name}"))
+        }
         Item::Empty(text) => empty_line(ui, text).key("empty"),
         Item::Group(g) => {
             let group = g.clone();

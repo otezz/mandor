@@ -347,7 +347,12 @@ pub struct PlaceRow {
 pub enum Item {
     Place(PlaceRow),
     Group(GroupRow),
-    Label { name: String, count: usize },
+    /// Part of the place with this key.
+    Label {
+        place: String,
+        name: String,
+        count: usize,
+    },
     Session(SessionRow),
     Empty(String),
 }
@@ -517,9 +522,23 @@ impl Rows<'_> {
         self.query.is_empty() || has(s.title()) || has(&s.cwd)
     }
 
-    /// Whether it is listed under All or Active.
+    /// When something last happened in it. The list can come from just before a message was
+    /// written, with the time of the one before.
+    fn last_active(&self, s: &Session) -> Option<u64> {
+        match row_state(s) {
+            RowState::Working => Some(self.view.now_ms),
+            _ => s.last_active_at,
+        }
+    }
+
     fn shows(&self, s: &Session) -> bool {
-        self.matches(s) && (self.view.filter != Filter::Active || s.live)
+        let since = self.view.now_ms.saturating_sub(RECENT_MS);
+        self.matches(s)
+            && match self.view.filter {
+                Filter::All => true,
+                Filter::Active => s.live,
+                Filter::Recent => self.last_active(s).is_some_and(|at| at >= since),
+            }
     }
 
     fn place(&self, section: &Section) -> Option<PlaceRow> {
@@ -609,23 +628,19 @@ impl Rows<'_> {
         }
     }
 
-    fn recent(&self, sections: &[Section], out: &mut Vec<Item>) {
-        let since = self.view.now_ms.saturating_sub(RECENT_MS);
-        let mut hits: Vec<(&Section, &Session)> = sections
-            .iter()
-            .filter(|sec| !sec.left_out)
-            .flat_map(|sec| sec.list.sessions.iter().map(move |s| (sec, s)))
-            .filter(|(_, s)| s.last_active_at.is_some_and(|at| at >= since) && self.matches(s))
-            .collect();
-        hits.sort_by_key(|(_, s)| std::cmp::Reverse(s.last_active_at));
+    fn recent(&self, section: &Section, out: &mut Vec<Item>) {
+        let shown = section.list.sessions.iter().filter(|s| self.shows(s));
+        let mut hits: Vec<&Session> = shown.collect();
+        hits.sort_by_key(|s| std::cmp::Reverse(self.last_active(s)));
         for (name, live) in [("Active", true), ("Inactive", false)] {
             let rows: Vec<Item> = hits
                 .iter()
-                .filter(|(_, s)| s.live == live)
-                .map(|(sec, s)| Item::Session(self.row(sec, s, tile_for(s, &sec.list), false)))
+                .filter(|s| s.live == live)
+                .map(|s| Item::Session(self.row(section, s, tile_for(s, &section.list), false)))
                 .collect();
             if !rows.is_empty() {
                 out.push(Item::Label {
+                    place: place_key(&section.place),
                     name: name.into(),
                     count: rows.len(),
                 });
@@ -642,22 +657,21 @@ pub fn items(sections: &[Section], view: &ListView) -> Vec<Item> {
         query: query.to_lowercase(),
     };
     let mut out = Vec::new();
-    if view.filter == Filter::Recent {
-        rows.recent(sections, &mut out);
-    } else {
-        for section in sections.iter().filter(|s| !s.left_out) {
-            let narrowed = view.filter == Filter::Active || !query.is_empty();
-            if let Some(place) = rows.place(section) {
-                if narrowed && place.count == 0 {
-                    continue;
-                }
-                let collapsed = place.collapsed;
-                out.push(Item::Place(place));
-                if collapsed {
-                    continue;
-                }
+    let narrowed = view.filter != Filter::All || !query.is_empty();
+    for section in sections.iter().filter(|s| !s.left_out) {
+        if let Some(place) = rows.place(section) {
+            if narrowed && place.count == 0 {
+                continue;
             }
-            rows.grouped(section, &mut out);
+            let collapsed = place.collapsed;
+            out.push(Item::Place(place));
+            if collapsed {
+                continue;
+            }
+        }
+        match view.filter {
+            Filter::Recent => rows.recent(section, &mut out),
+            _ => rows.grouped(section, &mut out),
         }
     }
     if out.is_empty() {
@@ -729,7 +743,7 @@ mod tests {
             .map(|i| match i {
                 Item::Place(p) => format!("== {} {}", p.heading.name, p.heading.note),
                 Item::Group(g) => format!("# {} {}", g.name, g.count),
-                Item::Label { name, count } => format!("- {name} {count}"),
+                Item::Label { name, count, .. } => format!("- {name} {count}"),
                 Item::Session(s) => s.at.id,
                 Item::Empty(text) => text,
             })
@@ -807,6 +821,35 @@ mod tests {
         assert_eq!(
             shown(&sections(), Filter::Recent, "", &[]),
             ["- Active 2", "a", "c", "- Inactive 1", "b"]
+        );
+    }
+
+    #[test]
+    fn recent_has_each_place_and_what_works_whatever_its_time_says() {
+        let mut s = sections();
+        s[0].list.sessions[3].status = "working".into();
+        let mut profile = s[0].clone();
+        profile.place.profile = Some("work".into());
+        profile.heading = Some(Heading {
+            name: "Work".into(),
+            ..Heading::default()
+        });
+        profile.list.sessions = vec![session("e", None, true, 40 * HOUR)];
+        profile.list.sessions[0].status = "working".into();
+        s.push(profile);
+        assert_eq!(
+            shown(&s, Filter::Recent, "", &[]),
+            [
+                "- Active 3",
+                "a",
+                "d",
+                "c",
+                "- Inactive 1",
+                "b",
+                "== Work ",
+                "- Active 1",
+                "e"
+            ]
         );
     }
 
