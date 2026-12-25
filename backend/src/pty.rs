@@ -118,7 +118,7 @@ fn incognito_base() -> Option<PathBuf> {
 /// (the data dir, not the cache dir) and is NEVER swept — a profile keeps its own
 /// login, settings, MCP servers, and session history across restarts. Dev builds
 /// keep their own, like their profile list (`store::get_profiles`).
-fn profiles_base() -> Option<PathBuf> {
+pub fn profiles_base() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     let data = std::env::var_os("HOME")
         .map(|h| PathBuf::from(h).join("Library").join("Application Support"));

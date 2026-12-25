@@ -401,7 +401,23 @@ pub fn get_profiles() -> Value {
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .filter(Value::is_array)
-        .unwrap_or_else(|| Value::Array(Vec::new()))
+        .unwrap_or_else(|| unlisted_profiles(crate::pty::profiles_base().as_deref()))
+}
+
+/// Before 0.13 only the window knew the list, names included: without one, the profiles are
+/// those that have a folder.
+fn unlisted_profiles(base: Option<&Path>) -> Value {
+    let folders = base.and_then(|b| std::fs::read_dir(b).ok());
+    let mut ids: Vec<String> = folders
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|f| f.path().is_dir())
+        .filter_map(|f| f.file_name().into_string().ok())
+        .collect();
+    ids.sort();
+    let named = |(i, id)| serde_json::json!({ "id": id, "name": format!("Profile {}", i + 1) });
+    ids.into_iter().enumerate().map(named).collect()
 }
 
 pub fn save_profiles(profiles: Value) -> Result<(), String> {
@@ -416,6 +432,22 @@ pub fn save_profiles(profiles: Value) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn profiles_without_a_list_are_those_with_a_folder() {
+        let base = std::env::temp_dir().join(format!("mandor-profiles-{}", std::process::id()));
+        assert_eq!(unlisted_profiles(Some(&base)), json!([]));
+        for id in ["b2", "a1"] {
+            std::fs::create_dir_all(base.join(id)).unwrap();
+        }
+        std::fs::write(base.join("note.txt"), "").unwrap();
+        let found = unlisted_profiles(Some(&base));
+        std::fs::remove_dir_all(&base).unwrap();
+        let both =
+            json!([{ "id": "a1", "name": "Profile 1" }, { "id": "b2", "name": "Profile 2" }]);
+        assert_eq!(found, both);
+        assert_eq!(unlisted_profiles(None), json!([]));
+    }
 
     #[test]
     fn a_damaged_remote_config_is_never_the_defaults() {
