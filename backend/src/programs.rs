@@ -377,7 +377,9 @@ fn launch_terminal(path: &str, terminal: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{installed_editors, installed_terminals, launch_editor, terminal_args};
+    #[cfg(target_os = "linux")]
+    use super::installed_terminals;
+    use super::{installed_editors, launch_editor, terminal_args};
 
     fn tmp() -> String {
         std::env::temp_dir().to_string_lossy().into_owned()
