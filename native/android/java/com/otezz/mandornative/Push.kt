@@ -88,6 +88,7 @@ object Push {
         if (!attached) {
             // The activity has loaded the library by now.
             attach()
+            Scan.attach()
             attached = true
         }
         asking?.let {
@@ -290,6 +291,7 @@ class MandorApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         Push.start(this)
+        Scan.start(this)
     }
 }
 

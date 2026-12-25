@@ -1,6 +1,6 @@
 [package]
 name = "mandor-android"
-description = "Mandor's sessions on an Android phone, a trial"
+description = "Mandor's sessions on an Android phone"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -18,3 +18,4 @@ mandor-ui = { path = "../ui" }
 log = "0.4"
 rune = { workspace = true, features = ["default"] }
 jni = "0.21"
+rqrr = { version = "0.10", default-features = false }

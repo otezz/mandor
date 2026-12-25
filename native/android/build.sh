@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Android trial without Gradle, signed with this computer's debug key:
+# Builds the Android app without Gradle, signed with this computer's debug key:
 #   native/android/build.sh [x86_64|arm64-v8a] [debug|release]
 # x86_64 is for the emulator, arm64-v8a for phones. Needs an Android SDK with an NDK, and kotlinc
 # or a Kotlin compiler that Gradle has downloaded before. The last line it prints is the APK.
@@ -40,7 +40,7 @@ out=$target/android/$abi-$profile
 rm -rf "$out"
 mkdir -p "$out/apk/lib/$abi" "$out/res/mipmap-xxhdpi"
 
-# Rune's side in Kotlin, and ours for notifications.
+# Rune's side in Kotlin, and ours.
 jars=~/.gradle/caches/modules-2/files-2.1
 found() { find "$jars/$1" -name "$2" ! -name '*-sources.jar' 2> /dev/null | sort -V | tail -1; }
 if command -v kotlinc > /dev/null; then
@@ -65,7 +65,9 @@ fi
 cp -r android/res/. "$out/res"
 cp "../package/icons/128x128@2x.png" "$out/res/mipmap-xxhdpi/icon.png"
 "$tools/aapt2" compile --dir "$out/res" -o "$out/res.zip"
-"$tools/aapt2" link -I "$android" --manifest android/AndroidManifest.xml -o "$out/raw.apk" "$out/res.zip"
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../backend/Cargo.toml | head -1)
+"$tools/aapt2" link -I "$android" --version-name "$version" \
+    --version-code "$(git rev-list --count HEAD)" --manifest android/AndroidManifest.xml -o "$out/raw.apk" "$out/res.zip"
 "$ndk/llvm-strip" --strip-debug -o "$out/apk/lib/$abi/libmandor_android.so" "$so"
 # Not compressed, so that Android runs the library from where it is.
 (cd "$out/apk" && zip -q "$out/raw.apk" classes*.dex && zip -q0 "$out/raw.apk" lib/*/*.so)
@@ -74,6 +76,6 @@ cp "../package/icons/128x128@2x.png" "$out/res/mipmap-xxhdpi/icon.png"
 key=~/.android/debug.keystore
 [ -e $key ] || keytool -genkeypair -keystore $key -storepass android -keypass android \
     -alias androiddebugkey -keyalg RSA -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-apk=$out/mandor-trial.apk
+apk=$out/mandor.apk
 "$tools/apksigner" sign --ks $key --ks-pass pass:android --out "$apk" "$out/aligned.apk"
 echo "$apk"

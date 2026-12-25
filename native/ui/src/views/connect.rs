@@ -6,7 +6,7 @@ use crate::app::{App, Connecting, Whom};
 use crate::components::*;
 use crate::style::Ui;
 
-pub fn page(ui: &Ui, page: &Connecting) -> El {
+pub fn page(ui: &Ui, page: &Connecting, can_scan: bool) -> El {
     let url = address_field(
         ui,
         "connect-url",
@@ -56,7 +56,7 @@ pub fn page(ui: &Ui, page: &Connecting) -> El {
     });
     let trouble = (!page.trouble.is_empty()).then(|| event_line(ui, &page.trouble, true));
     let label = if page.busy { "Connecting" } else { "Connect" };
-    let go = button(ui, label, true)
+    let go = button(ui, label, !can_scan)
         .key("connect")
         .on_press(App::connect);
     let cancel = page.changing.then(|| {
@@ -68,8 +68,23 @@ pub fn page(ui: &Ui, page: &Connecting) -> El {
         Whom::Main => "Connect to Mandor",
         _ => "Connect to a computer",
     };
-    let words = "The token is in Mandor's settings under Remote access. What you enter is kept encrypted on this phone.";
-    let fields = [dialog_text(ui, words), url, token].into_iter();
+    let words = match can_scan {
+        true => "Run mandor status on the computer, and scan the code that it shows.",
+        false => {
+            "The token is in Mandor's settings under Remote access. What you enter is kept encrypted on this phone."
+        }
+    };
+    let scan = can_scan.then(|| {
+        let scan = button(ui, "Scan the QR code", true)
+            .key("connect-scan")
+            .on_press(App::scan);
+        let or = "Or enter the address and the token, which are in Mandor's settings under Remote access. They are kept encrypted on this phone.";
+        [scan, dialog_text(ui, or)]
+    });
+    let fields = [dialog_text(ui, words)]
+        .into_iter()
+        .chain(scan.into_iter().flatten())
+        .chain([url, token]);
     main_panel(ui, false).child(form_page(
         ui,
         title,

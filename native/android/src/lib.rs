@@ -1,46 +1,38 @@
 //! Mandor's sessions on an Android phone: the interface of `mandor-ui` in its narrow layout, with
-//! notifications by `java/com/otezz/mandornative/Push.kt`.
+//! notifications by `java/com/otezz/mandornative/Push.kt` and a QR scanner by `Scan.kt`.
 #![cfg(target_os = "android")]
 
-use std::sync::{Mutex, OnceLock};
+mod bridge;
+mod scan;
 
-use jni::objects::{GlobalRef, JObject, JString, JValue};
-use jni::{JNIEnv, JavaVM};
+use std::sync::Mutex;
+
+use jni::JNIEnv;
+use jni::objects::{JObject, JString, JValue};
 use mandor_ui::app::{Device, Registration};
+use mandor_ui::phone::Phone;
+
+use bridge::Bridge;
 
 rune::android_main!(start);
 
 fn start() {
-    mandor_ui::phone::run_with(&PUSH);
+    mandor_ui::phone::run_with(Phone {
+        device: Some(&PUSH),
+        scanner: Some(&scan::Camera),
+    });
 }
 
 /// `Push.kt`'s object, once the app has been on screen.
-static THERE: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
+static THERE: Bridge = Bridge::new("notifications");
 static TOLD: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
 static PUSH: Push = Push;
 
 struct Push;
 
 impl Push {
-    fn call<T>(
-        &self,
-        does: impl FnOnce(&mut JNIEnv, &GlobalRef) -> jni::errors::Result<T>,
-    ) -> Option<T> {
-        let (vm, push) = THERE.get()?;
-        let mut env = vm.attach_current_thread().ok()?;
-        let done = env.with_local_frame(8, |env| {
-            let done = does(env, push);
-            if env.exception_check()? {
-                env.exception_describe()?;
-                env.exception_clear()?;
-            }
-            done
-        });
-        done.inspect_err(|e| log::warn!("notifications: {e}")).ok()
-    }
-
     fn tell(&self, name: &str, words: &str) {
-        self.call(|env, push| {
+        THERE.call(|env, push| {
             let words = env.new_string(words)?;
             let words = JValue::Object(&words);
             env.call_method(push, name, "(Ljava/lang/String;)V", &[words])?;
@@ -51,7 +43,7 @@ impl Push {
 
 impl Device for Push {
     fn look(&self) -> Option<Registration> {
-        let words = self.call(|env, push| {
+        let words = THERE.call(|env, push| {
             let words = env.call_method(push, "look", "()Ljava/lang/String;", &[])?;
             let words = JString::from(words.l()?);
             Ok(String::from(env.get_string(&words)?))
@@ -64,7 +56,7 @@ impl Device for Push {
     }
 
     fn turn_off(&self) {
-        self.call(|env, push| env.call_method(push, "turnOff", "()V", &[]).map(drop));
+        THERE.call(|env, push| env.call_method(push, "turnOff", "()V", &[]).map(drop));
     }
 
     fn showing(&self, sessions: &[String]) {
@@ -80,11 +72,7 @@ impl Device for Push {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 extern "system" fn Java_com_otezz_mandornative_Push_attach(env: JNIEnv, push: JObject) {
-    let there = || Ok((env.get_java_vm()?, env.new_global_ref(&push)?));
-    match jni::errors::Result::<_>::from(there()) {
-        Ok(there) => drop(THERE.set(there)),
-        Err(e) => log::warn!("no notifications: {e}"),
-    }
+    THERE.attach(&env, &push);
 }
 
 // SAFETY: nothing else has this name.

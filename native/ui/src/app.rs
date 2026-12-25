@@ -16,6 +16,7 @@ mod menus;
 mod naming;
 mod only;
 mod page;
+mod scan;
 mod settings;
 mod split;
 mod start;
@@ -66,6 +67,7 @@ pub use menus::{Context, Dialog, From, Part, Target, Worktree};
 pub use naming::{Joins, NAME, NAME_HERE};
 pub use only::Only;
 pub use page::Push;
+pub use scan::{Found, Scanner, is_mandors};
 use settings::SettingsMsg;
 pub use settings::{Confirm, GroupEdit};
 pub use split::{pane_key, transcript_key};
@@ -137,6 +139,8 @@ pub enum Msg {
     OpenTold(String),
     /// What the phone's system tells about notifications is different.
     Device,
+    /// The link of a QR code, or why there is none.
+    Scanned(Result<String, String>),
     Push(Result<Push>),
     /// To close a session, once it is known whether it has a worktree.
     AskClose(SessionRef, Option<Worktree>),
@@ -323,6 +327,8 @@ pub struct App {
     told: Option<String>,
     /// What a phone's program does for notifications, and how it is with them.
     device: Option<&'static dyn Device>,
+    /// Reads QR codes, where there is a camera for it.
+    scanner: Option<&'static dyn Scanner>,
     registered: Option<Registration>,
     /// The sessions on screen that `device` was told last.
     on_device: Vec<String>,
@@ -425,6 +431,7 @@ impl App {
             page: None,
             told: None,
             device: None,
+            scanner: None,
             registered: None,
             on_device: Vec::new(),
             connecting: None,
@@ -651,6 +658,7 @@ impl App {
                 true
             }
             Msg::Device => self.device_changed(),
+            Msg::Scanned(found) => self.scanned(found),
             Msg::Push(push) => {
                 self.push_changed(push);
                 true

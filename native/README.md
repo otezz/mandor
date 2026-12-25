@@ -13,8 +13,9 @@ is the one agreed in `design/README.md` and `design/mockup.html`.
   taps, types and swipes in it, and takes pictures. `ios/phone.sh` signs it
   and installs it on a paired iPhone, and `ios/renew.sh on` has this Mac do that again every
   fifth night.
-- `android/` (`mandor-android`): the same on an Android phone, also in use on a real one (`android/build.sh`). Both phone programs
-  only call `mandor_ui::phone::run`.
+- `android/` (`mandor-android`): the same on an Android phone (`android/build.sh`). Its id still
+  ends in "trial": with another one, phones would lose what the app keeps. Both phone programs
+  only call `mandor_ui::phone`.
 
 ## Run
 

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use rune::{AppSpec, ColorScheme, Tx};
 
 use crate::api::Api;
-use crate::app::{App, Device};
+use crate::app::{App, Device, Scanner};
 use crate::{demo, style, views};
 
 /// The Mandor that a test names, instead of asking for it.
@@ -42,7 +42,15 @@ fn folder() -> Option<PathBuf> {
     }
 }
 
-thread_local!(static DEVICE: Cell<Option<&'static dyn Device>> = const { Cell::new(None) });
+/// What the phone's own program can do besides.
+#[derive(Clone, Copy, Default)]
+pub struct Phone {
+    /// Notifications while the app is closed.
+    pub device: Option<&'static dyn Device>,
+    pub scanner: Option<&'static dyn Scanner>,
+}
+
+thread_local!(static PHONE: Cell<Phone> = const { Cell::new(Phone { device: None, scanner: None }) });
 
 fn load() -> App {
     if let Some(app) = made_up() {
@@ -50,8 +58,12 @@ fn load() -> App {
     }
     let mut app = App::new(given());
     app.on_phone();
-    if let Some(device) = DEVICE.get() {
+    let phone = PHONE.get();
+    if let Some(device) = phone.device {
         app.on_device(device);
+    }
+    if let Some(scanner) = phone.scanner {
+        app.on_scanner(scanner);
     }
     if let Some(folder) = folder() {
         app.remember_in(folder.join("window.json"));
@@ -71,9 +83,8 @@ fn match_bars(app: &App, tx: &mut Tx) {
     }
 }
 
-/// With notifications while the app is closed.
-pub fn run_with(device: &'static dyn Device) {
-    DEVICE.set(Some(device));
+pub fn run_with(phone: Phone) {
+    PHONE.set(phone);
     run();
 }
 

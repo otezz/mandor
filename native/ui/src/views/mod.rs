@@ -55,7 +55,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         [top, right, bottom.max(cx.keyboard_inset()), left].map(|inset| inset / zoom)
     };
     if let Some(page) = &app.connecting {
-        return surfaced(&ui, screen(&ui)).child(connect::page(&ui, page));
+        return surfaced(&ui, screen(&ui)).child(connect::page(&ui, page, app.can_scan()));
     }
     let list = sidebar::sidebar_shown(app, &ui);
     let main = !list || !ui.narrow;

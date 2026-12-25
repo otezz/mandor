@@ -148,7 +148,7 @@ fn is_private(host: &str) -> bool {
 }
 
 /// The address and the token of a link that has both, as Mandor shows and copies it.
-fn whole_link(typed: &str) -> Option<(String, String)> {
+pub(super) fn whole_link(typed: &str) -> Option<(String, String)> {
     let (url, token) = typed.trim().split_once("/?token=")?;
     let token = token.split(['&', '#']).next()?;
     (!token.is_empty()).then(|| (url.to_owned(), token.to_owned()))
@@ -238,6 +238,7 @@ impl App {
         if let Some(device) = self.device {
             fresh.on_device(device);
         }
+        fresh.scanner = self.scanner;
         fresh.told = self.told.take();
         fresh.pictures = self.pictures.take();
         fresh.kept = self.kept.take();
