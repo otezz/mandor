@@ -8,6 +8,10 @@ use crate::components::*;
 use crate::style::Ui;
 
 pub fn page(ui: &Ui, page: &Connecting, can_scan: bool) -> El {
+    let or_saved = |saved: bool, hint: &'static str| match saved {
+        true => "Leave empty to keep the saved one",
+        false => hint,
+    };
     let url = address_field(
         ui,
         "connect-url",
@@ -21,7 +25,7 @@ pub fn page(ui: &Ui, page: &Connecting, can_scan: bool) -> El {
         ui,
         "connect-token",
         "Token",
-        "From Settings, Remote access",
+        or_saved(page.has_token(), "From Settings, Remote access"),
         &page.token,
         App::typed_token,
         |a: &mut App, _: &mut Tx| a.connect(),
@@ -48,7 +52,7 @@ pub fn page(ui: &Ui, page: &Connecting, can_scan: bool) -> El {
             ui,
             "connect-service-secret",
             "Client secret",
-            "From the service token",
+            or_saved(page.has_service_secret(), "From the service token"),
             &page.service_secret,
             App::typed_service_secret,
             |a: &mut App, _: &mut Tx| a.connect(),

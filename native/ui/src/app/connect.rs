@@ -27,16 +27,45 @@ pub struct Connecting {
     /// There is a Mandor already, to go back to.
     pub changing: bool,
     pub whom: Whom,
+    /// The secrets that there are already. They aren't shown, and stay when none are written.
+    pub(super) saved: Option<(String, Option<ServiceToken>)>,
 }
 
 impl Connecting {
-    /// The page for a Mandor that there is, without its secrets.
+    pub fn has_token(&self) -> bool {
+        self.saved.is_some()
+    }
+
+    pub fn has_service_secret(&self) -> bool {
+        matches!(&self.saved, Some((_, Some(_))))
+    }
+
+    /// What is written, or else the saved one.
+    fn secrets(&self) -> (String, &str) {
+        let (token, service) = match &self.saved {
+            Some((token, service)) => (token.as_str(), service.as_ref()),
+            None => ("", None),
+        };
+        let written = |field: &str| !field.trim().is_empty();
+        let token = match written(&self.token.text) {
+            true => self.token.text.trim(),
+            false => token,
+        };
+        let secret = match written(&self.service_secret.text) {
+            true => &self.service_secret.text,
+            false => service.map_or("", |s| &s.secret),
+        };
+        (token.to_owned(), secret)
+    }
+
+    /// The page for a Mandor that there is.
     pub(super) fn to(api: &Api) -> Self {
         let service = api.service_token();
         Self {
             url: TextEdit::new(api.address()),
             guarded: service.is_some(),
             service_id: TextEdit::new(service.map_or("", |s| &s.id)),
+            saved: Some((api.token(), service.cloned())),
             ..Self::default()
         }
     }
@@ -356,8 +385,9 @@ impl App {
             page.url = TextEdit::new(url);
             page.token = TextEdit::new(token);
         }
+        let (token, secret) = page.secrets();
         let service = || {
-            let (id, secret) = (&page.service_id.text, &page.service_secret.text);
+            let id = &page.service_id.text;
             page.guarded.then(|| service_token(id, secret)).transpose()
         };
         let found = address(&page.url.text).and_then(|url| Ok((url, service()?)));
@@ -381,7 +411,6 @@ impl App {
         let page = self.connecting.get_or_insert_default();
         page.busy = true;
         page.trouble.clear();
-        let token = page.token.text.trim().to_owned();
         let link = self.link.clone();
         crate::task::run(async move || {
             let api =
@@ -471,6 +500,21 @@ mod tests {
         let found = service_token("CF-Access-Client-Id: a.access", " s ").unwrap();
         assert_eq!((&*found.id, &*found.secret), ("a.access", "s"));
         assert!(service_token("a b", "s").is_err());
+    }
+
+    #[test]
+    fn secrets_that_arent_written_stay_as_they_are() {
+        let service = service_token("a.access", "s").unwrap();
+        let api = Api::new("https://a".into(), "own".into(), false);
+        let mut page = Connecting::to(&api.with_service_token(Some(service)));
+        assert!(page.token.text.is_empty() && page.service_secret.text.is_empty());
+        assert!(page.has_token() && page.has_service_secret());
+        assert_eq!(page.secrets(), ("own".into(), "s"));
+        page.token = TextEdit::new(" new ");
+        assert_eq!(page.secrets(), ("new".into(), "s"));
+        page.service_secret = TextEdit::new("other");
+        assert_eq!(page.secrets(), ("new".into(), "other"));
+        assert_eq!(Connecting::default().secrets(), (String::new(), ""));
     }
 
     #[test]
