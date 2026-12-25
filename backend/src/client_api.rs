@@ -434,6 +434,7 @@ pub fn spawn_idle_sweep(app: App) {
         loop {
             tick.tick().await;
             sweep(&app).await;
+            crate::restart::for_update(&app).await;
         }
     });
 }

@@ -53,6 +53,7 @@ parts! {
     published: crate::runtime::Published,
     links: crate::machine_link::Links,
     program: crate::restart::Program,
+    when_idle: crate::restart::WhenIdle,
 }
 
 impl App {

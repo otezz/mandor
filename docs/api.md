@@ -49,6 +49,7 @@ One WebSocket per client. Every server message is text:
 | `pty-exit` | `{ id }` | A terminal session's claude exited. |
 | `approval-request` | `{ id, profileId, title, text, items, okLabel, denyLabel }` | A session asks the user to approve something (another session wants to create or close sessions). Answer with `approval_reply`. |
 | `approval-closed` | `{ id }` | That approval was answered (by any client) or timed out. Dismiss it. |
+| `restart-when-idle` | `{ on }` | Mandor now waits to restart until no session is busy, or no longer does. |
 
 A client sends terminal input as `{"input": {"id": "<sessionId>", "data": "<text>"}}`, the same as `write_pty` but ordered and cheaper per keystroke. Add `"machine": "<machineId>"` for a session on another machine (see Other machines). Any other message is ignored, so a ping keeps the socket alive.
 
@@ -234,6 +235,8 @@ Each message replaces the last, and ends with the socket. Mandor answers with `{
 - `POST /api/upload?token=&name=<file>` with the raw bytes: saves a file on the Mandor machine and returns `{ path }`, to reference in a message.
 - `app_info`: `{ version, description, host, instance, window }`; `host` is the machine's name for itself, `instance` is another one at each start (absent before 0.13), and `window` is always false: it is kept for older clients.
 - `get_profiles`.
+- `update_available`: true when a newer Mandor is installed than the one running. `restart_app` starts that one, which stops every session.
+- `restart_when_idle { on? }`: with `on` true Mandor restarts once no session has been busy for ten seconds, with false it no longer waits. Returns `{ on, busy }`, where `busy` has the ids of the sessions in the way, of any profile: those that work, wait for an answer, have background tasks or are incognito. Without `on` it only tells. The setting `updateWhenIdle` has Mandor do this by itself after an update is installed.
 - `remote_config`: `{ enabled, port, bindLan, address, token }`, how this very API is reached; `address` is where a phone does so, when the user named one (since 0.13, `""` otherwise); `token` only says whether one is set. `remote_config_update { patch }` changes the fields named in `patch` (here `token` is the new token; there always has to be one) and returns the same. It takes effect when Mandor restarts, and refuses to open to the local network without a token.
 
 The full command list is the `dispatch` match in `backend/src/webserver.rs`.

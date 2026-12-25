@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use mandor_ui::api::{Api, access};
-use mandor_ui::app::{App, Frame, From, HIDDEN, LOGIN_ID, Menu, Only, Target};
+use mandor_ui::app::{App, Confirm, Dialog, Frame, From, HIDDEN, LOGIN_ID, Menu, Only, Target};
 use mandor_ui::find::Find;
 use mandor_ui::settings::Section;
 use mandor_ui::{demo, gallery, style, views};
@@ -64,6 +64,11 @@ const SCENES: &[Scene] = &[
     ("programs", |a| {
         replace(a, demo::app());
         a.open_programs(&demo::here("stream"), From::Key("session-path"));
+    }),
+    ("restart", |a| {
+        replace(a, demo::app());
+        (a.update, a.when_idle) = (true, Some(false));
+        a.dialog = Some(Dialog::Confirm(Confirm::Restart));
     }),
     ("close", |a| {
         replace(a, demo::app());

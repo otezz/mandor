@@ -660,11 +660,6 @@ fn machines(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
 
 fn machine_form(ui: &Ui, page: &Page) -> El {
     let save = |a: &mut App, _: &mut Tx| a.save_machine();
-    let token = if page.machine.is_some() {
-        "Leave empty to keep the saved one"
-    } else {
-        "From Remote access in its settings"
-    };
     let fields = [
         text_field(
             ui,
@@ -688,7 +683,8 @@ fn machine_form(ui: &Ui, page: &Page) -> El {
             ui,
             "machine-token",
             "Access token",
-            token,
+            "From Remote access in its settings",
+            page.machine.is_some(),
             &page.machine_token,
             |a: &mut App| a.settings_line(Line::MachineToken),
             save,
@@ -717,13 +713,24 @@ fn about(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
         false => "",
     };
     let version = format!("{} on {}{newer}", page.version, page.host);
+    let restart = match app.waits_to_restart() {
+        true => "Waits until no session is busy.",
+        false => "Its sessions stop, and start again when resuming after a restart is on.",
+    };
     vec![
         setting_row(ui, "Version", &version, nothing()),
         setting_row(
             ui,
             "Restart Mandor",
-            "Its sessions stop, and start again when resuming after a restart is on.",
+            restart,
             ask("restart", "Restart", Confirm::Restart),
+        ),
+        flag(
+            app,
+            ui,
+            "updateWhenIdle",
+            "Restart for updates by itself",
+            "Once a newer Mandor is installed and no session is busy.",
         ),
         setting_row(
             ui,
@@ -800,8 +807,9 @@ fn remote(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
     let token = secret_field(
         ui,
         "remote-token",
-        "New token",
-        "Letters and digits. Empty changes nothing.",
+        "Token",
+        "Letters and digits",
+        r.token,
         &page.token,
         |a: &mut App| a.settings_line(Line::Token),
         |a: &mut App, _: &mut Tx| a.save_remote(),
@@ -949,6 +957,77 @@ fn stops(app: &App) -> String {
     }
 }
 
+/// The sessions that a restart would cost something, the way Mandor sees it.
+fn busy(app: &App) -> Vec<&str> {
+    let own = app.sections.iter().filter(|s| s.place.machine.is_none());
+    let live = own.flat_map(|s| &s.list.sessions).filter(|s| s.live);
+    live.filter(|s| s.status == "working" || s.waiting || s.background_tasks > 0 || s.incognito)
+        .map(|s| s.title())
+        .collect()
+}
+
+fn restart_dialog(app: &App, ui: &Ui) -> El {
+    const NAMED: usize = 3;
+    let close = |a: &mut App| a.dialog = None;
+    let busy = busy(app);
+    let named = busy[..busy.len().min(NAMED)].join(", ");
+    let names = match busy.len().saturating_sub(NAMED) {
+        0 => named,
+        more => format!("{named} and {more} more"),
+    };
+    let waits = app.waits_to_restart();
+    let again = or_phone(app, "This window", "This phone");
+    let mut words = vec![dialog_text(
+        ui,
+        &format!("{} {again} connects again by itself.", stops(app)),
+    )];
+    if waits || (app.can_wait_to_restart() && !busy.is_empty()) {
+        let what = match (waits, busy.is_empty()) {
+            (true, true) => "It restarts in a few seconds.".to_owned(),
+            (true, false) => format!("It waits until these are done: {names}."),
+            (false, _) => format!("It can wait until these are done: {names}."),
+        };
+        words.push(dialog_text(ui, &what));
+    }
+    let wait = (app.can_wait_to_restart() && !busy.is_empty() && !waits).then(|| {
+        button(ui, "Restart when idle", true)
+            .key("dialog-wait")
+            .on_press(|a: &mut App| a.restart_when_idle(true))
+    });
+    let cancel = match waits {
+        true => button(ui, "Don't restart", false)
+            .key("dialog-no-wait")
+            .on_press(|a: &mut App| a.restart_when_idle(false)),
+        false => button(ui, "Cancel", wait.is_none())
+            .autofocus()
+            .key("dialog-cancel")
+            .on_press(close),
+    };
+    let now = button(
+        ui,
+        if busy.is_empty() {
+            "Restart"
+        } else {
+            "Restart now"
+        },
+        false,
+    )
+    .key("dialog-ok")
+    .on_press(App::confirm);
+    let keep = waits.then(|| {
+        button(ui, "Keep waiting", true)
+            .autofocus()
+            .key("dialog-cancel")
+            .on_press(close)
+    });
+    let buttons = [cancel, now].into_iter().chain(wait).chain(keep);
+    let heading = match waits {
+        true => "Mandor restarts when idle",
+        false => "Restart Mandor?",
+    };
+    dialog(ui, heading, words, buttons, close)
+}
+
 pub fn confirm_dialog(app: &App, ui: &Ui, what: &Confirm) -> El {
     let (heading, words, ok) = match what {
         Confirm::DeleteProfile(p) => (
@@ -961,15 +1040,7 @@ pub fn confirm_dialog(app: &App, ui: &Ui, what: &Confirm) -> El {
             "Its sessions go from the sidebar. They keep running there.".into(),
             "Remove",
         ),
-        Confirm::Restart => (
-            "Restart Mandor?".into(),
-            format!(
-                "{} {} connects again by itself.",
-                stops(app),
-                or_phone(app, "This window", "This phone")
-            ),
-            "Restart",
-        ),
+        Confirm::Restart => return restart_dialog(app, ui),
         Confirm::Forget => (
             "Forget this Mandor?".into(),
             match app.computers.iter().next() {

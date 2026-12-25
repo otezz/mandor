@@ -751,6 +751,16 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
             crate::restart::restart(app)?;
             Ok(Value::Null)
         }
+        // Without `on` it only tells.
+        "restart_when_idle" => {
+            if let Some(on) = args["on"].as_bool() {
+                crate::restart::when_idle(app, on);
+            }
+            Ok(json!({
+                "on": app.state::<crate::restart::WhenIdle>().wanted(),
+                "busy": crate::restart::in_the_way(app),
+            }))
+        }
         "quit_app" => crate::restart::quit(app),
         other => Err(format!("unknown command: {other}")),
     }
@@ -849,7 +859,7 @@ async fn ws_handler(State(app): State<App>, uri: Uri, ws: WebSocketUpgrade) -> R
     ws.on_upgrade(move |socket| bridge(socket, app, client_id, streams))
 }
 
-const BRIDGED_EVENTS: [&str; 10] = [
+const BRIDGED_EVENTS: [&str; 11] = [
     "session-started",
     "session-status",
     "pty-output",
@@ -860,6 +870,7 @@ const BRIDGED_EVENTS: [&str; 10] = [
     "approval-request",
     "approval-closed",
     "machines-changed",
+    "restart-when-idle",
 ];
 
 /// How far behind a client may fall before it is dropped. It reconnects and

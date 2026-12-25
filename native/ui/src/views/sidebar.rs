@@ -233,10 +233,14 @@ fn footer(app: &App, ui: &Ui) -> El {
         _ if found.is_empty() && app.menu != Some(Menu::Attention) => footer_text(ui, &words),
         _ => opens_attention(attention_line(ui, found.iter().any(|a| a.asks), &words)),
     };
-    let update = (app.update && !app.phone).then(|| {
-        notice_button(ui, &RESTART, "Restart Mandor to update it")
-            .key("update")
-            .on_press(|a: &mut App| a.dialog = Some(Dialog::Confirm(Confirm::Restart)))
+    let waits = app.waits_to_restart();
+    let update = ((app.update || waits) && !app.phone).then(|| {
+        match waits {
+            true => icon_button(ui, &RESTART, "Mandor restarts when no session is busy"),
+            false => notice_button(ui, &RESTART, "Restart Mandor to update it"),
+        }
+        .key("update")
+        .on_press(|a: &mut App| a.dialog = Some(Dialog::Confirm(Confirm::Restart)))
     });
     footer_bar(status).children(update).child(
         icon_button(ui, &GEAR, "Settings")

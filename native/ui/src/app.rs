@@ -125,6 +125,8 @@ pub enum Msg {
     Approvals(Option<String>, Vec<Approval>, Vec<Value>),
     /// Whether a newer Mandor is installed than the one running.
     Update(bool),
+    /// Whether Mandor waits to restart until nothing works; `None` from one that can't.
+    WhenIdle(Option<bool>),
     /// Where a session works.
     Located(SessionRef, Location),
     /// Whether Mandor is being started.
@@ -283,6 +285,7 @@ pub struct App {
     approval_since: Option<(u64, f64)>,
     /// A newer Mandor is installed than the one running.
     pub update: bool,
+    pub when_idle: Option<bool>,
     /// The user is in this window.
     focused: bool,
     pub zoom: f32,
@@ -405,6 +408,7 @@ impl App {
             approvals_heard: 0,
             approval_since: None,
             update: false,
+            when_idle: None,
             focused: true,
             zoom: 1.0,
             kept: None,
@@ -601,6 +605,7 @@ impl App {
                 self.read_missing_settings();
                 self.look_for_host();
                 self.look_for_update();
+                self.look_for_when_idle();
                 self.look_for_programs();
                 self.look_for_push();
                 if let Some(api) = &self.link.api {
@@ -669,6 +674,11 @@ impl App {
             Msg::Update(there) => {
                 let changed = there != self.update;
                 self.update = there;
+                changed
+            }
+            Msg::WhenIdle(on) => {
+                let changed = on != self.when_idle;
+                self.when_idle = on;
                 changed
             }
             Msg::Settings(SettingsMsg::Added) => {
@@ -740,6 +750,10 @@ impl App {
                 self.add_approval(machine, p.clone())
             }
             "approval-closed" => self.drop_approval(machine.as_deref(), p["id"].as_u64()),
+            "restart-when-idle" if machine.is_none() => {
+                let on = p["on"].as_bool();
+                std::mem::replace(&mut self.when_idle, on) != on
+            }
             "machines-changed" if machine.is_none() => {
                 self.load_machines();
                 false

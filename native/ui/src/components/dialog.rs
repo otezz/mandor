@@ -204,18 +204,35 @@ pub fn address_field<S: 'static>(
     named(ui, key, name, field_box(ui, edge(ui, value)).child(input))
 }
 
-/// A `text_field` for a password or a token: what is written shows as dots.
+const DOTS: &str = "••••••••••••";
+
+/// A `text_field` for a password or a token: what is written shows as dots, and so does the
+/// one that is `saved` already, which stays unless another is written.
+#[allow(clippy::too_many_arguments)]
 pub fn secret_field<S: 'static>(
     ui: &Ui,
     key: &'static str,
     name: &str,
     hint: &str,
+    saved: bool,
     value: &TextEdit,
     field: fn(&mut S) -> &mut TextEdit,
     submit: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let input = line_input(ui, key, name, hint, value, field, submit).secure();
-    named(ui, key, name, field_box(ui, edge(ui, value)).child(input))
+    let named_so = match saved {
+        true => format!("{name} (saved, type to replace it)"),
+        false => name.to_owned(),
+    };
+    let mut input = line_input(ui, key, &named_so, hint, value, field, submit).secure();
+    if saved {
+        input = input.placeholder(DOTS, ui.c.text);
+    }
+    named(
+        ui,
+        key,
+        &named_so,
+        field_box(ui, edge(ui, value)).child(input),
+    )
 }
 
 /// A `text_field` with words before what is written that stay there.

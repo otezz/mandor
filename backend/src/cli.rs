@@ -23,6 +23,7 @@ mandor status             Whether it is running, its address, and a QR code for 
 mandor address <url>      Where a phone reaches it, such as a tunnel; \"none\" forgets it
 mandor stop               Stop it, and every session's claude with it
 mandor restart            The same, and start it again
+    --when-idle           ... once that interrupts no session
 mandor service on|off     Start it with the computer, or no longer
 mandor --version
 ";
@@ -38,7 +39,7 @@ enum Asked {
     Status,
     Address(Option<String>),
     Stop,
-    Restart,
+    Restart { when_idle: bool },
     Service(bool),
     Version,
     Help,
@@ -55,7 +56,8 @@ fn asked(args: &[String]) -> Result<Asked, String> {
         ["address", "none"] => Asked::Address(None),
         ["address", url] => Asked::Address(Some(url.into())),
         ["stop"] => Asked::Stop,
-        ["restart"] => Asked::Restart,
+        ["restart"] => Asked::Restart { when_idle: false },
+        ["restart", "--when-idle"] => Asked::Restart { when_idle: true },
         ["service", "on"] => Asked::Service(true),
         ["service", "off"] => Asked::Service(false),
         ["--version" | "-V"] => Asked::Version,
@@ -94,7 +96,8 @@ pub fn run() -> ExitCode {
         Ok(Asked::Status) => status(),
         Ok(Asked::Address(url)) => set_address(url),
         Ok(Asked::Stop) => stop(),
-        Ok(Asked::Restart) => stop().and_then(|()| start_and_wait()),
+        Ok(Asked::Restart { when_idle: true }) => restart_when_idle(),
+        Ok(Asked::Restart { when_idle: false }) => stop().and_then(|()| start_and_wait()),
         Ok(Asked::Service(on)) => at_boot(on),
         Ok(Asked::Version) => {
             println!("mandor {}", env!("CARGO_PKG_VERSION"));
@@ -129,6 +132,10 @@ fn full_address(config: &RemoteConfig) -> String {
 
 /// Runs one of the running Mandor's commands; `None` when there is none.
 fn ask(config: &RemoteConfig, command: &str) -> Result<Option<Value>, String> {
+    ask_with(config, command, &json!({}))
+}
+
+fn ask_with(config: &RemoteConfig, command: &str, args: &Value) -> Result<Option<Value>, String> {
     let url = format!("{}/api/invoke/{command}", address(config));
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(5)))
@@ -138,7 +145,7 @@ fn ask(config: &RemoteConfig, command: &str) -> Result<Option<Value>, String> {
     let answer = agent
         .post(&url)
         .header("Authorization", &format!("Bearer {}", config.token))
-        .send("{}");
+        .send(args.to_string());
     let mut answer = match answer {
         Ok(answer) => answer,
         Err(ureq::Error::Io(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
@@ -401,6 +408,24 @@ fn stop() -> Result<(), String> {
     Err("it is still running".into())
 }
 
+fn restart_when_idle() -> Result<(), String> {
+    let config = match find()? {
+        Found::Own(config, _) => config,
+        Found::Older(_) => return Err(is_older()),
+        Found::Nothing => return start_and_wait(),
+    };
+    let answer = ask_with(&config, "restart_when_idle", &json!({ "on": true }));
+    let Ok(Some(answer)) = answer else {
+        return Err("the Mandor that runs is too old for that; use `mandor restart`".into());
+    };
+    match answer["busy"].as_array().map_or(0, Vec::len) {
+        0 => println!("It restarts in a few seconds, if no session starts to work"),
+        1 => println!("It restarts once a session that is busy has finished"),
+        n => println!("It restarts once {n} sessions that are busy have finished"),
+    }
+    Ok(())
+}
+
 fn at_boot(on: bool) -> Result<(), String> {
     service::set_at_boot(on)?;
     match on {
@@ -429,6 +454,9 @@ mod tests {
         };
         assert_eq!(of("serve"), Ok(plain));
         assert_eq!(of("--headless"), of("serve"));
+        for (words, when_idle) in [("restart", false), ("restart --when-idle", true)] {
+            assert_eq!(of(words), Ok(Asked::Restart { when_idle }));
+        }
         assert_eq!(of("address none"), Ok(Asked::Address(None)));
         let url = "https://mandor.example.com";
         let named = Asked::Address(Some(url.into()));
@@ -445,6 +473,7 @@ mod tests {
             "service",
             "address",
             "stop it",
+            "restart --now",
         ] {
             assert!(of(wrong).is_err(), "{wrong}");
         }

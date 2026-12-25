@@ -115,7 +115,9 @@ The address from `mandor status` contains the token, so keep it to yourself. Man
 `127.0.0.1:7420`. For your phone, put something you trust in front of it (`tailscale serve`, a
 tunnel), or let your own network in with `mandor serve --lan` or the settings.
 
-After an update, Mandor offers to restart. Its sessions stop then and can be resumed.
+After an update, Mandor offers to restart. Its sessions stop then and can be resumed. It can also
+wait until no session is busy: choose that when it asks, run `mandor restart --when-idle`, or turn
+on "Restart for updates by itself" in the settings under About.
 
 Other programs can use the same interface as the window and the page: see [docs/api.md](docs/api.md).
 

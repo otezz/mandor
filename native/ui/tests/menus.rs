@@ -355,3 +355,37 @@ fn the_folder_is_easy_to_press_with_a_finger() {
         assert!(rt.state.context.is_some());
     }
 }
+
+#[test]
+fn a_restart_can_wait_until_no_session_is_busy() {
+    let asked = |when_idle: Option<bool>, busy: bool| {
+        let mut app = demo::app();
+        (app.update, app.when_idle) = (true, when_idle);
+        for s in app.sections.iter_mut().flat_map(|s| &mut s.list.sessions) {
+            if !busy {
+                (s.status, s.waiting, s.background_tasks) = ("idle".into(), false, 0);
+                s.incognito = false;
+            }
+        }
+        let mut rt = window(app);
+        click(&mut rt, "update");
+        rt
+    };
+    assert!(!has(&asked(None, true), "dialog-wait"), "an older Mandor");
+    assert!(!has(&asked(Some(false), false), "dialog-wait"));
+    let mut rt = asked(Some(false), true);
+    assert!(has(&rt, "dialog-ok") && has(&rt, "dialog-cancel"));
+    click(&mut rt, "dialog-wait");
+    assert!(rt.state.dialog.is_none());
+    let mut rt = asked(Some(true), true);
+    assert!(!has(&rt, "dialog-wait") && has(&rt, "dialog-cancel"));
+    click(&mut rt, "dialog-no-wait");
+    assert!(rt.state.dialog.is_none());
+}
+
+#[test]
+fn a_restart_that_waits_shows_beside_the_settings() {
+    let mut app = demo::app();
+    app.when_idle = Some(true);
+    assert!(has(&window(app), "update"));
+}

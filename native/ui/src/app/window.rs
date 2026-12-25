@@ -415,6 +415,26 @@ impl App {
         }
     }
 
+    pub(super) fn look_for_when_idle(&self) {
+        self.link.call("restart_when_idle", json!({}), |answer| {
+            Some(Msg::WhenIdle(answer.ok().and_then(|a| a["on"].as_bool())))
+        });
+    }
+
+    /// An older Mandor can only restart at once.
+    pub fn can_wait_to_restart(&self) -> bool {
+        self.when_idle.is_some()
+    }
+
+    pub fn waits_to_restart(&self) -> bool {
+        self.when_idle == Some(true)
+    }
+
+    pub fn restart_when_idle(&mut self, on: bool) {
+        self.dialog = None;
+        self.act_simply(&Place::default(), "restart_when_idle", json!({ "on": on }));
+    }
+
     pub fn set_zoom(&mut self, zoom: f32) {
         self.zoom = zoom;
         self.say(format!("{:.0}%", zoom * 100.0));

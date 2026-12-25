@@ -797,6 +797,7 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
                 "gallery-secret",
                 "Access token",
                 "From its settings",
+                false,
                 &app.start.query,
                 App::start_query,
                 |_: &mut App, _| {},
