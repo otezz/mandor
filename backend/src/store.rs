@@ -152,6 +152,14 @@ impl StoreView {
     pub fn from_value(v: Value) -> Self {
         serde_json::from_value(v).unwrap_or_default()
     }
+
+    /// Before there was a chat view, sessions were saved without a kind. They are like new ones.
+    pub fn name_missing_kinds(&mut self, chat: bool) {
+        let kind = if chat { "chat" } else { "terminal" };
+        for s in &mut self.sessions {
+            s.kind.get_or_insert_with(|| kind.into());
+        }
+    }
 }
 
 fn lenient<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
@@ -558,6 +566,17 @@ mod tests {
         assert_eq!(s.group_id, None);
         assert!(StoreView::from_value(json!("garbage")).sessions.is_empty());
         assert!(StoreView::from_value(json!({})).sessions.is_empty());
+    }
+
+    #[test]
+    fn a_session_from_before_the_chat_view_is_like_a_new_one() {
+        let saved = json!({ "sessions": [{"id": "old"}, {"id": "new", "kind": "terminal"}] });
+        for (chat, kind) in [(true, "chat"), (false, "terminal")] {
+            let mut view = StoreView::from_value(saved.clone());
+            view.name_missing_kinds(chat);
+            let kinds: Vec<_> = view.sessions.iter().map(|s| s.kind.as_deref()).collect();
+            assert_eq!(kinds, [Some(kind), Some("terminal")]);
+        }
     }
 
     #[test]
