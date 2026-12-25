@@ -55,7 +55,8 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         [top, right, bottom.max(cx.keyboard_inset()), left].map(|inset| inset / zoom)
     };
     if let Some(page) = &app.connecting {
-        return surfaced(&ui, screen(&ui)).child(connect::page(&ui, page, app.can_scan()));
+        let page = connect::page(&ui, page, app.can_scan());
+        return goes_back(app, surfaced(&ui, screen(&ui))).child(page);
     }
     let list = sidebar::sidebar_shown(app, &ui);
     let main = !list || !ui.narrow;
@@ -68,17 +69,10 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         None => panel::view(app, &ui, list),
     });
     let screen = match (app.phone, list) {
-        (true, false) => surfaced(&ui, screen(&ui)).on_edge_drag(
-            SwipeEdge::Left,
-            EDGE,
-            |a: &mut App, drag: &mut Drag, _: &mut Tx| {
-                if drag.phase == Phase::Up && !drag.cancelled() && drag.dx > SWIPED {
-                    a.go_back();
-                }
-            },
-        ),
+        (true, false) => surfaced(&ui, screen(&ui)),
         _ => screen(&ui),
     };
+    let screen = goes_back(app, screen);
     // A phone has no window to move, and its screen is small, also in a browser.
     let small = app.phone || (cfg!(target_arch = "wasm32") && ui.narrow);
     let title_bar = (!small).then(|| title_bar(&ui, cx.chrome_insets(), window_buttons(app, &ui)));
@@ -119,6 +113,25 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         Some(_) => root.on_paste_content(App::paste_in_page),
         None => root,
     }
+}
+
+/// A phone's ways back: a swipe from the edge, and Android's Back. Android only asks an app that
+/// listens for it, and leaves the app otherwise; what isn't taken here comes as Escape.
+fn goes_back(app: &App, screen: El) -> El {
+    if !app.phone || !app.can_step_back() {
+        return screen;
+    }
+    screen
+        .on_back_gesture(|_: &mut App, _, _| false)
+        .on_edge_drag(
+            SwipeEdge::Left,
+            EDGE,
+            |a: &mut App, drag: &mut Drag, _: &mut Tx| {
+                if drag.phase == Phase::Up && !drag.cancelled() && drag.dx > SWIPED {
+                    a.go_back();
+                }
+            },
+        )
 }
 
 /// How many sessions want a look, where the sidebar doesn't say so.

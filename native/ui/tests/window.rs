@@ -225,6 +225,50 @@ fn a_phone_asks_which_mandor_to_talk_to() {
     assert!(page.trouble.contains("https") && !page.busy);
 }
 
+/// Android leaves the app when nothing in it listens for Back.
+#[test]
+fn android_asks_the_app_for_back_until_it_is_on_the_list() {
+    let mut app = demo::app();
+    app.on_phone();
+    let mut rt = Runtime::new(app, views::root, (393.0, 852.0), Env::new(true, 1.0));
+    rt.hooks.on_key_capture = Some(App::shortcut);
+    // As Rune does it for Android: what listens may decline, and gets Escape then.
+    let steps = |rt: &mut Runtime<App>| {
+        let mut steps = 0;
+        loop {
+            rt.invalidate();
+            rt.frame(0.02);
+            let listens = rt.tree.walk_present().any(|i| {
+                let handlers = rt.tree.node(i).handlers.get();
+                handlers.is_some_and(|h| h.on_back_gesture.is_some())
+            });
+            if !listens {
+                return steps;
+            }
+            rt.key(Key::Escape.into());
+            steps += 1;
+            assert!(steps < 9, "Back doesn't get out");
+        }
+    };
+    rt.frame(0.0);
+    assert_eq!(steps(&mut rt), 0, "the system leaves the app");
+    rt.update(|a, _| a.open(demo::here("config")));
+    assert_eq!(steps(&mut rt), 1);
+    rt.update(|a, tx| a.new_session(Place::default(), None, tx));
+    assert_eq!(steps(&mut rt), 1);
+    rt.update(|a, _| a.open_settings());
+    assert_eq!(steps(&mut rt), 1);
+    rt.update(|a, _| {
+        a.open_settings();
+        a.show_section(Section::Machines);
+        a.add_computer();
+    });
+    assert_eq!(steps(&mut rt), 3);
+    assert!(rt.state.connecting.is_none() && rt.state.settings.is_none());
+    rt.state.connecting = Some(Default::default());
+    assert_eq!(steps(&mut rt), 0, "the first page has nothing behind it");
+}
+
 #[test]
 fn back_on_a_phone_goes_to_the_list_and_never_stops_claude() {
     let mut app = demo::app();

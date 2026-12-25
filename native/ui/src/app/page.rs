@@ -3,9 +3,9 @@
 
 use rune::Tx;
 
+use super::App;
 #[cfg(target_arch = "wasm32")]
 use super::Msg;
-use super::{App, Shown};
 #[cfg(target_arch = "wasm32")]
 use crate::browser;
 use crate::sessions::SessionRef;
@@ -97,15 +97,9 @@ impl App {
         }
     }
 
-    /// Whether Back has something to close or to leave in here, on a small screen.
-    fn can_step_back(&self) -> bool {
-        let inside = self.shown == Shown::Session && !self.only_session();
-        self.is_narrow() && (inside || !self.nothing_over())
-    }
-
     /// Keeps an entry in the browser's history as long as Back has something to do here.
     pub(super) fn follow_history(&mut self, tx: &mut Tx) {
-        let wanted = self.can_step_back();
+        let wanted = self.is_narrow() && self.can_step_back();
         let Some(page) = &mut self.page else { return };
         if std::mem::take(&mut page.asked)
             && let Err(e) = tx.replace_url(&page.url)
@@ -131,7 +125,7 @@ impl App {
             self.open_told(id);
             return self.follow_history(tx);
         }
-        if !std::mem::take(&mut page.entered) || !self.can_step_back() {
+        if !std::mem::take(&mut page.entered) || !(self.is_narrow() && self.can_step_back()) {
             return;
         }
         if self.nothing_over() {

@@ -361,7 +361,7 @@ fn a_known_computer_is_added_with_its_address() {
     click(&mut rt, "add-attic");
     let page = rt.state.connecting.as_ref().unwrap();
     assert_eq!(page.url.text, "http://attic:7420");
-    click(&mut rt, "connect-cancel");
+    click(&mut rt, "close-connect");
     assert!(rt.find("computer-main").is_some());
 }
 

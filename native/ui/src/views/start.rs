@@ -2,7 +2,7 @@
 
 use rune::{El, Side, Tx};
 
-use crate::app::{App, Dialog, EARLIER, Joins, Menu, PickFor, START_NAME, Shown, short_path};
+use crate::app::{App, Dialog, EARLIER, Joins, Menu, PickFor, START_NAME, short_path};
 use crate::components::icons::{BACK, CLOSE};
 use crate::components::*;
 use crate::sessions::{Place, Section, age_text};
@@ -148,10 +148,7 @@ fn head(ui: &Ui) -> El {
     if ui.narrow {
         let back = icon_button(ui, &BACK, "Back to sessions")
             .key("close-start")
-            .on_press(|a: &mut App| {
-                a.close_start();
-                a.shown = Shown::List;
-            });
+            .on_press(App::go_back);
         return header_bar(ui).child(back).child(spacer());
     }
     let close = icon_button(ui, &CLOSE, "Close")

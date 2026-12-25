@@ -3,6 +3,7 @@
 use rune::{El, Tx};
 
 use crate::app::{App, Connecting, Whom};
+use crate::components::icons::BACK;
 use crate::components::*;
 use crate::style::Ui;
 
@@ -59,10 +60,11 @@ pub fn page(ui: &Ui, page: &Connecting, can_scan: bool) -> El {
     let go = button(ui, label, !can_scan)
         .key("connect")
         .on_press(App::connect);
-    let cancel = page.changing.then(|| {
-        button(ui, "Cancel", false)
-            .key("connect-cancel")
-            .on_press(App::keep_access)
+    let head = page.changing.then(|| {
+        let back = icon_button(ui, &BACK, "Back")
+            .key("close-connect")
+            .on_press(App::keep_access);
+        header_bar(ui).child(back).child(spacer())
     });
     let title = match page.whom {
         Whom::Main => "Connect to Mandor",
@@ -85,13 +87,13 @@ pub fn page(ui: &Ui, page: &Connecting, can_scan: bool) -> El {
         .into_iter()
         .chain(scan.into_iter().flatten())
         .chain([url, token]);
-    main_panel(ui, false).child(form_page(
+    main_panel(ui, false).children(head).child(form_page(
         ui,
         title,
         fields
             .chain([guarded])
             .chain(service.into_iter().flatten())
             .chain(trouble)
-            .chain([ask_actions().children(cancel).child(go)]),
+            .chain([ask_actions().child(go)]),
     ))
 }

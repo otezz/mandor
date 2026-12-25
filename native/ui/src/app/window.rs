@@ -346,11 +346,25 @@ impl App {
 
     /// One step back towards the list, for a swipe from the edge.
     pub fn go_back(&mut self) {
-        if self.settings.is_some() {
+        if self.connecting.is_some() {
+            self.keep_access();
+        } else if self.settings.is_some() {
             self.leave_settings();
         } else {
+            if self.start.page {
+                self.close_start();
+            }
             self.shown = Shown::List;
         }
+    }
+
+    /// Whether Back has something to close or to leave in here, instead of leaving the app.
+    pub fn can_step_back(&self) -> bool {
+        if let Some(page) = &self.connecting {
+            return page.changing;
+        }
+        let inside = self.shown == Shown::Session && !self.only_session();
+        inside || !self.nothing_over()
     }
 
     /// Android's Back, which comes as Escape. In a session it must not get to the message box,
@@ -429,7 +443,10 @@ impl App {
             Key::Escape if self.settings.is_some() && self.nothing_over() => {
                 self.leave_settings();
             }
-            Key::Escape if self.start.page && self.nothing_over() => self.close_start(),
+            Key::Escape if self.start.page && self.nothing_over() => match self.phone {
+                true => self.go_back(),
+                false => self.close_start(),
+            },
             Key::Escape if self.phone && self.nothing_over() => return self.step_back(tx),
             // Off the Mac these belong to the program in the terminal.
             Key::Command(_) if self.in_terminal() && !cfg!(target_os = "macos") => return false,
