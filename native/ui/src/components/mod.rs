@@ -1,5 +1,5 @@
 //! Every reusable piece of the interface. Views put these together and set no colours,
-//! text sizes or corners of their own (`tests/consistency.rs` checks); a new look or state
+//! text sizes or corners of their own (`tests/ui/consistency.rs` checks); a new look or state
 //! goes in here, and into `gallery.rs`, where all of them can be seen side by side.
 
 pub mod icons;

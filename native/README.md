@@ -80,7 +80,7 @@ build needs the `wasm32-unknown-unknown` target and `wasm-bindgen` in the versio
 - `views/` only puts components together.
 - `gallery.rs` shows every component in every state.
 
-`ui/tests/consistency.rs` fails when a view sets a colour, text style, size or corner, when
+`ui/tests/ui/consistency.rs` fails when a view sets a colour, text style, size or corner, when
 a component brings its own colour, or when a component is missing from the gallery.
 
 ## Rune

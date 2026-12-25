@@ -28,7 +28,7 @@ Each session has one of two views:
 
 - **Performance comes first**: 0% CPU while idle, no endless smooth animations.
 - **One interface**: build from `native/ui/src/components`, never style in a view.
-  `native/ui/tests/consistency.rs` checks it.
+  `native/ui/tests/ui/consistency.rs` checks it.
 - Rune is pinned to an exact commit. Move it on purpose, in a commit of its own.
 - It must keep building on Linux, on a Mac, for a browser and for both kinds of phone.
 - Prefer `bun` over npm. Reuse existing helpers, make minimal and focused changes, keep comments
