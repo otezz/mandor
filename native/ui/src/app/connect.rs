@@ -147,6 +147,13 @@ fn is_private(host: &str) -> bool {
     }
 }
 
+/// The address and the token of a link that has both, as Mandor shows and copies it.
+fn whole_link(typed: &str) -> Option<(String, String)> {
+    let (url, token) = typed.trim().split_once("/?token=")?;
+    let token = token.split(['&', '#']).next()?;
+    (!token.is_empty()).then(|| (url.to_owned(), token.to_owned()))
+}
+
 /// The address as it is used. A token never goes over the internet unencrypted.
 fn address(typed: &str) -> Result<String> {
     let typed = typed.trim();
@@ -344,6 +351,10 @@ impl App {
         let Some(page) = self.connecting.as_mut().filter(|p| !p.busy) else {
             return;
         };
+        if let Some((url, token)) = whole_link(&page.url.text) {
+            page.url = TextEdit::new(url);
+            page.token = TextEdit::new(token);
+        }
         let service = || {
             let (id, secret) = (&page.service_id.text, &page.service_secret.text);
             page.guarded.then(|| service_token(id, secret)).transpose()
@@ -494,6 +505,19 @@ mod tests {
         assert!(app.inbox.try_recv().is_err());
         assert!(app.phone && app.connecting.is_none() && app.address().is_none());
         assert!(app.current.is_none() && app.sections[0].list.sessions.is_empty());
+    }
+
+    #[test]
+    fn a_whole_link_has_the_address_and_the_token() {
+        let mut app = App::new(None);
+        app.change_access();
+        *app.typed_address() = TextEdit::new(" http://8.8.8.8:7420/?token=abc#session=x");
+        app.connect();
+        let page = app.connecting.as_ref().unwrap();
+        assert_eq!(page.url.text, "http://8.8.8.8:7420");
+        assert_eq!(page.token.text, "abc");
+        assert!(!page.busy && !page.trouble.is_empty(), "nothing was sent");
+        assert!(whole_link("192.168.1.5:7420").is_none());
     }
 
     #[test]

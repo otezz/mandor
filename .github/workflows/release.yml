@@ -170,7 +170,9 @@ jobs:
           hdiutil attach target/*.dmg -nobrowse -readonly -mountpoint "$mnt" > /dev/null
           app="$mnt/Mandor.app"
           plutil -p "$app/Contents/Info.plist" | grep -q NSPhotoLibraryUsageDescription
-          lipo -archs "$app/Contents/MacOS/mandor" "$app/Contents/MacOS/mandor-native"
+          for program in mandor mandor-native; do
+            lipo "$app/Contents/MacOS/$program" -verify_arch arm64 x86_64
+          done
           "$app/Contents/MacOS/mandor" --version
           codesign -dv "$app" 2>&1 | grep -E "^(Identifier|Authority|TeamIdentifier|Signature)"
           hdiutil detach "$mnt" > /dev/null

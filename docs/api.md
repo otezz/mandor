@@ -234,6 +234,6 @@ Each message replaces the last, and ends with the socket. Mandor answers with `{
 - `POST /api/upload?token=&name=<file>` with the raw bytes: saves a file on the Mandor machine and returns `{ path }`, to reference in a message.
 - `app_info`: `{ version, description, host, instance, window }`; `host` is the machine's name for itself, `instance` is another one at each start (absent before 0.13), and `window` is always false: it is kept for older clients.
 - `get_profiles`.
-- `remote_config`: `{ enabled, port, bindLan, token }`, how this very API is reached; `token` only says whether one is set. `remote_config_update { patch }` changes the fields named in `patch` (here `token` is the new token; there always has to be one) and returns the same. It takes effect when Mandor restarts, and refuses to open to the local network without a token.
+- `remote_config`: `{ enabled, port, bindLan, address, token }`, how this very API is reached; `address` is where a phone does so, when the user named one (since 0.13, `""` otherwise); `token` only says whether one is set. `remote_config_update { patch }` changes the fields named in `patch` (here `token` is the new token; there always has to be one) and returns the same. It takes effect when Mandor restarts, and refuses to open to the local network without a token.
 
 The full command list is the `dispatch` match in `backend/src/webserver.rs`.

@@ -89,6 +89,8 @@ pub struct Remote {
     pub enabled: bool,
     pub port: u16,
     pub bind_lan: bool,
+    /// Where a phone reaches it, when the user named one.
+    pub address: String,
     /// Whether there is one.
     pub token: bool,
 }

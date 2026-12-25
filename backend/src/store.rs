@@ -230,6 +230,8 @@ pub struct RemoteConfig {
     /// Off: only this computer, and what is put in front of it, such as a tunnel. On: every
     /// device on the same network can reach it, so it is a choice of its own.
     pub bind_lan: bool,
+    /// Where a phone reaches it through a tunnel or a name of its own; empty when there is none.
+    pub address: String,
 }
 
 impl RemoteConfig {
@@ -245,6 +247,7 @@ impl Default for RemoteConfig {
             port: 7420,
             token: String::new(),
             bind_lan: false,
+            address: String::new(),
         }
     }
 }
@@ -342,6 +345,7 @@ pub fn remote_config_view(config: &RemoteConfig) -> Value {
         "enabled": config.enabled,
         "port": config.port,
         "bindLan": config.bind_lan,
+        "address": config.address,
         "token": !config.token.is_empty(),
     })
 }
@@ -367,6 +371,9 @@ fn patched_remote_config(config: &RemoteConfig, patch: Value) -> Result<RemoteCo
     }
     if new.token.is_empty() {
         return Err("Mandor needs a token".into());
+    }
+    if !new.address.is_empty() {
+        new.address = crate::machines::normalize_url(&new.address)?.0;
     }
     Ok(new)
 }
@@ -453,11 +460,14 @@ mod tests {
         let view = remote_config_view(&old);
         assert_eq!(
             view,
-            json!({"enabled": true, "port": 7420, "bindLan": false, "token": true})
+            json!({"enabled": true, "port": 7420, "bindLan": false, "address": "", "token": true})
         );
         let new = patched_remote_config(&old, json!({"port": 8000, "bindLan": true})).unwrap();
         assert_eq!((new.port, new.bind_lan), (8000, true));
         assert_eq!(new.token, "abc123", "kept when it isn't named");
+        let named = json!({"address": "https://mandor.example.com/?token=abc123"});
+        let named = patched_remote_config(&old, named).unwrap();
+        assert_eq!(named.address, "https://mandor.example.com");
         let own = RemoteConfig {
             token: "by-hand_1".into(),
             ..old.clone()
@@ -469,6 +479,7 @@ mod tests {
             json!({"port": 70000}),
             json!({"token": "a b&c"}),
             json!({"token": " "}),
+            json!({"address": "mandor"}),
             json!([]),
         ] {
             assert!(patched_remote_config(&old, bad.clone()).is_err(), "{bad}");

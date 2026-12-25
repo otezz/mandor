@@ -104,7 +104,8 @@ keeps running when you close the window.
 ```bash
 mandor                    # open the window
 mandor start              # start in the background, without the window
-mandor status             # whether it runs, and the address for a browser
+mandor status             # whether it runs, its address, and a QR code for your phone
+mandor address <url>      # where your phone reaches it, such as a tunnel's https address
 mandor service on         # start with the computer, before you log in (Linux) or at login (Mac)
 mandor stop               # stop it, and every session's claude with it
 mandor serve              # run here until Ctrl+C, as on a server

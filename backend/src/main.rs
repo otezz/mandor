@@ -19,6 +19,7 @@ mod programs;
 mod pty;
 mod pull_requests;
 mod push;
+mod qr;
 mod restart;
 mod runtime;
 mod service;

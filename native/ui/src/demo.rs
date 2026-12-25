@@ -550,6 +550,7 @@ pub fn settings(section: settings::Section) -> App {
         enabled: true,
         port: 7420,
         bind_lan: false,
+        address: String::new(),
         token: true,
     }));
     page.profiles = vec![Profile {

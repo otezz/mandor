@@ -761,7 +761,10 @@ fn remote(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
             }),
     )];
     let host = if lan { &page.host } else { "127.0.0.1" };
-    let address = format!("http://{host}:{}", r.port);
+    let address = match r.address.is_empty() {
+        true => format!("http://{host}:{}", r.port),
+        false => r.address.clone(),
+    };
     let token = app.own_token();
     let copy = |key: &str, label: &str, words: String| {
         button(ui, label, false)

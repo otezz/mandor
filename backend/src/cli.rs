@@ -1,6 +1,7 @@
 //! What `mandor` does by its arguments.
 
 use std::io::IsTerminal;
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
@@ -18,7 +19,8 @@ mandor start              Start it in the background, without the window
 mandor serve              Run it here, until Ctrl+C
     --port <port>         ... at another port, also from now on
     --lan                 ... for the local network too, also from now on
-mandor status             Whether it is running, and its address
+mandor status             Whether it is running, its address, and a QR code for a phone
+mandor address <url>      Where a phone reaches it, such as a tunnel; \"none\" forgets it
 mandor stop               Stop it, and every session's claude with it
 mandor restart            The same, and start it again
 mandor service on|off     Start it with the computer, or no longer
@@ -34,6 +36,7 @@ enum Asked {
     Start,
     Serve { port: Option<u16>, lan: bool },
     Status,
+    Address(Option<String>),
     Stop,
     Restart,
     Service(bool),
@@ -49,6 +52,8 @@ fn asked(args: &[String]) -> Result<Asked, String> {
         // `--headless` is from before there were commands.
         ["serve" | "--headless", ref rest @ ..] => serve_with(rest)?,
         ["status"] => Asked::Status,
+        ["address", "none"] => Asked::Address(None),
+        ["address", url] => Asked::Address(Some(url.into())),
         ["stop"] => Asked::Stop,
         ["restart"] => Asked::Restart,
         ["service", "on"] => Asked::Service(true),
@@ -87,6 +92,7 @@ pub fn run() -> ExitCode {
         Ok(Asked::Start) => start_and_wait(),
         Ok(Asked::Serve { port, lan }) => serve(port, lan),
         Ok(Asked::Status) => status(),
+        Ok(Asked::Address(url)) => set_address(url),
         Ok(Asked::Stop) => stop(),
         Ok(Asked::Restart) => stop().and_then(|()| start_and_wait()),
         Ok(Asked::Service(on)) => at_boot(on),
@@ -330,6 +336,50 @@ fn status() -> Result<(), String> {
         None => {}
     }
     tell(&config);
+    if std::io::stdout().is_terminal() {
+        tell_phone(&config)?;
+    }
+    Ok(())
+}
+
+fn tell_phone(config: &RemoteConfig) -> Result<(), String> {
+    let Some(address) = for_phones(config, own_ip) else {
+        println!(
+            "\nA phone can't reach it yet. Allow the local network in the settings, or name the \
+             address of your tunnel with `mandor address <url>`."
+        );
+        return Ok(());
+    };
+    println!("\nFor a phone, at {address}:\n");
+    let link = format!("{address}/?token={}", config.token);
+    print!("{}", crate::qr::in_terminal(&link)?);
+    println!("\nThe token is in it: don't share a picture of it.");
+    Ok(())
+}
+
+/// The address that was named, or the one in the local network when that is let in.
+fn for_phones(config: &RemoteConfig, ip: impl FnOnce() -> Option<IpAddr>) -> Option<String> {
+    if !config.address.is_empty() {
+        return Some(config.address.clone());
+    }
+    let ip = config.lets_network_in().then(ip).flatten()?;
+    Some(format!("http://{}", SocketAddr::new(ip, config.port)))
+}
+
+/// This computer's address in the network that leads out. Nothing is sent to find it.
+fn own_ip() -> Option<IpAddr> {
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+}
+
+fn set_address(url: Option<String>) -> Result<(), String> {
+    store::patch_remote_config(json!({ "address": url.as_deref().unwrap_or("") }))?;
+    match store::get_remote_config()?.address.as_str() {
+        "" => println!("No address is kept"),
+        address => println!("Phones reach it at {address}: `mandor status` shows the QR code"),
+    }
     Ok(())
 }
 
@@ -379,6 +429,10 @@ mod tests {
         };
         assert_eq!(of("serve"), Ok(plain));
         assert_eq!(of("--headless"), of("serve"));
+        assert_eq!(of("address none"), Ok(Asked::Address(None)));
+        let url = "https://mandor.example.com";
+        let named = Asked::Address(Some(url.into()));
+        assert_eq!(of(&format!("address {url}")), Ok(named));
         let (port, lan) = (Some(8080), true);
         assert_eq!(
             of("serve --lan --port 8080"),
@@ -389,6 +443,7 @@ mod tests {
             "serve --port x",
             "serve now",
             "service",
+            "address",
             "stop it",
         ] {
             assert!(of(wrong).is_err(), "{wrong}");
@@ -404,6 +459,19 @@ mod tests {
         std::fs::write(dir.join(WINDOW), "").unwrap();
         assert_eq!(beside(&own), Some(dir.join(WINDOW)));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_phone_gets_an_address_that_it_can_reach() {
+        let ip = || Some(IpAddr::from([192, 168, 1, 5]));
+        let mut config = RemoteConfig::default();
+        assert_eq!(for_phones(&config, ip), None);
+        (config.enabled, config.bind_lan) = (true, true);
+        let in_network = Some("http://192.168.1.5:7420".to_owned());
+        assert_eq!(for_phones(&config, ip), in_network);
+        assert_eq!(for_phones(&config, || None), None);
+        config.address = "https://mandor.example.com".into();
+        assert_eq!(for_phones(&config, ip), Some(config.address.clone()));
     }
 
     #[test]
