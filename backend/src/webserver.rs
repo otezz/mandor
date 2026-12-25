@@ -1293,8 +1293,6 @@ mod tests {
 
     #[tokio::test]
     async fn endpoint_saves_and_enforces_size_cap() {
-        let cache = scratch("endpoint");
-        std::env::set_var("XDG_CACHE_HOME", &cache);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let router = Router::new().route("/api/upload", upload_route());
@@ -1315,17 +1313,16 @@ mod tests {
         .unwrap();
 
         assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
-        let saved = std::fs::read_dir(cache.join("mandor").join("uploads"))
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap();
-        assert!(saved.file_name().to_string_lossy().ends_with("-a_b.txt"));
-        assert_eq!(std::fs::read(saved.path()).unwrap(), b"hello");
-        assert!(ok.contains(&*saved.path().to_string_lossy()), "{ok}");
+        let answer = &ok[ok.find('{').unwrap()..=ok.rfind('}').unwrap()];
+        let answer: serde_json::Value = serde_json::from_str(answer).unwrap();
+        let saved = Path::new(answer["path"].as_str().unwrap());
+        let uploads = crate::pty::mandor_cache_dir().unwrap().join("uploads");
+        assert_eq!(saved.parent(), Some(&*uploads));
+        assert!(saved.to_string_lossy().ends_with("-a_b.txt"));
+        assert_eq!(std::fs::read(saved).unwrap(), b"hello");
+        std::fs::remove_file(saved).unwrap();
         assert!(empty.starts_with("HTTP/1.1 400"), "{empty}");
         assert!(big.starts_with("HTTP/1.1 413"), "{big}");
-        let _ = std::fs::remove_dir_all(&cache);
     }
 
     #[test]

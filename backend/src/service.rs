@@ -86,7 +86,7 @@ fn unit(program: &Path) -> String {
 /// Whether it starts with the computer; `None` where that can't be set.
 pub fn at_boot() -> Option<bool> {
     if cfg!(target_os = "macos") {
-        return Some(login_item()?.is_file());
+        return Some(starts_at_login(&login_items()?));
     }
     if !cfg!(target_os = "linux") || !own_data() {
         return None;
@@ -102,7 +102,8 @@ pub fn at_boot() -> Option<bool> {
 /// What runs now stays as it is.
 pub fn set_at_boot(on: bool) -> Result<(), String> {
     if cfg!(target_os = "macos") {
-        return set_login_item(on);
+        let items = login_items().ok_or("there is no home folder")?;
+        return set_login_item(&items, on);
     }
     if !cfg!(target_os = "linux") || !own_data() {
         return Err("this can't be set here".into());
@@ -148,21 +149,33 @@ fn write(file: &Path, words: &str) -> Result<(), String> {
     std::fs::write(file, words).map_err(|e| format!("{}: {e}", file.display()))
 }
 
-fn login_item() -> Option<PathBuf> {
-    Some(std::env::home_dir()?.join("Library/LaunchAgents/com.otezz.mandor.plist"))
+fn login_items() -> Option<PathBuf> {
+    Some(std::env::home_dir()?.join("Library/LaunchAgents"))
+}
+
+const LOGIN_ITEM: &str = "com.otezz.mandor.plist";
+/// From before 0.13. It starts this one as well, so it counts, but both together would start two.
+const OLDER_LOGIN_ITEM: &str = "Mandor.plist";
+
+fn starts_at_login(items: &Path) -> bool {
+    [LOGIN_ITEM, OLDER_LOGIN_ITEM]
+        .iter()
+        .any(|name| items.join(name).is_file())
 }
 
 /// Only the file: loading it would start a second one, and unloading it end this one.
-fn set_login_item(on: bool) -> Result<(), String> {
-    let file = login_item().ok_or("there is no home folder")?;
-    if !on {
-        return match std::fs::remove_file(&file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-            _ => Ok(()),
-        };
+fn set_login_item(items: &Path, on: bool) -> Result<(), String> {
+    let remove = |name| match std::fs::remove_file(items.join(name)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    };
+    if on {
+        let program = std::env::current_exe().map_err(|e| e.to_string())?;
+        write(&items.join(LOGIN_ITEM), &plist(&program))?;
+    } else {
+        remove(LOGIN_ITEM)?;
     }
-    let program = std::env::current_exe().map_err(|e| e.to_string())?;
-    write(&file, &plist(&program))
+    remove(OLDER_LOGIN_ITEM)
 }
 
 fn plist(program: &Path) -> String {
@@ -272,6 +285,23 @@ mod tests {
     fn the_login_item_names_the_program() {
         let item = plist(Path::new("/Applications/A & B.app/mandor"));
         assert!(item.contains("<string>/Applications/A &amp; B.app/mandor</string>"));
+    }
+
+    #[test]
+    fn the_login_item_takes_the_place_of_the_older_one() {
+        let items = std::env::temp_dir().join(format!("mandor-login-{}", std::process::id()));
+        std::fs::create_dir_all(&items).unwrap();
+        let there = |name: &str| items.join(name).is_file();
+        assert!(!starts_at_login(&items));
+        std::fs::write(items.join(OLDER_LOGIN_ITEM), "").unwrap();
+        assert!(starts_at_login(&items));
+        set_login_item(&items, true).unwrap();
+        assert!(there(LOGIN_ITEM) && !there(OLDER_LOGIN_ITEM) && starts_at_login(&items));
+        std::fs::write(items.join(OLDER_LOGIN_ITEM), "").unwrap();
+        set_login_item(&items, false).unwrap();
+        assert!(!starts_at_login(&items));
+        set_login_item(&items, false).unwrap();
+        std::fs::remove_dir_all(&items).unwrap();
     }
 
     #[test]
