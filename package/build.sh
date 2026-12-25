@@ -26,7 +26,7 @@ for target in "${@:-}"; do
     page
     MANDOR_PAGE=ready
     CARGO_TARGET_DIR=$build/backend \
-        cargo build --release --locked --manifest-path src-tauri/Cargo.toml ${to[@]+"${to[@]}"}
+        cargo build --release --locked --manifest-path backend/Cargo.toml ${to[@]+"${to[@]}"}
     wait $window
 done
 

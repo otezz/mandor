@@ -2,7 +2,7 @@
 node_modules
 
 # rust / tauri build output
-src-tauri/target
+backend/target
 *.deb
 
 # private planning notes (not published)

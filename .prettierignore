@@ -1,5 +1,5 @@
 # build output / deps
-src-tauri/target/
+backend/target/
 native/target/
 native/web/dist/
 native/web/head.html

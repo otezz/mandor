@@ -236,4 +236,4 @@ Each message replaces the last, and ends with the socket. Mandor answers with `{
 - `get_profiles`.
 - `remote_config`: `{ enabled, port, bindLan, token }`, how this very API is reached; `token` only says whether one is set. `remote_config_update { patch }` changes the fields named in `patch` (here `token` is the new token, `""` for none) and returns the same. It takes effect when Mandor restarts, and refuses to open to the local network without a token.
 
-The full command list is the `dispatch` match in `src-tauri/src/webserver.rs`.
+The full command list is the `dispatch` match in `backend/src/webserver.rs`.

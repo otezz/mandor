@@ -7,7 +7,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 export MANDOR_BUILD=${MANDOR_BUILD:-$repo/target}
 "$repo/package/build.sh"
 
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/src-tauri/Cargo.toml" | head -1)
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/backend/Cargo.toml" | head -1)
 # Counts up, so that a newer build always replaces an older one.
 release=$(git -C "$repo" rev-list --count HEAD)
 root=$MANDOR_BUILD/root
@@ -17,7 +17,7 @@ put 755 "$MANDOR_BUILD/bin/mandor" usr/bin/mandor
 put 755 "$MANDOR_BUILD/bin/mandor-native" usr/bin/mandor-native
 put 644 "$repo/package/linux/Mandor.desktop" usr/share/applications/Mandor.desktop
 put 644 "$repo/package/linux/mandor.service" usr/lib/systemd/user/mandor.service
-icons=$repo/src-tauri/icons
+icons=$repo/package/icons
 put 644 "$icons/32x32.png" usr/share/icons/hicolor/32x32/apps/mandor.png
 put 644 "$icons/128x128.png" usr/share/icons/hicolor/128x128/apps/mandor.png
 put 644 "$icons/128x128@2x.png" usr/share/icons/hicolor/256x256/apps/mandor.png

@@ -3,10 +3,10 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "dev": "XDG_DATA_HOME=$PWD/src-tauri/target/dev-data cargo run --manifest-path src-tauri/Cargo.toml -- serve --port 7431",
-    "fmt": "prettier --write native/web && cargo fmt --manifest-path src-tauri/Cargo.toml && cargo fmt --all --manifest-path native/Cargo.toml",
-    "fmt:check": "prettier --check native/web && cargo fmt --check --manifest-path src-tauri/Cargo.toml && cargo fmt --all --check --manifest-path native/Cargo.toml",
-    "test": "cargo test --manifest-path src-tauri/Cargo.toml && cargo test --manifest-path native/Cargo.toml",
+    "dev": "XDG_DATA_HOME=$PWD/backend/target/dev-data cargo run --manifest-path backend/Cargo.toml -- serve --port 7431",
+    "fmt": "prettier --write native/web && cargo fmt --manifest-path backend/Cargo.toml && cargo fmt --all --manifest-path native/Cargo.toml",
+    "fmt:check": "prettier --check native/web && cargo fmt --check --manifest-path backend/Cargo.toml && cargo fmt --all --check --manifest-path native/Cargo.toml",
+    "test": "cargo test --manifest-path backend/Cargo.toml && cargo test --manifest-path native/Cargo.toml",
     "prepare": "git config core.hooksPath .githooks"
   },
   "devDependencies": {

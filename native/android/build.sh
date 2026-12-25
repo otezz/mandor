@@ -63,7 +63,7 @@ fi
 "$tools/d8" --lib "$android" --min-api $min --output "$out/apk" "$out/rune.jar" "$stdlib"
 
 cp -r android/res/. "$out/res"
-cp "../src-tauri/icons/128x128@2x.png" "$out/res/mipmap-xxhdpi/icon.png"
+cp "../package/icons/128x128@2x.png" "$out/res/mipmap-xxhdpi/icon.png"
 "$tools/aapt2" compile --dir "$out/res" -o "$out/res.zip"
 "$tools/aapt2" link -I "$android" --manifest android/AndroidManifest.xml -o "$out/raw.apk" "$out/res.zip"
 "$ndk/llvm-strip" --strip-debug -o "$out/apk/lib/$abi/libmandor_android.so" "$so"

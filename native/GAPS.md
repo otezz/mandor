@@ -62,7 +62,7 @@ misses it.
       menu item only.
 - [x] **17. Pull requests are looked up by the web page,** not by Mandor
       (`session_pr` is called from `ui/app.js`). With only the native window
-      open, none is found or refreshed. Needs work in `src-tauri/`; do it before
+      open, none is found or refreshed. Needs work in `backend/`; do it before
       16.
 
 ### Reading and answering
