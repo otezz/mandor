@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
+use crate::app::App;
 use serde_json::Value;
-use tauri::{AppHandle, Manager};
 
 use crate::sessions::{pr_of, PrInfo};
 use crate::store::{self, StoreState, StoreView};
@@ -21,10 +21,10 @@ fn profiles() -> Vec<String> {
 }
 
 /// Looks through the saved sessions once, for what was opened outside Mandor or missed.
-pub fn check_all(app: AppHandle) {
+pub fn check_all(app: App) {
     std::thread::spawn(move || {
         for profile in profiles() {
-            let view = StoreView::from_value(store::read(&app.state::<StoreState>(), &profile));
+            let view = StoreView::from_value(store::read(app.state::<StoreState>(), &profile));
             let ids = view.sessions.into_iter().map(|r| r.id).collect();
             check(&app, &profile, ids);
         }
@@ -32,7 +32,7 @@ pub fn check_all(app: AppHandle) {
 }
 
 /// Looks again at sessions whose turn ended.
-pub fn check_soon(app: &AppHandle, ids: Vec<String>) {
+pub fn check_soon(app: &App, ids: Vec<String>) {
     if ids.is_empty() {
         return;
     }
@@ -40,21 +40,21 @@ pub fn check_soon(app: &AppHandle, ids: Vec<String>) {
     std::thread::spawn(move || {
         std::thread::sleep(SETTLE);
         for profile in profiles() {
-            let view = StoreView::from_value(store::read(&app.state::<StoreState>(), &profile));
+            let view = StoreView::from_value(store::read(app.state::<StoreState>(), &profile));
             let own = view.sessions.into_iter().map(|r| r.id);
             check(&app, &profile, own.filter(|id| ids.contains(id)).collect());
         }
     });
 }
 
-fn check(app: &AppHandle, profile: &str, ids: Vec<String>) {
+fn check(app: &App, profile: &str, ids: Vec<String>) {
     let of = Some(profile).filter(|p| !p.is_empty());
     let found = ids.into_iter().filter_map(|id| {
         let pr = pr_of(&id, of)?;
         Some((id, pr))
     });
     let found: Vec<(String, PrInfo)> = found.collect();
-    let mut view = StoreView::from_value(store::read(&app.state::<StoreState>(), profile));
+    let mut view = StoreView::from_value(store::read(app.state::<StoreState>(), profile));
     if !note(&mut view, &found) {
         return;
     }

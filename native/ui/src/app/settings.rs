@@ -27,7 +27,7 @@ pub enum SettingsMsg {
     /// Whether the system starts this window at login; `None` where it can't.
     AtLogin(Option<bool>),
     /// The same for Mandor itself.
-    MandorAtLogin(Option<bool>),
+    OnBoot(Option<bool>),
     /// What was being added is there now.
     Added,
     /// What checking the machine with this id found.
@@ -41,8 +41,6 @@ pub enum Confirm {
     RemoveMachine(Machine),
     Restart,
     Quit,
-    /// Turning remote access off, which this window comes in through.
-    NoRemote,
     /// A change of the remote settings that can cut off the phone it comes from.
     Remote(Value),
     /// The phone's Mandors and their tokens.
@@ -83,7 +81,6 @@ impl App {
         self.look_for_update();
         if !self.phone {
             self.at_login(None);
-            self.mandor_at_login(None);
         }
         self.read_settings();
     }
@@ -107,6 +104,8 @@ impl App {
                 version: word("version"),
                 host: word("host"),
             });
+            let on_boot = api.invoke("start_on_boot", json!({})).await.ok();
+            post(SettingsMsg::OnBoot(on_boot.and_then(|on| on.as_bool())));
             let remote = api.invoke("remote_config", json!({})).await.ok();
             let remote = remote.and_then(|r| serde_json::from_value(r).ok());
             post(SettingsMsg::Remote(remote));
@@ -203,7 +202,7 @@ impl App {
             SettingsMsg::Profiles(profiles) => page.profiles = profiles,
             SettingsMsg::About { version, host } => (page.version, page.host) = (version, host),
             SettingsMsg::AtLogin(starts) => page.at_login = starts,
-            SettingsMsg::MandorAtLogin(starts) => page.mandor_at_login = starts,
+            SettingsMsg::OnBoot(starts) => page.on_boot = starts,
             SettingsMsg::Failed(why) => {
                 page.trouble = why;
                 page.saving = false;
@@ -445,6 +444,20 @@ impl App {
         });
     }
 
+    pub fn start_on_boot(&mut self, on: bool) {
+        self.act(&Place::default(), async move |api, _| {
+            let args = json!({ "on": on });
+            let now = api.invoke("start_on_boot_update", args).await?;
+            Ok(Some(Msg::Settings(SettingsMsg::OnBoot(now.as_bool()))))
+        });
+    }
+
+    /// What lets others in, as far as this client knows it: in a browser a cookie holds it.
+    pub fn own_token(&self) -> String {
+        let api = self.link.api.as_ref();
+        api.map(|api| api.token()).unwrap_or_default()
+    }
+
     /// Such a change can cut off a phone, so that asks first.
     pub fn ask_remote(&mut self, patch: Value) {
         match self.phone {
@@ -519,7 +532,6 @@ impl App {
             Confirm::Remote(patch) => self.change_remote(patch),
             Confirm::Forget => self.forget_access(),
             Confirm::ForgetComputer(id) => self.forget_computer(&id),
-            Confirm::NoRemote => self.change_remote(json!({ "enabled": false })),
             Confirm::Restart => self.act_simply(&Place::default(), "restart_app", json!({})),
             Confirm::Quit => self.act_simply(&Place::default(), "quit_app", json!({})),
         }

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mandor</title>
+<style>
+html { background: #080808; color: #a0a0a0; font: 15px/1.5 system-ui, sans-serif; }
+form { max-width: 22rem; margin: 22vh auto 0; padding: 0 1.5rem; }
+h1 { color: #ededed; font-size: 1.25rem; margin: 0 0 .5rem; }
+code { color: #ededed; }
+input, button { box-sizing: border-box; width: 100%; margin-top: .75rem; padding: .7rem .8rem; font: inherit; border-radius: 8px; border: 1px solid #333; background: #161616; color: #ededed; }
+button { background: #ededed; border-color: #ededed; color: #080808; cursor: pointer; }
+</style>
+<form method="get">
+<h1>Mandor</h1>
+It needs its access token once. On its computer, find it in the settings under Remote access, or with <code>mandor status</code>.
+<input name="token" type="password" aria-label="Access token" placeholder="Access token" autocomplete="current-password" autofocus required>
+<button>Open</button>
+</form>
+</html>

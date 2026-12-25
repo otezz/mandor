@@ -68,8 +68,7 @@ pub fn page(ui: &Ui, page: &Connecting) -> El {
         Whom::Main => "Connect to Mandor",
         _ => "Connect to a computer",
     };
-    let words =
-        "Remote access has to be on in Mandor. What you enter is kept encrypted on this phone.";
+    let words = "The token is in Mandor's settings under Remote access. What you enter is kept encrypted on this phone.";
     let fields = [dialog_text(ui, words), url, token].into_iter();
     main_panel(ui, false).child(form_page(
         ui,

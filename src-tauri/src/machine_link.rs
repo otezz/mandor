@@ -10,9 +10,8 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tauri::async_runtime::JoinHandle;
-use tauri::{AppHandle, Emitter, State};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
@@ -37,12 +36,10 @@ type SessionOn = (String, String);
 pub type Send = Box<dyn Fn(&str, &Value) + std::marker::Send>;
 
 /// What one of the machines' viewers wants to hear.
-#[derive(Default)]
 struct Viewer {
     watch: HashSet<String>,
     shown: HashSet<SessionOn>,
-    /// None for the main window.
-    send: Option<Send>,
+    send: Send,
 }
 
 impl Viewer {
@@ -55,8 +52,6 @@ impl Viewer {
                 }))
     }
 }
-
-const WINDOW: u64 = 0;
 
 /// Everyone who watches machines, and how each machine's link is doing.
 #[derive(Default)]
@@ -84,65 +79,47 @@ impl Links {
     pub fn join(&self, send: Send) -> u64 {
         let id = self.next_viewer.fetch_add(1, Ordering::Relaxed) + 1;
         let viewer = Viewer {
-            send: Some(send),
-            ..Default::default()
+            send,
+            watch: HashSet::new(),
+            shown: HashSet::new(),
         };
         self.audience.lock().unwrap().viewers.insert(id, viewer);
         id
     }
 
-    pub fn leave(&self, app: &AppHandle, viewer: u64) {
+    pub fn leave(&self, viewer: u64) {
         self.audience.lock().unwrap().viewers.remove(&viewer);
-        self.sync(app);
+        self.sync();
     }
 
     /// Replaces what an API client hears, and tells it how those links are doing.
-    pub fn watch(
-        &self,
-        app: &AppHandle,
-        viewer: u64,
-        watch: HashSet<String>,
-        shown: HashSet<SessionOn>,
-    ) {
+    pub fn watch(&self, viewer: u64, watch: HashSet<String>, shown: HashSet<SessionOn>) {
         {
             let mut audience = self.audience.lock().unwrap();
             let Audience { viewers, states } = &mut *audience;
             let Some(v) = viewers.get_mut(&viewer) else {
                 return;
             };
-            if let Some(send) = &v.send {
-                for state in watch.iter().filter_map(|id| states.get(id)) {
-                    send("machine-link", state);
-                }
+            for state in watch.iter().filter_map(|id| states.get(id)) {
+                (v.send)("machine-link", state);
             }
             v.watch = watch;
             v.shown = shown;
         }
-        self.sync(app);
+        self.sync();
     }
 
     /// Connects to `id` anew, if someone watches it: its address or token changed.
-    pub fn renew(&self, app: &AppHandle, id: &str) {
+    pub fn renew(&self, id: &str) {
         if let Some(link) = self.links.lock().unwrap().remove(id) {
             link.task.abort();
         }
         self.audience.lock().unwrap().states.remove(id);
-        self.sync(app);
-    }
-
-    fn window(&self, change: impl FnOnce(&mut Viewer)) {
-        change(
-            self.audience
-                .lock()
-                .unwrap()
-                .viewers
-                .entry(WINDOW)
-                .or_default(),
-        );
+        self.sync();
     }
 
     /// Links exactly the machines someone watches.
-    fn sync(&self, app: &AppHandle) {
+    fn sync(&self) {
         // Locked first, so two callers can't apply their lists out of order.
         let mut links = self.links.lock().unwrap();
         let mut audience = self.audience.lock().unwrap();
@@ -162,8 +139,7 @@ impl Links {
         for id in wanted {
             links.entry(id.clone()).or_insert_with(|| {
                 let (input, rx) = unbounded_channel();
-                let task =
-                    tauri::async_runtime::spawn(run(app.clone(), id, self.audience.clone(), rx));
+                let task = crate::task::spawn(run(id, self.audience.clone(), rx));
                 Link { task, input }
             });
         }
@@ -187,7 +163,7 @@ fn ws_url(m: &Machine) -> Result<String, String> {
 }
 
 /// Passes an event on to the viewers that want it.
-fn relay(app: &AppHandle, audience: &Audience, machine: &str, event: &str, payload: Value) {
+fn relay(audience: &Audience, machine: &str, event: &str, payload: Value) {
     let wanting = |v: &&Viewer| v.wants(machine, event, &payload);
     let viewers: Vec<&Viewer> = audience.viewers.values().filter(wanting).collect();
     if viewers.is_empty() {
@@ -195,22 +171,15 @@ fn relay(app: &AppHandle, audience: &Audience, machine: &str, event: &str, paylo
     }
     let ev = json!({ "machine": machine, "event": event, "payload": payload });
     for v in viewers {
-        send_to(app, v, "machine-event", &ev);
+        (v.send)("machine-event", &ev);
     }
 }
 
-fn send_to(app: &AppHandle, viewer: &Viewer, name: &str, payload: &Value) {
-    match &viewer.send {
-        Some(send) => send(name, payload),
-        None => drop(app.emit_to("main", name, payload)),
-    }
-}
-
-fn emit_link(app: &AppHandle, audience: &Shared, id: &str, connected: bool, error: Option<String>) {
+fn emit_link(audience: &Shared, id: &str, connected: bool, error: Option<String>) {
     let state = json!({ "machine": id, "connected": connected, "error": error });
     let mut audience = audience.lock().unwrap();
     for v in audience.viewers.values().filter(|v| v.watch.contains(id)) {
-        send_to(app, v, "machine-link", &state);
+        (v.send)("machine-link", &state);
     }
     audience.states.insert(id.to_string(), state);
 }
@@ -224,7 +193,6 @@ fn parsed(text: &str) -> Option<(String, Value)> {
 }
 
 async fn session(
-    app: &AppHandle,
     m: &Machine,
     audience: &Shared,
     input: &mut UnboundedReceiver<String>,
@@ -240,7 +208,7 @@ async fn session(
     let (ws, _) = tokio_tungstenite::connect_async(req)
         .await
         .map_err(|e| link_error(&m.name, &e))?;
-    emit_link(app, audience, &m.id, true, None);
+    emit_link(audience, &m.id, true, None);
     let (mut tx, mut rx) = ws.split();
     let mut ping = tokio::time::interval(PING_EVERY);
     let mut heard = tokio::time::Instant::now();
@@ -250,7 +218,7 @@ async fn session(
                 Some(Ok(Message::Text(text))) => {
                     heard = tokio::time::Instant::now();
                     if let Some((event, payload)) = parsed(&text) {
-                        relay(app, &audience.lock().unwrap(), &m.id, &event, payload);
+                        relay(&audience.lock().unwrap(), &m.id, &event, payload);
                     }
                 }
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
@@ -287,14 +255,13 @@ fn link_error(name: &str, e: &tokio_tungstenite::tungstenite::Error) -> String {
 /// Keeps one machine's socket up until its task is aborted or the machine is
 /// removed. Its record is read again on every attempt, so an edited address
 /// or token applies on the next reconnect.
-async fn run(app: AppHandle, id: String, audience: Shared, mut input: UnboundedReceiver<String>) {
+async fn run(id: String, audience: Shared, mut input: UnboundedReceiver<String>) {
     let mut delay = FIRST_RETRY;
     loop {
         // Keys typed while it was down would land late and out of context.
         while input.try_recv().is_ok() {}
         let Some(m) = machines::load().into_iter().find(|m| m.id == id) else {
             emit_link(
-                &app,
                 &audience,
                 &id,
                 false,
@@ -303,8 +270,8 @@ async fn run(app: AppHandle, id: String, audience: Shared, mut input: UnboundedR
             return;
         };
         let started = tokio::time::Instant::now();
-        let error = session(&app, &m, &audience, &mut input).await.err();
-        emit_link(&app, &audience, &id, false, error);
+        let error = session(&m, &audience, &mut input).await.err();
+        emit_link(&audience, &id, false, error);
         if started.elapsed() > MAX_RETRY {
             delay = FIRST_RETRY;
         }
@@ -313,18 +280,10 @@ async fn run(app: AppHandle, id: String, audience: Shared, mut input: UnboundedR
     }
 }
 
-/// The machines whose events the main window wants.
-#[tauri::command]
-pub fn machine_watch(app: AppHandle, links: State<Links>, ids: Vec<String>) {
-    links.window(|v| v.watch = ids.into_iter().collect());
-    links.sync(&app);
-}
-
 /// Types into a terminal session on a machine, over its socket so keys keep
 /// their order.
-#[tauri::command]
 pub fn machine_input(
-    links: State<Links>,
+    links: &Links,
     machine: String,
     id: String,
     data: String,
@@ -339,7 +298,6 @@ pub fn machine_input(
 /// This window's size for a terminal session on a machine, reported under the
 /// link's own client id so the peer forgets it when the link closes. With
 /// `claim`, this window's size wins over other clients' (Take over display).
-#[tauri::command]
 pub async fn machine_resize(
     machine: String,
     id: String,
@@ -356,29 +314,6 @@ pub async fn machine_resize(
     Ok(())
 }
 
-/// Copies a local file to a machine and returns its path there.
-#[tauri::command]
-pub async fn machine_upload(machine: String, path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let m = find(&machine)?;
-        let file = std::path::Path::new(&path);
-        let name = file
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let size = std::fs::metadata(file)
-            .map_err(|e| format!("{name}: {e}"))?
-            .len();
-        if size > machines::MAX_UPLOAD_BYTES {
-            return Err(format!("{name} is over 50 MB"));
-        }
-        let bytes = std::fs::read(file).map_err(|e| format!("{name}: {e}"))?;
-        machines::upload(&m, &name, &bytes)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
 fn find(machine: &str) -> Result<Machine, String> {
     machines::load()
         .into_iter()
@@ -386,20 +321,13 @@ fn find(machine: &str) -> Result<Machine, String> {
         .ok_or_else(|| "that machine was removed".to_string())
 }
 
-/// The other machine's session the main window shows, if any.
-#[tauri::command]
-pub fn machine_show(links: State<Links>, machine: Option<String>, session: Option<String>) {
-    links.window(|v| v.shown = machine.zip(session).into_iter().collect());
-}
-
 /// Runs one of a machine's remote API commands and returns its result.
-#[tauri::command]
 pub async fn machine_invoke(
     machine: String,
     command: String,
     args: Option<Value>,
 ) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::task::spawn_blocking(move || {
         let m = find(&machine)?;
         machines::call(
             &m,
@@ -456,7 +384,7 @@ mod tests {
         let viewer = Viewer {
             watch: ["m1".into(), "m2".into()].into(),
             shown: [on("m1", "s1"), on("m3", "s1")].into(),
-            send: None,
+            send: Box::new(|_, _| {}),
         };
         let s1 = json!({"id": "s1"});
         assert!(viewer.wants("m1", "chat-event", &s1));

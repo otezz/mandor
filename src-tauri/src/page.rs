@@ -79,7 +79,7 @@ async fn send(path: &str, packed: rust_embed::EmbeddedFile, headers: HeaderMap) 
         return (kind, coding, cache, packed).into_response();
     }
     // Browsers ask for brotli only over https or on this computer.
-    match tauri::async_runtime::spawn_blocking(move || unpacked(&packed)).await {
+    match crate::task::spawn_blocking(move || unpacked(&packed)).await {
         Ok(Ok(plain)) => (kind, cache, plain).into_response(),
         _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }

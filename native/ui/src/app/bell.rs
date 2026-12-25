@@ -1,4 +1,4 @@
-//! The sound when a session needs the user. Mandor's own window plays it when there is one.
+//! The sound when a session needs the user.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -96,20 +96,12 @@ impl App {
         self.sound(true);
     }
 
-    /// Unless `anyway`, only if no window of Mandor's own plays it.
     fn sound(&self, anyway: bool) {
         let chosen = self.prefs.string(FILE).to_owned();
         let Some(folder) = self.own_folder() else {
             return;
         };
         self.link.work(async move |link, api| {
-            let silent = async || {
-                let info = api.invoke("app_info", json!({})).await.unwrap_or_default();
-                info["window"] == false
-            };
-            if !anyway && !silent().await {
-                return;
-            }
             if let Err(e) = fetch(api, &chosen, &folder)
                 .await
                 .and_then(|file| play(&file))

@@ -557,7 +557,7 @@ pub fn settings(section: settings::Section) -> App {
         name: "Personal".into(),
     }];
     page.at_login = Some(false);
-    page.mandor_at_login = Some(true);
+    page.on_boot = Some(true);
     page.version = "0.11.0".into();
     page.host = "desk".into();
     page.checked = [(

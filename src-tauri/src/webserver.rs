@@ -1,28 +1,10 @@
-//! Remote access: an optional HTTP+WebSocket server that serves the exact same
-//! `ui/` frontend. By default it binds loopback only, reachable through a
-//! tunnel you already trust (an SSH port-forward, or `tailscale serve`
-//! publishing this loopback port onto your tailnet) — the tunnel is the whole
-//! security boundary, the same principle as the outbound SSH-host feature.
-//! `RemoteConfig::bind_lan` is a separate, explicit opt-in to bind every
-//! interface instead, so any device on the same LAN can connect directly with
-//! no tunnel at all; that's a real widening of who can reach this, not a
-//! default.
+//! The HTTP and WebSocket server that every client comes in through: the window,
+//! a browser, phones and other Mandors. Each brings the token. It listens on
+//! loopback only, which a tunnel the user trusts (SSH, `tailscale serve`) can
+//! bring elsewhere, unless `RemoteConfig::bind_lan` lets the local network in.
 //!
-//! `ui/app.js` has exactly one seam where it reaches the backend:
-//! `window.__TAURI__.core.invoke` / `.event.listen`. When that global is absent
-//! (a plain browser tab, not the Tauri webview) the frontend's own transport
-//! shim switches to `fetch()` for commands and one shared WebSocket for events —
-//! see the top of `ui/app.js`. This module is the server side of that shim: a
-//! generic `/api/invoke/{command}` dispatcher that calls the *exact same*
-//! `#[tauri::command]` functions the desktop app calls (no duplicated logic),
-//! and a `/ws` bridge that re-publishes Tauri's own `pty-output` / `pty-exit` /
-//! `store-update` events to connected browsers.
-//!
-//! Deliberately out of scope here (see `ui/app.js`'s `IS_REMOTE` gating): native
-//! window chrome, opening new OS windows, the native folder-picker dialog
-//! (replaced by the `browse_dir` command, a plain directory listing) and the
-//! autostart toggle (switching profile reloads the tab on `?profile=<id>` instead
-//! of opening a window).
+//! `/api/invoke/{command}` runs one of the commands in `dispatch`, `/ws` tells
+//! the events in `BRIDGED_EVENTS`; docs/api.md describes both.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher};
@@ -32,6 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use crate::app::App;
 use axum::{
     body::Bytes,
     extract::{
@@ -45,34 +28,34 @@ use axum::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Listener, Manager};
+use tokio::net::TcpListener;
 
 use crate::chat::{self, ChatState};
 use crate::machine_link::Links;
 use crate::pty::{self, PtyState};
+use crate::restart::Program;
 use crate::store::{self, RemoteConfig, StoreState};
 
 #[derive(rust_embed::RustEmbed)]
 #[folder = "../ui"]
 struct UiAssets;
 
-/// Start the remote server in the background. Fire-and-forget: a bind failure
-/// (e.g. the port is already in use) is logged, not fatal to the app — Mandor
-/// works fully offline either way, remote access is strictly additive.
-pub fn spawn(app: AppHandle, config: RemoteConfig) {
-    if !config.enabled {
-        return;
-    }
-    tauri::async_runtime::spawn(async move {
-        if let Err(e) = run(app, config).await {
-            eprintln!("[mandor] remote server: {e}");
-        }
-    });
+/// Every interface only with `bind_lan`, so that no other setting lets a network in.
+pub async fn bind(config: &RemoteConfig) -> Result<TcpListener, String> {
+    let host = if config.lets_network_in() {
+        [0, 0, 0, 0]
+    } else {
+        [127, 0, 0, 1]
+    };
+    let addr = SocketAddr::from((host, config.port));
+    TcpListener::bind(addr).await.map_err(|e| {
+        format!("can't listen at {addr}: {e} (`mandor serve --port <port>` takes another)")
+    })
 }
 
-async fn run(app: AppHandle, config: RemoteConfig) -> Result<(), String> {
+pub async fn serve(app: App, listener: TcpListener, config: RemoteConfig) -> Result<(), String> {
     if let Some(dir) = uploads_dir() {
-        tauri::async_runtime::spawn_blocking(move || purge_old_uploads(&dir, UPLOAD_RETENTION));
+        crate::task::spawn_blocking(move || purge_old_uploads(&dir, UPLOAD_RETENTION));
     }
     let token = config.token.trim().to_string();
     let cookie = token_cookie_name(config.port);
@@ -92,27 +75,6 @@ async fn run(app: AppHandle, config: RemoteConfig) -> Result<(), String> {
             check_token(token.clone(), cookie.clone(), req, next)
         }))
         .with_state(app);
-
-    // Bind every interface only when the user explicitly opted into LAN access
-    // (see RemoteConfig::bind_lan) — the default stays loopback-only, so a
-    // fresh install or an unmodified config never becomes reachable from the
-    // network just because "enabled" is on.
-    let host = if config.bind_lan {
-        [0, 0, 0, 0]
-    } else {
-        [127, 0, 0, 1]
-    };
-    let addr = SocketAddr::from((host, config.port));
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .map_err(|e| format!("bind {addr}: {e}"))?;
-    if config.bind_lan {
-        println!(
-            "[mandor] remote server listening on http://{addr} (LAN — reachable by any device on this network)"
-        );
-    } else {
-        println!("[mandor] remote server listening on http://{addr}");
-    }
     axum::serve(listener, router)
         .await
         .map_err(|e| e.to_string())
@@ -173,11 +135,15 @@ async fn check_token(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    if token.is_empty() || is_install_asset(req.uri().path()) {
+    if is_install_asset(req.uri().path()) {
         return next.run(req).await;
     }
     let query = req.uri().query().unwrap_or("");
     match token_auth(&token, &cookie, req.headers(), query) {
+        TokenAuth::Refused if req.uri().path() == "/" => {
+            let page = axum::response::Html(include_str!("signin.html"));
+            (StatusCode::UNAUTHORIZED, page).into_response()
+        }
         TokenAuth::Refused => {
             (StatusCode::UNAUTHORIZED, "missing or wrong ?token=").into_response()
         }
@@ -266,7 +232,7 @@ fn uploads_dir() -> Option<PathBuf> {
     pty::mandor_cache_dir().map(|c| c.join("uploads"))
 }
 
-async fn editor_proxy(State(app): State<AppHandle>, req: axum::extract::Request) -> Response {
+async fn editor_proxy(State(app): State<App>, req: axum::extract::Request) -> Response {
     crate::webeditor::proxy(app, req).await
 }
 
@@ -290,7 +256,7 @@ async fn upload_handler(Query(query): Query<HashMap<String, String>>, body: Byte
             .into_response();
     };
     let name = query.get("name").cloned().unwrap_or_default();
-    let saved = tauri::async_runtime::spawn_blocking(move || {
+    let saved = crate::task::spawn_blocking(move || {
         purge_old_uploads(&dir, UPLOAD_RETENTION);
         save_upload(&dir, &name, &body)
     })
@@ -391,10 +357,10 @@ fn purge_old_uploads(dir: &Path, retention: Duration) {
     }
 }
 
-// --- generic command dispatch: mirrors the Tauri IPC surface over HTTP ---
+// --- commands ---
 
 async fn invoke_handler(
-    State(app): State<AppHandle>,
+    State(app): State<App>,
     AxumPath(command): AxumPath<String>,
     body: Bytes,
 ) -> Response {
@@ -447,12 +413,8 @@ fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
     serde_json::to_value(v).map_err(|e| e.to_string())
 }
 
-/// The command surface exposed remotely. Window-chrome and native-dialog
-/// commands (hide_to_tray, minimize_window, toggle_maximize, is_maximized,
-/// open_session_window, open_profile_window, the autostart/dialog plugins) are
-/// deliberately absent — `ui/app.js` hides the UI that would call them when
-/// `IS_REMOTE` is set, per the module doc comment above.
-async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, String> {
+/// Every command that a client can give.
+async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String> {
     let pty_state = app.state::<PtyState>();
     let chat_state = app.state::<ChatState>();
     let store_state = app.state::<StoreState>();
@@ -862,11 +824,16 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
         "remote_config_update" => {
             store::patch_remote_config(args.get("patch").cloned().unwrap_or(Value::Null))
         }
-        "app_info" => Ok(super::app_info(app.clone())),
-        "is_dev" => Ok(json!(super::is_dev())),
-        "detect_editors" => to_value(super::detect_editors().await),
-        "detect_terminals" => to_value(super::detect_terminals().await),
-        "list_fonts" => to_value(super::list_fonts().await?),
+        "start_on_boot" => Ok(json!(crate::service::at_boot())),
+        "start_on_boot_update" => {
+            crate::service::set_at_boot(flag(&args, "on"))?;
+            Ok(json!(crate::service::at_boot()))
+        }
+        "app_info" => Ok(app_info()),
+        "is_dev" => Ok(json!(cfg!(debug_assertions))),
+        "detect_editors" => to_value(crate::programs::detect_editors().await),
+        "detect_terminals" => to_value(crate::programs::detect_terminals().await),
+        "list_fonts" => to_value(crate::files::list_fonts().await?),
         "push_public_key" => Ok(json!(crate::push::push_public_key()?)),
         "push_subscribe" => {
             let sub = serde_json::from_value(args.get("subscription").cloned().unwrap_or_default())
@@ -879,7 +846,7 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             Ok(Value::Null)
         }
         "open_session_folder" => {
-            super::open_session_folder(
+            crate::programs::open_session_folder(
                 app.clone(),
                 opt_str(&args, "profileId"),
                 req_str(&args, "id")?,
@@ -889,36 +856,34 @@ async fn dispatch(app: &AppHandle, command: &str, args: Value) -> Result<Value, 
             Ok(Value::Null)
         }
         "open_url" => {
-            super::open_url(req_str(&args, "url")?)?;
+            crate::programs::open_url(req_str(&args, "url")?)?;
             Ok(Value::Null)
         }
         "read_audio_data" => Ok(json!(
-            super::read_audio_data(req_str(&args, "path")?).await?
+            crate::files::read_audio_data(req_str(&args, "path")?).await?
         )),
-        "update_available" => Ok(json!(super::update_available(app.state())
-            .await
-            .unwrap_or(false))),
+        "update_available" => Ok(json!(app.state::<Program>().replaced().await)),
         "restart_app" => {
-            super::restart_app(app.clone(), app.state());
+            crate::restart::restart(app)?;
             Ok(Value::Null)
         }
-        "quit_app" => {
-            super::quit_app(app.clone());
-            Ok(Value::Null)
-        }
-        other => Err(format!("unknown or unavailable remotely: {other}")),
+        "quit_app" => crate::restart::quit(app),
+        other => Err(format!("unknown command: {other}")),
     }
 }
 
-// --- folder browsing (remote stand-in for the native file/folder dialog) ---
-//
-// A real Tauri command (registered in main.rs's generate_handler!) rather than
-// a one-off HTTP route: the desktop app never calls this (it has the native
-// dialog), but defining it as a command lets the remote dispatch table below
-// call it exactly like every other command, through the one generic path,
-// instead of carrying a second, differently-shaped route just for this.
+fn app_info() -> Value {
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "description": env!("CARGO_PKG_DESCRIPTION"),
+        "host": crate::machines::self_host(),
+        // Of its own, which it had before 0.13.
+        "window": false,
+    })
+}
 
-#[tauri::command]
+// --- folder browsing ---
+
 /// `files`: also list the files with one of these endings.
 pub fn browse_dir(path: Option<String>, files: Option<Vec<String>>) -> Value {
     let home = || dirs_home().unwrap_or_else(|| PathBuf::from("/"));
@@ -988,7 +953,7 @@ fn dirs_home() -> Option<PathBuf> {
 
 // --- WebSocket bridge: forwards pty-output / pty-exit / store-update ---
 
-async fn ws_handler(State(app): State<AppHandle>, uri: Uri, ws: WebSocketUpgrade) -> Response {
+async fn ws_handler(State(app): State<App>, uri: Uri, ws: WebSocketUpgrade) -> Response {
     // Tags this connection with the same clientId resize_pty/claim_control use,
     // so its claimed session sizes can be released (see pty::client_disconnected)
     // the moment this socket closes — a real disconnect signal a stateless
@@ -1081,12 +1046,7 @@ fn bridged(name: &str, payload: &str) -> String {
     format!(r#"{{"event":"{name}","payload":{payload}}}"#)
 }
 
-async fn bridge(
-    socket: WebSocket,
-    app: AppHandle,
-    client_id: Option<String>,
-    streams: Option<Shown>,
-) {
+async fn bridge(socket: WebSocket, app: App, client_id: Option<String>, streams: Option<Shown>) {
     let (mut sender, mut receiver) = socket.split();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let backlog = Arc::new(Backlog::default());
@@ -1096,11 +1056,11 @@ async fn bridge(
     for name in BRIDGED_EVENTS {
         let (tx, backlog) = (tx.clone(), backlog.clone());
         let filter = shown.clone().filter(|_| STREAMS.contains(&name));
-        let id = app.listen(name, move |event| {
-            if filter.as_ref().is_some_and(|f| !f.wants(event.payload())) {
+        let id = app.listen(name, move |payload| {
+            if filter.as_ref().is_some_and(|f| !f.wants(payload)) {
                 return;
             }
-            let msg = bridged(name, event.payload());
+            let msg = bridged(name, payload);
             if backlog.admit(msg.len()) {
                 let _ = tx.send(msg);
             }
@@ -1161,7 +1121,7 @@ async fn bridge(
     for id in listener_ids {
         app.unlisten(id);
     }
-    links.leave(&app, viewer);
+    links.leave(viewer);
     if let Some(client_id) = client_id {
         pty::client_disconnected(app.state::<PtyState>(), &client_id);
         app.state::<crate::client_api::Viewing>().forget(&client_id);
@@ -1186,12 +1146,7 @@ struct SessionOnMachine {
 /// A client's message: `{"input": {"id", "data", "machine"?}}` for a terminal,
 /// `{"show": [ids]}` on a `streams=shown` socket, or `{"machines": {"watch",
 /// "show"}}` for other machines. The last two get a reply.
-fn client_message(
-    app: &AppHandle,
-    shown: Option<&Shown>,
-    viewer: u64,
-    text: &str,
-) -> Option<String> {
+fn client_message(app: &App, shown: Option<&Shown>, viewer: u64, text: &str) -> Option<String> {
     let msg = serde_json::from_str::<Value>(text).ok()?;
     if let Some(input) = msg.get("input") {
         if let (Some(id), Some(data)) = (opt_str(input, "id"), opt_str(input, "data")) {
@@ -1207,7 +1162,7 @@ fn client_message(
         let reply = bridged("machines", &json!(wanted).to_string());
         let show = wanted.show.into_iter().map(|s| (s.machine, s.session));
         app.state::<Links>()
-            .watch(app, viewer, wanted.watch, show.collect());
+            .watch(viewer, wanted.watch, show.collect());
         return Some(reply);
     }
     let ids = msg.get("show")?.as_array()?;
@@ -1319,7 +1274,7 @@ mod tests {
         assert!(backlog.admit(WS_BACKLOG_MAX), "sent bytes no longer count");
         assert!(!backlog.admit(1));
 
-        let flagged = tauri::async_runtime::block_on(async {
+        let flagged = crate::task::block_on(async {
             tokio::time::timeout(Duration::from_secs(1), backlog.overflowed()).await
         });
         assert!(

@@ -7,7 +7,6 @@ use rune::{AppHandle, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
 
 const ICON: &[u8] = include_bytes!("../icons/tray.png");
 const SHOW: &str = "show";
-const OLD: &str = "old";
 const QUIT: &str = "quit";
 
 /// The icon is there as long as this is.
@@ -19,19 +18,17 @@ fn make(window: AppHandle<App>) -> Result<Tray, rune::TrayError> {
         label: label.into(),
         enabled: true,
     };
-    let old = crate::own_mandor().then(|| item(OLD, "Open the old window"));
-    let menu = [item(SHOW, "Show window")]
-        .into_iter()
-        .chain(old)
-        .chain([item(QUIT, "Close this window for good")]);
+    let menu = vec![
+        item(SHOW, "Show window"),
+        item(QUIT, "Close this window for good"),
+    ];
     let spec = TraySpec::new(crate::ID, "Mandor", TrayIcon::from_png(ICON)?)
         .tooltip("Mandor")
-        .menu(menu.collect());
+        .menu(menu);
     Tray::new(spec, move |event| match event {
         TrayEvent::Activate { token: Some(token) } => window.activate(token),
         TrayEvent::Activate { token: None } => window.open(),
         TrayEvent::Menu(id) if id == SHOW => window.open(),
-        TrayEvent::Menu(id) if id == OLD => window.update(|app, _| app.show_own_window()),
         TrayEvent::Menu(id) if id == QUIT => window.quit(),
         _ => {}
     })

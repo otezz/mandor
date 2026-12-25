@@ -13,11 +13,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 
+use crate::app::App;
 use axum::{
     body::Body,
     http::{header, Request, Response, StatusCode},
 };
-use tauri::{AppHandle, Manager};
 
 use crate::pty;
 
@@ -124,10 +124,9 @@ where
         .route("/editor/{*rest}", any(handler))
 }
 
-pub async fn proxy(app: AppHandle, req: Request<Body>) -> Response<Body> {
+pub async fn proxy(app: App, req: Request<Body>) -> Response<Body> {
     let started =
-        tauri::async_runtime::spawn_blocking(move || app.state::<WebEditor>().ensure_running())
-            .await;
+        crate::task::spawn_blocking(move || app.state::<WebEditor>().ensure_running()).await;
     let sock = match started {
         Ok(Ok(sock)) => sock,
         Ok(Err(msg)) => return page(StatusCode::SERVICE_UNAVAILABLE, &msg, false),

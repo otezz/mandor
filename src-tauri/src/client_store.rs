@@ -3,23 +3,22 @@
 //! change settings. Each is one `store::update`, so a client needs neither the
 //! whole store blob nor the stale-save retry the window does around it.
 
+use crate::app::App;
 use serde_json::{json, Map, Value};
-use tauri::AppHandle;
 
 use crate::session_tools::blocking;
 use crate::store::{GroupRecord, StoreView};
 
 fn edit<T: Send + 'static>(
-    app: AppHandle,
+    app: App,
     profile_id: Option<String>,
     change: impl FnOnce(&mut StoreView) -> Result<T, String> + Send + 'static,
 ) -> impl std::future::Future<Output = Result<T, String>> {
     blocking(move || crate::store::update(&app, profile_id.as_deref().unwrap_or(""), change))
 }
 
-#[tauri::command]
 pub async fn session_update(
-    app: AppHandle,
+    app: App,
     profile_id: Option<String>,
     id: String,
     patch: Map<String, Value>,
@@ -27,9 +26,8 @@ pub async fn session_update(
     edit(app, profile_id, move |v| update_session(v, &id, patch)).await
 }
 
-#[tauri::command]
 pub async fn session_move(
-    app: AppHandle,
+    app: App,
     profile_id: Option<String>,
     id: String,
     group_id: Option<String>,
@@ -41,9 +39,8 @@ pub async fn session_move(
     .await
 }
 
-#[tauri::command]
 pub async fn group_create(
-    app: AppHandle,
+    app: App,
     profile_id: Option<String>,
     name: Option<String>,
     dir: Option<String>,
@@ -53,9 +50,8 @@ pub async fn group_create(
     edit(app, profile_id, move |v| create_group(v, id, name, dir)).await
 }
 
-#[tauri::command]
 pub async fn group_update(
-    app: AppHandle,
+    app: App,
     profile_id: Option<String>,
     id: String,
     mut patch: Map<String, Value>,
@@ -67,9 +63,8 @@ pub async fn group_update(
     edit(app, profile_id, move |v| update_group(v, &id, patch)).await
 }
 
-#[tauri::command]
 pub async fn group_move(
-    app: AppHandle,
+    app: App,
     profile_id: Option<String>,
     id: String,
     before_id: Option<String>,
@@ -80,18 +75,12 @@ pub async fn group_move(
     .await
 }
 
-#[tauri::command]
-pub async fn group_delete(
-    app: AppHandle,
-    profile_id: Option<String>,
-    id: String,
-) -> Result<(), String> {
+pub async fn group_delete(app: App, profile_id: Option<String>, id: String) -> Result<(), String> {
     edit(app, profile_id, move |v| delete_group(v, &id)).await
 }
 
-#[tauri::command]
 pub async fn settings_update(
-    app: AppHandle,
+    app: App,
     profile_id: Option<String>,
     patch: Map<String, Value>,
 ) -> Result<(), String> {
@@ -103,9 +92,8 @@ pub async fn settings_update(
 }
 
 /// Takes a folder off the list of those used before.
-#[tauri::command]
 pub async fn recent_dir_forget(
-    app: AppHandle,
+    app: App,
     profile_id: Option<String>,
     path: String,
 ) -> Result<(), String> {

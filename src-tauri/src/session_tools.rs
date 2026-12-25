@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::app::App;
 use serde_json::{json, Map, Value};
-use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 
 use crate::chat::ChatState;
@@ -72,12 +72,7 @@ pub const TOOLS: &[&str] = &[
     "close_session",
 ];
 
-pub async fn call(
-    app: &AppHandle,
-    caller: &Caller,
-    tool: &str,
-    args: Value,
-) -> Result<String, String> {
+pub async fn call(app: &App, caller: &Caller, tool: &str, args: Value) -> Result<String, String> {
     match tool {
         "create_session" => {
             let (app, caller) = (app.clone(), caller.clone());
@@ -94,7 +89,7 @@ pub async fn call(
 pub(crate) async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f)
+    crate::task::spawn_blocking(f)
         .await
         .map_err(|e| e.to_string())?
 }
@@ -106,14 +101,14 @@ pub(crate) struct Snapshot {
     pub settings: Settings,
 }
 
-pub(crate) async fn snapshot(app: &AppHandle, profile: Option<String>) -> Result<Snapshot, String> {
+pub(crate) async fn snapshot(app: &App, profile: Option<String>) -> Result<Snapshot, String> {
     let app = app.clone();
     blocking(move || Ok(snapshot_now(&app, profile.as_deref()))).await
 }
 
-pub(crate) fn snapshot_now(app: &AppHandle, profile: Option<&str>) -> Snapshot {
+pub(crate) fn snapshot_now(app: &App, profile: Option<&str>) -> Snapshot {
     let (groups, entries) = gather(app, profile);
-    let store = crate::store::read(&app.state(), profile.unwrap_or(""));
+    let store = crate::store::read(app.state(), profile.unwrap_or(""));
     Snapshot {
         groups,
         entries,
@@ -293,7 +288,7 @@ fn stop_refusal(name: &str, incognito: bool, status: &str, waiting: bool) -> Opt
     }
 }
 
-pub(crate) fn refusal_of(app: &AppHandle, e: &Entry) -> Option<String> {
+pub(crate) fn refusal_of(app: &App, e: &Entry) -> Option<String> {
     let waiting = e
         .live
         .as_ref()
@@ -317,7 +312,7 @@ pub(crate) struct Fresh {
 /// transcript when `fresh` is None.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn(
-    app: &AppHandle,
+    app: &App,
     chat: bool,
     id: &str,
     cwd: &str,
@@ -352,7 +347,7 @@ pub(crate) fn spawn(
         // Unlike a terminal session, a chat can turn it on when resumed too.
         if remote {
             let _ = crate::chat::chat_control_now(
-                &app.state(),
+                app.state(),
                 id,
                 json!({ "subtype": "remote_control", "enabled": true }),
             );
@@ -383,7 +378,7 @@ pub(crate) fn spawn(
     }
 }
 
-fn create(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String> {
+fn create(app: &App, caller: &Caller, a: &Value) -> Result<String, String> {
     let profile = caller.profile.as_deref();
     let name = ref_arg(&a["name"]).trim().to_string();
     let prompt = ref_arg(&a["prompt"]).trim().to_string();
@@ -570,7 +565,7 @@ fn paste(text: &str, bracketed: bool) -> String {
     }
 }
 
-async fn send_message(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String> {
+async fn send_message(app: &App, caller: &Caller, a: &Value) -> Result<String, String> {
     let snap = snapshot(app, caller.profile.clone()).await?;
     let target = find_ref(&snap.entries, &ref_arg(&a["session"]))?;
     let message = ref_arg(&a["message"]).trim().to_string();
@@ -620,13 +615,13 @@ async fn send_message(app: &AppHandle, caller: &Caller, a: &Value) -> Result<Str
     })
 }
 
-pub(crate) fn idle_for(app: &AppHandle, id: &str) -> Option<Duration> {
+pub(crate) fn idle_for(app: &App, id: &str) -> Option<Duration> {
     app.state::<PtyState>()
         .idle_for(id)
         .or_else(|| app.state::<ChatState>().idle_for(id))
 }
 
-fn live_status(app: &AppHandle, id: &str) -> &'static str {
+fn live_status(app: &App, id: &str) -> &'static str {
     crate::runtime::lookup(app, id)
         .and_then(|rt| {
             rt.lock()
@@ -639,7 +634,7 @@ fn live_status(app: &AppHandle, id: &str) -> &'static str {
 /// The same as clicking a cold session in the sidebar, without focusing it.
 /// Waits for the resumed claude to finish replaying, so a message sent next
 /// lands in a ready prompt.
-async fn resume(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String> {
+async fn resume(app: &App, caller: &Caller, a: &Value) -> Result<String, String> {
     let snap = snapshot(app, caller.profile.clone()).await?;
     let target = find_ref(&snap.entries, &ref_arg(&a["session"]))?;
     let name = target.name.clone();
@@ -678,7 +673,7 @@ async fn resume(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, S
 /// Starts a saved session again from its transcript, with the view and flags
 /// its record keeps, and saves it so: not suspended, in that view.
 pub(crate) async fn start_saved(
-    app: &AppHandle,
+    app: &App,
     profile: Option<String>,
     record: SessionRecord,
 ) -> Result<(), String> {
@@ -709,7 +704,7 @@ pub(crate) async fn start_saved(
     .await
 }
 
-fn stop(app: &AppHandle, id: &str) {
+fn stop(app: &App, id: &str) {
     if app.state::<ChatState>().is_running(id) {
         let _ = crate::chat::close_chat(app.state(), id.to_string());
     } else {
@@ -717,11 +712,11 @@ fn stop(app: &AppHandle, id: &str) {
     }
 }
 
-pub(crate) fn running(app: &AppHandle, id: &str) -> bool {
+pub(crate) fn running(app: &App, id: &str) -> bool {
     app.state::<PtyState>().is_running(id) || app.state::<ChatState>().is_running(id)
 }
 
-async fn suspend(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String> {
+async fn suspend(app: &App, caller: &Caller, a: &Value) -> Result<String, String> {
     let snap = snapshot(app, caller.profile.clone()).await?;
     let target = find_ref(&snap.entries, &ref_arg(&a["session"]))?;
     let name = target.name.clone();
@@ -753,7 +748,7 @@ async fn suspend(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, 
 /// Stops the sessions and waits until they have exited (or a few seconds
 /// pass), so the store changes after them: a client that saw the store first
 /// would take a still-running session for one it doesn't list yet.
-pub(crate) async fn stop_and_wait(app: &AppHandle, ids: &[String]) {
+pub(crate) async fn stop_and_wait(app: &App, ids: &[String]) {
     if !ids.iter().any(|id| running(app, id)) {
         return;
     }
@@ -769,7 +764,7 @@ pub(crate) async fn stop_and_wait(app: &AppHandle, ids: &[String]) {
 
 /// Stops a running session and marks it suspended, resumable later.
 pub(crate) async fn suspend_now(
-    app: &AppHandle,
+    app: &App,
     profile: Option<String>,
     id: String,
 ) -> Result<(), String> {
@@ -806,7 +801,7 @@ fn quoted(names: &[String]) -> String {
         .join(", ")
 }
 
-async fn close(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, String> {
+async fn close(app: &App, caller: &Caller, a: &Value) -> Result<String, String> {
     let refs = refs_arg(&a["sessions"]);
     if refs.is_empty() {
         return Err("sessions is empty".into());
@@ -921,7 +916,7 @@ async fn close(app: &AppHandle, caller: &Caller, a: &Value) -> Result<String, St
 
 /// Stops the running ones and removes them all from the session list.
 pub(crate) async fn close_now(
-    app: &AppHandle,
+    app: &App,
     profile: Option<String>,
     ids: Vec<String>,
 ) -> Result<(), String> {
@@ -989,7 +984,7 @@ fn remote_approval(
 /// Runs a tool call that names another machine on that machine, through its
 /// remote server (`peer_tool`), as the calling session.
 pub async fn forward(
-    app: &AppHandle,
+    app: &App,
     caller: &Caller,
     machine: crate::machines::Machine,
     tool: &str,
@@ -1032,11 +1027,7 @@ pub async fn forward(
 /// A tool call forwarded from a session on another machine. It runs here as
 /// that session would locally, except that nothing is forwarded on again and
 /// the approval it needed was asked there.
-pub async fn peer_call(
-    app: &AppHandle,
-    a: &Value,
-    profile: Option<String>,
-) -> Result<Value, String> {
+pub async fn peer_call(app: &App, a: &Value, profile: Option<String>) -> Result<Value, String> {
     let tool = ref_arg(&a["tool"]);
     let from = &a["from"];
     let host = ref_arg(&from["host"]);
@@ -1096,7 +1087,7 @@ struct ApprovalRequest {
 }
 
 async fn ask_approval(
-    app: &AppHandle,
+    app: &App,
     profile: Option<String>,
     notifications: bool,
     req: ApprovalRequest,
@@ -1123,7 +1114,7 @@ async fn ask_approval(
             },
         );
     }
-    let _ = app.emit("approval-request", payload);
+    app.emit("approval-request", payload);
     crate::notifier::send(
         app,
         profile.as_deref(),
@@ -1140,13 +1131,12 @@ async fn ask_approval(
     if let Ok(mut pending) = state.pending.lock() {
         pending.remove(&id);
     }
-    let _ = app.emit("approval-closed", json!({ "id": id }));
+    app.emit("approval-closed", json!({ "id": id }));
     approved
 }
 
 /// A client's answer to an `approval-request`; the first answer wins.
-#[tauri::command]
-pub fn approval_reply(state: tauri::State<Approvals>, id: u64, approved: bool) {
+pub fn approval_reply(state: &Approvals, id: u64, approved: bool) {
     let pending = state.pending.lock().ok().and_then(|mut p| p.remove(&id));
     if let Some(p) = pending {
         let _ = p.answer.send(approved);
@@ -1154,8 +1144,7 @@ pub fn approval_reply(state: tauri::State<Approvals>, id: u64, approved: bool) {
 }
 
 /// The approvals still waiting, for a client that opened after they were asked.
-#[tauri::command]
-pub fn pending_approvals(state: tauri::State<Approvals>, profile_id: Option<String>) -> Vec<Value> {
+pub fn pending_approvals(state: &Approvals, profile_id: Option<String>) -> Vec<Value> {
     let profile_id = profile_id.filter(|p| !p.is_empty());
     let Ok(pending) = state.pending.lock() else {
         return Vec::new();

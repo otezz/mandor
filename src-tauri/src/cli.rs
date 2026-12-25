@@ -1,0 +1,368 @@
+//! What `mandor` does by its arguments.
+
+use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use crate::service;
+use crate::store::{self, RemoteConfig};
+
+const HELP: &str = "\
+Mandor runs claude sessions in the background, for its window, a browser and phones.
+
+mandor                    Open the window, starting Mandor if it isn't running
+mandor start              Start it in the background, without the window
+mandor serve              Run it here, until Ctrl+C
+    --port <port>         ... at another port, also from now on
+    --lan                 ... for the local network too, also from now on
+mandor status             Whether it is running, and its address
+mandor stop               Stop it, and every session's claude with it
+mandor restart            The same, and start it again
+mandor service on|off     Start it with the computer, or no longer
+mandor --version
+";
+
+const WINDOW: &str = "mandor-native";
+const STARTS_WITHIN: Duration = Duration::from_secs(15);
+
+#[derive(Debug, PartialEq)]
+enum Asked {
+    Open,
+    Start,
+    Serve { port: Option<u16>, lan: bool },
+    Status,
+    Stop,
+    Restart,
+    Service(bool),
+    Version,
+    Help,
+}
+
+fn asked(args: &[String]) -> Result<Asked, String> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    Ok(match args[..] {
+        [] => Asked::Open,
+        ["start"] => Asked::Start,
+        // `--headless` is from before there were commands.
+        ["serve" | "--headless", ref rest @ ..] => serve_with(rest)?,
+        ["status"] => Asked::Status,
+        ["stop"] => Asked::Stop,
+        ["restart"] => Asked::Restart,
+        ["service", "on"] => Asked::Service(true),
+        ["service", "off"] => Asked::Service(false),
+        ["--version" | "-V"] => Asked::Version,
+        ["--help" | "-h" | "help"] => Asked::Help,
+        _ => return Err(format!("mandor doesn't know \"{}\"", args.join(" "))),
+    })
+}
+
+fn serve_with(mut args: &[&str]) -> Result<Asked, String> {
+    let (mut port, mut lan) = (None, false);
+    while let Some((first, rest)) = args.split_first() {
+        args = rest;
+        match *first {
+            "--lan" => lan = true,
+            "--port" => {
+                let (number, rest) = args.split_first().ok_or("--port needs a number")?;
+                port = Some(
+                    number
+                        .parse()
+                        .map_err(|_| format!("not a port: {number}"))?,
+                );
+                args = rest;
+            }
+            other => return Err(format!("mandor serve doesn't know \"{other}\"")),
+        }
+    }
+    Ok(Asked::Serve { port, lan })
+}
+
+pub fn run() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let done = match asked(&args) {
+        Ok(Asked::Open) => open(),
+        Ok(Asked::Start) => start_and_wait(),
+        Ok(Asked::Serve { port, lan }) => serve(port, lan),
+        Ok(Asked::Status) => status(),
+        Ok(Asked::Stop) => stop(),
+        Ok(Asked::Restart) => stop().and_then(|()| start_and_wait()),
+        Ok(Asked::Service(on)) => at_boot(on),
+        Ok(Asked::Version) => {
+            println!("mandor {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        Ok(Asked::Help) => {
+            print!("{HELP}");
+            Ok(())
+        }
+        Err(e) => {
+            eprintln!("{e}\n\n{HELP}");
+            return ExitCode::from(2);
+        }
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("mandor: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn address(config: &RemoteConfig) -> String {
+    format!("http://127.0.0.1:{}", config.port)
+}
+
+/// The address that lets a browser in. Not for a log.
+fn full_address(config: &RemoteConfig) -> String {
+    format!("{}/?token={}", address(config), config.token)
+}
+
+/// Runs one of the running Mandor's commands; `None` when there is none.
+fn ask(config: &RemoteConfig, command: &str) -> Result<Option<Value>, String> {
+    let url = format!("{}/api/invoke/{command}", address(config));
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(5)))
+        .http_status_as_error(false)
+        .build()
+        .new_agent();
+    let answer = agent
+        .post(&url)
+        .header("Authorization", &format!("Bearer {}", config.token))
+        .send("{}");
+    let mut answer = match answer {
+        Ok(answer) => answer,
+        Err(ureq::Error::Io(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+            return Ok(None)
+        }
+        Err(ureq::Error::ConnectionFailed) => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", address(config))),
+    };
+    let words = answer.body_mut().read_to_string().unwrap_or_default();
+    match (answer.status().as_u16(), serde_json::from_str(&words)) {
+        (200, Ok(reply)) => Ok(Some(reply)),
+        (401, _) => Err("what runs there has another token".into()),
+        _ => Err(format!("something else answers at {}", address(config))),
+    }
+}
+
+fn is_running(config: &RemoteConfig) -> bool {
+    !matches!(ask(config, "app_info"), Ok(None))
+}
+
+/// In the background, as the service where there is one.
+fn start() -> Result<(), String> {
+    if service::start()? {
+        return Ok(());
+    }
+    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    detached(Command::new(program).arg("serve"))
+}
+
+fn detached(command: &mut Command) -> Result<(), String> {
+    command.stdin(Stdio::null()).stdout(Stdio::null());
+    command.stderr(Stdio::null());
+    if let Some(home) = std::env::home_dir() {
+        command.current_dir(home);
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    let name = command.get_program().to_string_lossy().into_owned();
+    command
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("{name}: {e}"))
+}
+
+fn wait_until(running: bool, config: &RemoteConfig) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < STARTS_WITHIN {
+        if is_running(config) == running {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
+fn start_and_wait() -> Result<(), String> {
+    let config = store::ready_remote_config()?;
+    if !is_running(&config) {
+        start()?;
+        if !wait_until(true, &config) {
+            return Err("it doesn't answer; `mandor serve` tells why".into());
+        }
+    }
+    tell(&config);
+    Ok(())
+}
+
+/// Doesn't wait for Mandor: the window tells when it can't be reached.
+fn open() -> Result<(), String> {
+    let config = store::ready_remote_config()?;
+    let running = is_running(&config);
+    if !running {
+        start()?;
+    }
+    if let Some(window) = window() {
+        return become_program(&window);
+    }
+    if !running && !wait_until(true, &config) {
+        return Err("it doesn't answer; `mandor serve` tells why".into());
+    }
+    tell(&config);
+    crate::programs::open_url(full_address(&config))
+}
+
+/// The window's program, beside this one.
+fn window() -> Option<PathBuf> {
+    let own = std::env::current_exe().ok()?;
+    beside(&own)
+}
+
+fn beside(own: &Path) -> Option<PathBuf> {
+    let window = own.with_file_name(WINDOW);
+    window.is_file().then_some(window)
+}
+
+/// In place of this process, so that the desktop finds the window it waits for.
+fn become_program(program: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    let e = std::os::unix::process::CommandExt::exec(&mut Command::new(program));
+    #[cfg(not(unix))]
+    let e = match Command::new(program).spawn() {
+        Ok(_) => return Ok(()),
+        Err(e) => e,
+    };
+    Err(format!("{}: {e}", program.display()))
+}
+
+fn serve(port: Option<u16>, lan: bool) -> Result<(), String> {
+    let mut patch = serde_json::Map::new();
+    if let Some(port) = port {
+        patch.insert("port".into(), json!(port));
+    }
+    if lan {
+        patch.insert("enabled".into(), json!(true));
+        patch.insert("bindLan".into(), json!(true));
+    }
+    store::ready_remote_config()?;
+    if !patch.is_empty() {
+        store::patch_remote_config(Value::Object(patch))?;
+    }
+    let config = store::get_remote_config();
+    crate::backend::run(config.clone(), move || tell(&config))
+}
+
+/// The token only for a person's eyes: a service's words end up in the system's log.
+fn tell(config: &RemoteConfig) {
+    if std::io::stdout().is_terminal() {
+        println!("{}", full_address(config));
+        println!("Keep it to yourself: whoever has it can run anything on this computer.");
+    } else {
+        println!("[mandor] at {}", address(config));
+    }
+}
+
+fn status() -> Result<(), String> {
+    let config = store::ready_remote_config()?;
+    let info = ask(&config, "app_info")?.ok_or("it isn't running")?;
+    let list = ask(&config, "session_list")?.unwrap_or_default();
+    let sessions = list["sessions"].as_array().map_or(&[][..], Vec::as_slice);
+    let live = sessions.iter().filter(|s| s["live"] == true).count();
+    let version = info["version"].as_str().unwrap_or("?");
+    println!(
+        "Mandor {version} is running, with {live} of {} sessions active",
+        sessions.len()
+    );
+    match service::at_boot() {
+        Some(true) => println!("It starts with the computer"),
+        Some(false) => println!("It doesn't start with the computer (mandor service on)"),
+        None => {}
+    }
+    tell(&config);
+    Ok(())
+}
+
+fn stop() -> Result<(), String> {
+    let config = store::ready_remote_config()?;
+    if ask(&config, "app_info")?.is_none() {
+        return Ok(());
+    }
+    // It may be gone before it has answered.
+    let _ = ask(&config, "quit_app");
+    match wait_until(false, &config) {
+        true => Ok(()),
+        false => Err("it is still running".into()),
+    }
+}
+
+fn at_boot(on: bool) -> Result<(), String> {
+    service::set_at_boot(on)?;
+    match on {
+        true => println!("Mandor starts with the computer from now on"),
+        false => println!("Mandor no longer starts with the computer"),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn of(words: &str) -> Result<Asked, String> {
+        let args: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
+        asked(&args)
+    }
+
+    #[test]
+    fn knows_its_commands() {
+        assert_eq!(of(""), Ok(Asked::Open));
+        assert_eq!(of("service on"), Ok(Asked::Service(true)));
+        let plain = Asked::Serve {
+            port: None,
+            lan: false,
+        };
+        assert_eq!(of("serve"), Ok(plain));
+        assert_eq!(of("--headless"), of("serve"));
+        let (port, lan) = (Some(8080), true);
+        assert_eq!(
+            of("serve --lan --port 8080"),
+            Ok(Asked::Serve { port, lan })
+        );
+        for wrong in [
+            "serve --port",
+            "serve --port x",
+            "serve now",
+            "service",
+            "stop it",
+        ] {
+            assert!(of(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_window_is_the_program_beside_this_one() {
+        let dir = std::env::temp_dir().join(format!("mandor-window-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let own = dir.join("mandor");
+        assert_eq!(beside(&own), None);
+        std::fs::write(dir.join(WINDOW), "").unwrap();
+        assert_eq!(beside(&own), Some(dir.join(WINDOW)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn nothing_that_listens_is_no_mandor() {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let config = RemoteConfig {
+            port: free.local_addr().unwrap().port(),
+            ..RemoteConfig::default()
+        };
+        drop(free);
+        assert_eq!(ask(&config, "app_info"), Ok(None));
+    }
+}

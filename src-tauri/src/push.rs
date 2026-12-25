@@ -116,14 +116,12 @@ fn public_key_of(kp: &ES256KeyPair) -> String {
 
 /// The VAPID public key a browser needs for `pushManager.subscribe`. Created on
 /// first use and kept, since rotating it invalidates every subscription.
-#[tauri::command]
 pub fn push_public_key() -> Result<String, String> {
     let _guard = FILE_LOCK.lock().map_err(|e| e.to_string())?;
     let mut file = load();
     Ok(public_key_of(&key_pair(&mut file)?))
 }
 
-#[tauri::command]
 pub fn push_subscribe(subscription: Subscription) -> Result<(), String> {
     let _guard = FILE_LOCK.lock().map_err(|e| e.to_string())?;
     let mut file = load();
@@ -133,7 +131,6 @@ pub fn push_subscribe(subscription: Subscription) -> Result<(), String> {
     save(&file)
 }
 
-#[tauri::command]
 pub fn push_unsubscribe(endpoint: String) -> Result<(), String> {
     let _guard = FILE_LOCK.lock().map_err(|e| e.to_string())?;
     let mut file = load();
@@ -229,7 +226,7 @@ pub async fn push_notify(
         "title": title, "body": body, "sessionId": session_id, "kind": kind.as_str(),
     });
     let bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || send_all(bytes))
+    crate::task::spawn_blocking(move || send_all(bytes))
         .await
         .map_err(|e| e.to_string())?
 }

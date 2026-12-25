@@ -60,9 +60,8 @@ struct Head {
 /// Discover resumable Claude sessions from the shared on-disk store
 /// (`~/.claude/projects/**/*.jsonl`), newest first. Blocking fs work runs off
 /// the main thread.
-#[tauri::command]
 pub async fn list_sessions(profile_id: Option<String>) -> Result<Vec<SessionInfo>, String> {
-    tauri::async_runtime::spawn_blocking(move || scan_sessions(profile_id.as_deref()))
+    crate::task::spawn_blocking(move || scan_sessions(profile_id.as_deref()))
         .await
         .map_err(|e| e.to_string())
 }
@@ -138,12 +137,11 @@ fn mtime_secs(entry: &std::fs::DirEntry) -> u64 {
 
 /// When something was last said in each session (Unix seconds), for the
 /// sidebar's Recent filter. Sessions without a transcript are left out.
-#[tauri::command]
 pub async fn session_mtimes(
     ids: Vec<String>,
     profile_id: Option<String>,
 ) -> Result<HashMap<String, u64>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::task::spawn_blocking(move || {
         let said = last_said(&ids, profile_id.as_deref());
         said.into_iter().map(|(id, ms)| (id, ms / 1000)).collect()
     })
@@ -274,13 +272,12 @@ fn transcript_path(cwd: &str, id: &str, profile_id: Option<&str>) -> Option<Path
 
 /// The PR (if any) claude opened/updated in a specific session — used to refresh
 /// a live session's PR badge without re-scanning every transcript.
-#[tauri::command]
 pub async fn session_pr(
     id: String,
     cwd: String,
     profile_id: Option<String>,
 ) -> Result<Option<PrInfo>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::task::spawn_blocking(move || {
         transcript_path(&cwd, &id, profile_id.as_deref())
             .as_deref()
             .and_then(transcript_head)
@@ -293,16 +290,6 @@ pub async fn session_pr(
 /// The same, wherever the transcript is.
 pub(crate) fn pr_of(id: &str, profile_id: Option<&str>) -> Option<PrInfo> {
     transcript_head(&find_transcript(id, profile_id)?)?.pr
-}
-
-/// The folder a session is actually working in: the last `cwd` its transcript
-/// recorded. The transcript is found by id across every project dir, because a
-/// `-w` session's lives under its worktree's path, not the folder it started in.
-#[tauri::command]
-pub async fn session_cwd(id: String, profile_id: Option<String>) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || last_session_cwd(&id, profile_id.as_deref()))
-        .await
-        .map_err(|e| e.to_string())
 }
 
 /// Blocking body of `session_cwd`.
@@ -381,21 +368,6 @@ fn read_tail(path: &Path, bytes: u64) -> Option<String> {
     let mut tail = Vec::new();
     file.read_to_end(&mut tail).ok()?;
     Some(String::from_utf8_lossy(&tail).into_owned())
-}
-
-/// The end of a session's conversation as plain text, for a session that isn't
-/// running (the read_session tool). At most `max_chars`, cut at a message start.
-#[tauri::command]
-pub async fn session_tail(
-    id: String,
-    profile_id: Option<String>,
-    max_chars: usize,
-) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        transcript_tail(&id, profile_id.as_deref(), max_chars)
-    })
-    .await
-    .map_err(|e| e.to_string())
 }
 
 /// Blocking: reads the transcript from disk.

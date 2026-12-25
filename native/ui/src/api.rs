@@ -296,6 +296,10 @@ impl Api {
         self.inner.access.read().unwrap().clone()
     }
 
+    pub fn token(&self) -> String {
+        self.access().1
+    }
+
     pub fn readonly(&self) -> bool {
         self.inner.readonly
     }
@@ -675,10 +679,8 @@ pub(crate) mod tests {
         let data = std::env::temp_dir().join(format!("mandor-access-{}", std::process::id()));
         let file = data.join("mandor/store/remote.json");
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let write = |enabled: bool| {
-            let remote = json!({ "enabled": enabled, "port": 7777, "token": "own" });
-            std::fs::write(&file, remote.to_string()).unwrap();
-        };
+        let remote = json!({ "port": 7777, "token": "own" });
+        std::fs::write(&file, remote.to_string()).unwrap();
         let with = |set: &[(&str, &str)]| {
             let set: Vec<_> = set
                 .iter()
@@ -691,7 +693,6 @@ pub(crate) mod tests {
             })
         };
         let is = |url: &str, token: &str| Some((url.to_owned(), token.to_owned()));
-        write(true);
         if !cfg!(target_os = "macos") {
             assert_eq!(with(&[]).ok(), is("http://127.0.0.1:7777", "own"));
         }
@@ -702,8 +703,15 @@ pub(crate) mod tests {
         assert_eq!(with(&[token]).ok(), is("http://127.0.0.1:7420", "t"));
         let named = ("MANDOR_TOKEN_FILE", file.to_str().unwrap());
         assert_eq!(with(&[named]).ok(), is("http://127.0.0.1:7420", "own"));
-        write(false);
-        assert!(with(&[]).is_err());
+        std::fs::remove_file(&file).unwrap();
+        if !cfg!(target_os = "macos") {
+            let first = with(&[]).ok();
+            assert_eq!(
+                first,
+                is("http://127.0.0.1:7420", ""),
+                "before its first start"
+            );
+        }
         std::fs::remove_dir_all(&data).unwrap();
     }
 
@@ -771,9 +779,9 @@ pub fn access(var: impl Fn(&str) -> Option<String>) -> Result<(String, String)> 
         // This computer's token is no business of another address.
         return Err(anyhow!("set MANDOR_TOKEN or MANDOR_TOKEN_FILE too"));
     }
+    // Mandor makes the file when it first starts.
     let remote = own_remote_file(var).and_then(|path| read(&path).ok());
-    let remote = remote.filter(|r| r["enabled"] == true);
-    let remote = remote.context("Turn on Remote access in Mandor, then start this again")?;
+    let remote = remote.unwrap_or_default();
     let port = remote["port"].as_u64().unwrap_or(7420);
     Ok((format!("http://127.0.0.1:{port}"), word(&remote)))
 }

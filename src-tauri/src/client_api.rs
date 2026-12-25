@@ -11,9 +11,9 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::app::App;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager, State};
 
 use crate::chat::ChatState;
 use crate::pty::PtyState;
@@ -29,16 +29,15 @@ const SWEEP_EVERY: Duration = Duration::from_secs(60);
 // (a phone asleep, a closed window) stops protecting its sessions after this.
 const VIEWING_TTL: Duration = Duration::from_secs(180);
 
-#[tauri::command]
-pub async fn session_list(app: AppHandle, profile_id: Option<String>) -> Result<Value, String> {
+pub async fn session_list(app: App, profile_id: Option<String>) -> Result<Value, String> {
     blocking(move || Ok(list(&app, profile_id.as_deref()))).await
 }
 
 /// Groups and sessions in sidebar order. A session is its saved record plus
 /// its display name and live state.
-fn list(app: &AppHandle, profile: Option<&str>) -> Value {
+fn list(app: &App, profile: Option<&str>) -> Value {
     let snap = snapshot_now(app, profile);
-    let store = crate::store::read(&app.state(), profile.unwrap_or(""));
+    let store = crate::store::read(app.state(), profile.unwrap_or(""));
     let idle: HashMap<&str, Duration> = snap
         .entries
         .iter()
@@ -131,9 +130,8 @@ pub struct NewSession {
 
 /// Starts a fresh session and saves it; returns its saved record. Group,
 /// worktree, model and remote control default as the window's New dialog does.
-#[tauri::command]
 pub async fn session_create(
-    app: AppHandle,
+    app: App,
     profile_id: Option<String>,
     options: NewSession,
 ) -> Result<SessionRecord, String> {
@@ -144,7 +142,7 @@ fn non_empty(s: Option<String>) -> Option<String> {
     s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-fn create(app: &AppHandle, profile: Option<&str>, o: NewSession) -> Result<SessionRecord, String> {
+fn create(app: &App, profile: Option<&str>, o: NewSession) -> Result<SessionRecord, String> {
     let cwd = o.cwd.trim().to_string();
     if cwd.is_empty() {
         return Err("cwd is required".into());
@@ -241,9 +239,8 @@ fn is_session_id(s: &str) -> bool {
 
 /// Starts a suspended, stopped or exited session again with its history. Does
 /// nothing when it is already running.
-#[tauri::command]
 pub async fn session_resume(
-    app: AppHandle,
+    app: App,
     profile_id: Option<String>,
     id: String,
 ) -> Result<(), String> {
@@ -267,9 +264,8 @@ pub async fn session_resume(
 /// Starts a session again with its history, stopping it first if it runs, so
 /// a changed YOLO or view takes effect. With `kind`, it switches to that view;
 /// a session that isn't running then only saves it, to start in it later.
-#[tauri::command]
 pub async fn session_restart(
-    app: AppHandle,
+    app: App,
     profile_id: Option<String>,
     id: String,
     kind: Option<String>,
@@ -313,9 +309,8 @@ pub async fn session_restart(
 
 /// Stops a running session, keeping it in the list to resume later. Does
 /// nothing when it isn't running.
-#[tauri::command]
 pub async fn session_suspend(
-    app: AppHandle,
+    app: App,
     profile_id: Option<String>,
     id: String,
 ) -> Result<(), String> {
@@ -339,12 +334,7 @@ pub async fn session_suspend(
 
 /// Stops the session if it runs and removes it from the list. Its transcript
 /// stays on disk, so Resume can still open it.
-#[tauri::command]
-pub async fn session_close(
-    app: AppHandle,
-    profile_id: Option<String>,
-    id: String,
-) -> Result<(), String> {
+pub async fn session_close(app: App, profile_id: Option<String>, id: String) -> Result<(), String> {
     close_now(&app, profile_id, vec![id]).await
 }
 
@@ -401,21 +391,15 @@ impl Viewing {
 
 /// The sessions a client shows now (all of them, replacing its last report).
 /// Report again at least once a minute while they stay shown.
-#[tauri::command]
-pub fn set_viewing(
-    state: State<Viewing>,
-    client_id: String,
-    ids: Vec<String>,
-    focused: Option<bool>,
-) {
+pub fn set_viewing(state: &Viewing, client_id: String, ids: Vec<String>, focused: Option<bool>) {
     state.set(client_id, ids, focused == Some(true), Instant::now());
 }
 
 /// "Resume sessions on start" for a Mandor with no window (--headless), where
 /// no page runs to do it: starts each saved session that isn't running or
 /// suspended, in sidebar order and spaced out, like the window does.
-pub async fn resume_on_start(app: AppHandle) {
-    let store = crate::store::read(&app.state(), "");
+pub async fn resume_on_start(app: App) {
+    let store = crate::store::read(app.state(), "");
     if store["settings"]["resumeOnStart"] != true {
         return;
     }
@@ -444,8 +428,8 @@ fn to_resume(records: Vec<SessionRecord>, running: impl Fn(&str) -> bool) -> Vec
 /// Suspends sessions idle longer than their profile's auto-suspend setting,
 /// skipping any a client shows, one the user exempted, and one that is
 /// working or waiting on a prompt.
-pub fn spawn_idle_sweep(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
+pub fn spawn_idle_sweep(app: App) {
+    crate::task::spawn(async move {
         let mut tick = tokio::time::interval(SWEEP_EVERY);
         tick.tick().await;
         loop {
@@ -455,7 +439,7 @@ pub fn spawn_idle_sweep(app: AppHandle) {
     });
 }
 
-async fn sweep(app: &AppHandle) {
+async fn sweep(app: &App) {
     let mut profiles = app.state::<PtyState>().live_profiles();
     profiles.extend(app.state::<ChatState>().live_profiles());
     profiles.sort();
@@ -479,7 +463,7 @@ fn has_background_tasks(e: &crate::mcp::Entry) -> bool {
     live.is_some_and(|rt| rt.lock().is_ok_and(|rt| rt.background_tasks() > 0))
 }
 
-fn idle_due(app: &AppHandle, profile: Option<&str>) -> Vec<String> {
+fn idle_due(app: &App, profile: Option<&str>) -> Vec<String> {
     let snap = snapshot_now(app, profile);
     let Some(limit) = snap.settings.suspend_idle else {
         return Vec::new();

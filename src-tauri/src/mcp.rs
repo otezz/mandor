@@ -14,6 +14,7 @@ use std::net::SocketAddr;
 use std::sync::OnceLock;
 use std::time::Instant;
 
+use crate::app::App;
 use axum::{
     body::Bytes,
     extract::State,
@@ -24,7 +25,6 @@ use axum::{
 };
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager};
 
 use crate::chat::ChatState;
 use crate::pty::PtyState;
@@ -80,8 +80,8 @@ pub fn mcp_config() -> Option<String> {
     )
 }
 
-pub fn spawn(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
+pub fn spawn(app: App) {
+    crate::task::spawn(async move {
         let listener =
             match tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await {
                 Ok(l) => l,
@@ -107,7 +107,7 @@ async fn no_stream() -> StatusCode {
     StatusCode::METHOD_NOT_ALLOWED
 }
 
-async fn handle(State(app): State<AppHandle>, headers: HeaderMap, body: Bytes) -> Response {
+async fn handle(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Response {
     // Browsers always send Origin on these requests; claude doesn't. Refusing it
     // keeps web pages (DNS rebinding included) away from the endpoint.
     if headers.contains_key("origin") {
@@ -156,12 +156,10 @@ async fn handle(State(app): State<AppHandle>, headers: HeaderMap, body: Bytes) -
                 }
                 Ok(_) if READ_TOOLS.contains(&name) => {
                     let (app, caller, name) = (app.clone(), caller.clone(), name.to_string());
-                    tauri::async_runtime::spawn_blocking(move || {
-                        call_local(&app, &caller, &name, &args)
-                    })
-                    .await
-                    .map_err(|e| e.to_string())
-                    .and_then(|r| r)
+                    crate::task::spawn_blocking(move || call_local(&app, &caller, &name, &args))
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r)
                 }
                 Ok(_) if crate::session_tools::TOOLS.contains(&name) => {
                     crate::session_tools::call(&app, &caller, name, args).await
@@ -371,8 +369,8 @@ fn display_name(name: Option<String>, cwd: Option<&str>) -> String {
 }
 
 /// Blocking: may load the store from disk.
-pub(crate) fn gather(app: &AppHandle, profile: Option<&str>) -> (Vec<GroupRecord>, Vec<Entry>) {
-    let store = crate::store::read(&app.state::<StoreState>(), profile.unwrap_or(""));
+pub(crate) fn gather(app: &App, profile: Option<&str>) -> (Vec<GroupRecord>, Vec<Entry>) {
+    let store = crate::store::read(app.state::<StoreState>(), profile.unwrap_or(""));
     let view = StoreView::from_value(store);
     let (pty, chat) = (app.state::<PtyState>(), app.state::<ChatState>());
     let now = Instant::now();
@@ -418,7 +416,7 @@ pub(crate) fn gather(app: &AppHandle, profile: Option<&str>) -> (Vec<GroupRecord
 }
 
 pub(crate) fn call_local(
-    app: &AppHandle,
+    app: &App,
     caller: &Caller,
     tool: &str,
     args: &Value,

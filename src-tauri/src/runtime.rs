@@ -13,8 +13,8 @@ use std::num::NonZeroU16;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::app::App;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -52,7 +52,7 @@ pub trait SessionRuntime: Send {
 pub type RuntimeHandle = Arc<Mutex<dyn SessionRuntime>>;
 
 /// The runtime of a live session of either kind.
-pub fn lookup(app: &AppHandle, id: &str) -> Option<RuntimeHandle> {
+pub fn lookup(app: &App, id: &str) -> Option<RuntimeHandle> {
     app.state::<crate::pty::PtyState>()
         .runtime(id)
         .or_else(|| app.state::<crate::chat::ChatState>().runtime(id))
@@ -289,8 +289,7 @@ impl SessionRuntime for PtyRuntime {
     }
 }
 
-#[tauri::command]
-pub fn ack_attention(app: AppHandle, id: String) {
+pub fn ack_attention(app: App, id: String) {
     if let Some(rt) = lookup(&app, &id) {
         if let Ok(mut rt) = rt.lock() {
             rt.ack_attention(Instant::now());
@@ -321,7 +320,7 @@ struct SessionStatus {
     background_tasks: usize,
 }
 
-pub fn spawn_status_ticker(app: AppHandle) {
+pub fn spawn_status_ticker(app: App) {
     std::thread::spawn(move || loop {
         std::thread::sleep(STATUS_TICK);
         publish(&app);
@@ -330,7 +329,7 @@ pub fn spawn_status_ticker(app: AppHandle) {
 
 /// Emit `session-status` for each live session whose status changed since the
 /// last call (or that is new).
-pub fn publish(app: &AppHandle) {
+pub fn publish(app: &App) {
     let now = Instant::now();
     let mut runtimes = app.state::<crate::pty::PtyState>().runtimes();
     runtimes.extend(app.state::<crate::chat::ChatState>().runtimes());
@@ -351,7 +350,7 @@ pub fn publish(app: &AppHandle) {
     // One may have opened a pull request.
     crate::pull_requests::check_soon(app, ended);
     for (id, (status, waiting, background_tasks)) in changes {
-        let _ = app.emit(
+        app.emit(
             "session-status",
             SessionStatus {
                 id,

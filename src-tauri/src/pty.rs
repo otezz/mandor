@@ -5,10 +5,10 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::app::App;
 use base64::Engine as _;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::runtime::{PtyRuntime, RuntimeHandle, SessionRuntime};
 
@@ -162,7 +162,6 @@ fn default_config_dir() -> Option<PathBuf> {
 /// independent and never writes back to `~/.claude`. Credentials are copied only
 /// when `copy_login`; otherwise the profile starts logged-out and the user runs
 /// `/login` with a different account. Idempotent (won't overwrite existing files).
-#[tauri::command]
 pub async fn create_profile(id: String, copy_login: bool) -> Result<(), String> {
     crate::session_tools::blocking(move || create_profile_now(&id, copy_login)).await
 }
@@ -199,7 +198,6 @@ fn create_profile_now(id: &str, copy_login: bool) -> Result<(), String> {
 
 /// Delete a profile's config dir and everything in it (symlink-safe, so it never
 /// follows a link out to the real config).
-#[tauri::command]
 pub fn delete_profile(id: String) -> Result<(), String> {
     if let Some(dir) = profile_dir(&id) {
         if dir.exists() {
@@ -448,7 +446,7 @@ impl PtyState {
             .map(|(id, s)| (id.clone(), s.profile_id.clone()))
     }
 
-    /// Kill every child on app exit (wired from `RunEvent::ExitRequested`).
+    /// Kill every child on app exit (`restart::quit`).
     pub fn kill_all(&self) {
         if let Ok(mut map) = self.sessions.lock() {
             for (_, mut session) in map.drain() {
@@ -524,8 +522,8 @@ pub(crate) fn slugify(name: &str) -> String {
 
 /// Tells every client a session's process is up, so one that didn't start it
 /// (the desktop, when a phone did) can show it as live.
-pub(crate) fn emit_started(app: &AppHandle, id: &str) {
-    let _ = app.emit("session-started", SessionStarted { id: id.to_string() });
+pub(crate) fn emit_started(app: &App, id: &str) {
+    app.emit("session-started", SessionStarted { id: id.to_string() });
 }
 
 /// Spawn interactive `claude` in a PTY under `cwd` and start streaming its output.
@@ -549,10 +547,9 @@ pub(crate) fn emit_started(app: &AppHandle, id: &str) {
 ///   fails; a resumed session re-enables it in-session via `/remote-control`.
 /// - `prompt`: first message for a fresh session (claude's positional prompt),
 ///   used when another session creates this one through the session tools.
-#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn open_pty(
-    app: AppHandle,
+    app: App,
     id: String,
     cwd: String,
     cols: u16,
@@ -596,9 +593,9 @@ pub async fn open_pty(
 /// starts claude.
 #[allow(clippy::too_many_arguments)]
 pub fn open_pty_now(
-    state: State<PtyState>,
-    chat_state: State<crate::chat::ChatState>,
-    app: AppHandle,
+    state: &PtyState,
+    chat_state: &crate::chat::ChatState,
+    app: App,
     id: String,
     cwd: String,
     cols: u16,
@@ -643,6 +640,9 @@ pub fn open_pty_now(
     cmd.cwd(&cwd);
     // Inherited env carries our merged PATH; TERM isn't inherited on a GUI launch.
     cmd.env("TERM", "xterm-256color");
+    for (name, value) in crate::service::desktop_env() {
+        cmd.env(name, value);
+    }
     // A Finder/Dock launch has no locale either, and without one macOS text tools
     // (pbcopy — which claude uses to copy) read UTF-8 as Mac Roman: "é" → "√©".
     // Like Terminal.app, supply a UTF-8 charset unless the user set a locale.
@@ -787,7 +787,7 @@ pub fn open_pty_now(
             let asked = batch_runtime
                 .lock()
                 .is_ok_and(|mut rt| rt.feed(&pending, now));
-            let _ = batch_app.emit(
+            batch_app.emit(
                 "pty-output",
                 PtyOutput {
                     id: batch_id.clone(),
@@ -819,7 +819,7 @@ pub fn open_pty_now(
         if let Ok(mut exited) = batch_exited.lock() {
             exited.insert(batch_id.clone());
         }
-        let _ = batch_app.emit("pty-exit", PtyExit { id: batch_id });
+        batch_app.emit("pty-exit", PtyExit { id: batch_id });
     });
 
     if let Ok(mut exited) = state.exited.lock() {
@@ -850,8 +850,7 @@ pub fn open_pty_now(
     Ok(())
 }
 
-#[tauri::command]
-pub fn write_pty(state: State<PtyState>, id: String, data: String) -> Result<(), String> {
+pub fn write_pty(state: &PtyState, id: String, data: String) -> Result<(), String> {
     let mut map = state.sessions.lock().map_err(|e| e.to_string())?;
     let session = map.get_mut(&id).ok_or("no such session")?;
     if let Ok(mut t) = session.last_active.lock() {
@@ -864,9 +863,8 @@ pub fn write_pty(state: State<PtyState>, id: String, data: String) -> Result<(),
     session.writer.flush().map_err(|e| e.to_string())
 }
 
-#[tauri::command]
 pub fn resize_pty(
-    state: State<PtyState>,
+    state: &PtyState,
     id: String,
     cols: u16,
     rows: u16,
@@ -889,8 +887,7 @@ pub fn resize_pty(
 /// Explicit "Take over display": pin this client as the session's sole size
 /// driver regardless of the min-of-all computation, until it disconnects (see
 /// client_disconnected) or another client takes over instead.
-#[tauri::command]
-pub fn claim_control(state: State<PtyState>, id: String, client_id: String) -> Result<(), String> {
+pub fn claim_control(state: &PtyState, id: String, client_id: String) -> Result<(), String> {
     let mut map = state.sessions.lock().map_err(|e| e.to_string())?;
     if let Some(session) = map.get_mut(&id) {
         session.pinned = Some(client_id);
@@ -902,7 +899,7 @@ pub fn claim_control(state: State<PtyState>, id: String, client_id: String) -> R
 /// A client disconnected (its websocket closed — see webserver.rs's bridge()).
 /// Drop its claimed size from every session and release any pin it held,
 /// reverting those sessions to auto min-of-all sizing among whoever's left.
-pub fn client_disconnected(state: State<PtyState>, client_id: &str) {
+pub fn client_disconnected(state: &PtyState, client_id: &str) {
     let Ok(mut map) = state.sessions.lock() else {
         return;
     };
@@ -918,8 +915,7 @@ pub fn client_disconnected(state: State<PtyState>, client_id: &str) {
     }
 }
 
-#[tauri::command]
-pub fn close_pty(state: State<PtyState>, id: String) -> Result<(), String> {
+pub fn close_pty(state: &PtyState, id: String) -> Result<(), String> {
     // Only signal: killing closes the PTY, the reader hits EOF, and the batcher
     // thread removes the entry and reaps the child.
     let mut map = state.sessions.lock().map_err(|e| e.to_string())?;
@@ -930,16 +926,14 @@ pub fn close_pty(state: State<PtyState>, id: String) -> Result<(), String> {
 }
 
 /// Set (or clear, with None/empty) the `claude` executable path.
-#[tauri::command]
-pub fn set_claude_path(state: State<PtyState>, path: Option<String>) {
+pub fn set_claude_path(state: &PtyState, path: Option<String>) {
     if let Ok(mut bin) = state.claude_bin.lock() {
         *bin = path.filter(|s| !s.trim().is_empty());
     }
 }
 
 /// Live PTYs (id + cwd), for reconnect-on-reload.
-#[tauri::command]
-pub fn running_ptys(state: State<PtyState>) -> Vec<RunningPty> {
+pub fn running_ptys(state: &PtyState) -> Vec<RunningPty> {
     let now = Instant::now();
     state
         .sessions

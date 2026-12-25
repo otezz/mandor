@@ -20,10 +20,10 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::app::App;
 use serde::{Deserialize, Serialize};
 use serde_json::value::{to_raw_value, RawValue};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::pty::{LiveSession, PtyState};
 use crate::runtime::{RuntimeHandle, SessionRuntime, Status};
@@ -607,13 +607,13 @@ fn write_to(stdin: &Mutex<ChildStdin>, msg: &Value) -> Result<(), String> {
 
 /// Record an event Mandor itself produced (a sent message, an answered prompt)
 /// in the log and broadcast it, so every client renders it the same way.
-fn publish_local(app: &AppHandle, id: &str, shared: &Arc<Mutex<Shared>>, mut ev: Value) {
+fn publish_local(app: &App, id: &str, shared: &Arc<Mutex<Shared>>, mut ev: Value) {
     if let Ok(mut sh) = shared.lock() {
         push_log(&mut sh, &mut ev);
         sh.last_active = Some(Instant::now());
         settle_batch(&mut sh, false);
     }
-    let _ = app.emit(
+    app.emit(
         "chat-event",
         ChatEvents {
             id: id.to_string(),
@@ -1051,8 +1051,8 @@ fn mcp_retry_reply(sh: &mut Shared, ev: &Value) -> bool {
 }
 
 /// The mode saved with a session, if any.
-fn saved_mode(app: &AppHandle, profile: Option<&str>, id: &str) -> Option<String> {
-    let store = crate::store::read(&app.state(), profile.unwrap_or(""));
+fn saved_mode(app: &App, profile: Option<&str>, id: &str) -> Option<String> {
+    let store = crate::store::read(app.state(), profile.unwrap_or(""));
     store
         .get("sessions")?
         .as_array()?
@@ -1066,7 +1066,7 @@ fn saved_mode(app: &AppHandle, profile: Option<&str>, id: &str) -> Option<String
 /// Saves a session's mode with its record when it changed. "default" is saved
 /// too: without it a resumed session takes the user's defaultMode instead.
 /// A session without a record (incognito) keeps none.
-fn remember_mode(app: &AppHandle, profile: Option<&str>, id: &str, mode: &str) {
+fn remember_mode(app: &App, profile: Option<&str>, id: &str, mode: &str) {
     let _ = crate::store::update(app, profile.unwrap_or(""), |view| {
         let record = view
             .sessions
@@ -1121,10 +1121,9 @@ fn observe(sh: &mut Shared, ev: &Value) -> bool {
     true
 }
 
-#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn open_chat(
-    app: AppHandle,
+    app: App,
     id: String,
     cwd: String,
     resume: Option<String>,
@@ -1159,9 +1158,9 @@ pub async fn open_chat(
 /// Blocking body of `open_chat`: scans transcripts and starts claude.
 #[allow(clippy::too_many_arguments)]
 pub fn open_chat_now(
-    state: State<ChatState>,
-    pty_state: State<PtyState>,
-    app: AppHandle,
+    state: &ChatState,
+    pty_state: &PtyState,
+    app: App,
     id: String,
     cwd: String,
     resume: Option<String>,
@@ -1225,6 +1224,7 @@ pub fn open_chat_now(
     for var in PARENT_SESSION_ENV {
         cmd.env_remove(var);
     }
+    cmd.envs(crate::service::desktop_env());
     if mcp_config.is_some() {
         cmd.env(crate::mcp::KEY_ENV, &mcp_key);
     }
@@ -1336,7 +1336,7 @@ pub fn open_chat_now(
                     done = turn_done(&mut sh, result).filter(|_| question.is_none());
                 }
             }
-            let _ = batch_app.emit(
+            batch_app.emit(
                 "chat-event",
                 ChatEvents {
                     id: batch_id.clone(),
@@ -1375,7 +1375,7 @@ pub fn open_chat_now(
         if let Ok(mut exited) = batch_exited.lock() {
             exited.insert(batch_id.clone());
         }
-        let _ = batch_app.emit("chat-exit", ChatExit { id: batch_id });
+        batch_app.emit("chat-exit", ChatExit { id: batch_id });
     });
 
     write_to(
@@ -1499,15 +1499,14 @@ fn user_content(context: &[String], text: &str, images: &[ChatImage]) -> Result<
     Ok(Value::Array(blocks))
 }
 
-#[tauri::command]
 pub async fn chat_send(
-    app: AppHandle,
+    app: App,
     id: String,
     text: String,
     images: Option<Vec<ChatImage>>,
 ) -> Result<(), String> {
     crate::session_tools::blocking(move || {
-        chat_send_now(&app.state(), &app, id, text, images.unwrap_or_default())
+        chat_send_now(app.state(), &app, id, text, images.unwrap_or_default())
     })
     .await
 }
@@ -1515,7 +1514,7 @@ pub async fn chat_send(
 /// Blocking body of `chat_send`: the write waits while claude's input pipe is full.
 pub fn chat_send_now(
     state: &ChatState,
-    app: &AppHandle,
+    app: &App,
     id: String,
     text: String,
     images: Vec<ChatImage>,
@@ -1562,7 +1561,7 @@ pub fn chat_send_now(
     drop(stdin);
     settle_pending(state, &id, bash, written.is_ok());
     written?;
-    let _ = app.emit(
+    app.emit(
         "chat-event",
         ChatEvents {
             id,
@@ -1574,9 +1573,8 @@ pub fn chat_send_now(
 
 /// The full images of a message still in claude's queue, for Edit to put
 /// back in the composer before it withdraws the message.
-#[tauri::command]
 pub fn chat_queued_images(
-    state: State<ChatState>,
+    state: &ChatState,
     id: String,
     uuid: String,
 ) -> Result<Vec<ChatImage>, String> {
@@ -1773,10 +1771,9 @@ fn load_pending(path: Option<&Path>) -> Vec<BashRun> {
 
 /// Run a `!` command in the session's folder, show its output in the chat, then
 /// hand it to claude, which answers it like a message.
-#[tauri::command]
 pub async fn chat_bash(
-    state: State<'_, ChatState>,
-    app: AppHandle,
+    state: &ChatState,
+    app: App,
     id: String,
     command: String,
 ) -> Result<(), String> {
@@ -1792,14 +1789,13 @@ pub async fn chat_bash(
     let [started, _] = bash_events(&run);
     publish_local(&app, &id, &shared, started);
     let cmd = run.command.clone();
-    let out =
-        tauri::async_runtime::spawn_blocking(move || run_bash(&place.folder(), &cmd, BASH_TIMEOUT))
-            .await
-            .map_err(|e| e.to_string())?
-            .unwrap_or_else(|e| BashOutput {
-                stderr: e,
-                ..Default::default()
-            });
+    let out = crate::task::spawn_blocking(move || run_bash(&place.folder(), &cmd, BASH_TIMEOUT))
+        .await
+        .map_err(|e| e.to_string())?
+        .unwrap_or_else(|e| BashOutput {
+            stderr: e,
+            ..Default::default()
+        });
     run.output = out;
     let [_, finished] = bash_events(&run);
     publish_local(&app, &id, &shared, finished);
@@ -1833,9 +1829,8 @@ pub async fn chat_bash(
 /// Send a control request (interrupt, set_permission_mode, set_model,
 /// remote_control, ...). Its `control_response` arrives as a chat event
 /// carrying the returned request id.
-#[tauri::command]
-pub async fn chat_control(app: AppHandle, id: String, request: Value) -> Result<String, String> {
-    crate::session_tools::blocking(move || chat_control_now(&app.state(), &id, request)).await
+pub async fn chat_control(app: App, id: String, request: Value) -> Result<String, String> {
+    crate::session_tools::blocking(move || chat_control_now(app.state(), &id, request)).await
 }
 
 /// Blocking body of `chat_control`.
@@ -1874,15 +1869,14 @@ pub fn chat_control_now(state: &ChatState, id: &str, request: Value) -> Result<S
 
 /// Answer a `can_use_tool` request with `{behavior: "allow", updatedInput, ...}`
 /// or `{behavior: "deny", message}`.
-#[tauri::command]
 pub async fn chat_permission(
-    app: AppHandle,
+    app: App,
     id: String,
     request_id: String,
     response: Value,
 ) -> Result<(), String> {
     crate::session_tools::blocking(move || {
-        chat_permission_now(&app.state(), &app, id, request_id, response)
+        chat_permission_now(app.state(), &app, id, request_id, response)
     })
     .await
 }
@@ -1890,7 +1884,7 @@ pub async fn chat_permission(
 /// Blocking body of `chat_permission`.
 pub fn chat_permission_now(
     state: &ChatState,
-    app: &AppHandle,
+    app: &App,
     id: String,
     request_id: String,
     response: Value,
@@ -1911,8 +1905,7 @@ pub fn chat_permission_now(
     Ok(())
 }
 
-#[tauri::command]
-pub fn close_chat(state: State<ChatState>, id: String) -> Result<(), String> {
+pub fn close_chat(state: &ChatState, id: String) -> Result<(), String> {
     // Only signal: the reader sees EOF and the batcher removes and reaps it.
     let mut map = state.sessions.lock().map_err(|e| e.to_string())?;
     if let Some(session) = map.get_mut(&id) {
@@ -1921,8 +1914,7 @@ pub fn close_chat(state: State<ChatState>, id: String) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn running_chats(state: State<ChatState>) -> Vec<RunningChat> {
+pub fn running_chats(state: &ChatState) -> Vec<RunningChat> {
     let Ok(map) = state.sessions.lock() else {
         return Vec::new();
     };
@@ -1952,9 +1944,8 @@ pub fn running_chats(state: State<ChatState>) -> Vec<RunningChat> {
 }
 
 /// Everything a client needs to rebuild a running chat's live part.
-#[tauri::command]
-pub async fn chat_snapshot(app: AppHandle, id: String) -> Result<ChatSnapshot, String> {
-    crate::session_tools::blocking(move || chat_snapshot_now(&app.state(), &id)).await
+pub async fn chat_snapshot(app: App, id: String) -> Result<ChatSnapshot, String> {
+    crate::session_tools::blocking(move || chat_snapshot_now(app.state(), &id)).await
 }
 
 /// Blocking body of `chat_snapshot`.
@@ -1983,14 +1974,13 @@ pub struct ChatLocation {
 
 /// Where a chat session's claude works and the git branch checked out there.
 /// `cwd` is the session's folder, used until (or unless) it is running.
-#[tauri::command]
 pub async fn chat_location(
-    state: State<'_, ChatState>,
+    state: &ChatState,
     id: String,
     cwd: String,
 ) -> Result<ChatLocation, String> {
-    let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let state = state.clone();
+    crate::task::spawn_blocking(move || {
         let cwd = state.folder(&id).unwrap_or(cwd);
         let branch = git_branch(Path::new(&cwd));
         ChatLocation { cwd, branch }
@@ -2024,9 +2014,8 @@ fn git_branch(dir: &Path) -> Option<String> {
 
 /// Earlier conversation from the transcript. For a running session only the
 /// part written before it started (the rest is in its snapshot); otherwise all.
-#[tauri::command]
 pub async fn chat_history(
-    state: State<'_, ChatState>,
+    state: &ChatState,
     id: String,
     profile_id: Option<String>,
 ) -> Result<Vec<Value>, String> {
@@ -2036,7 +2025,7 @@ pub async fn chat_history(
         .map_err(|e| e.to_string())?
         .get(&id)
         .map(|s| s.history_offset);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::task::spawn_blocking(move || {
         crate::sessions::find_transcript(&id, profile_id.as_deref())
             .map(|path| read_history(&path, until))
             .unwrap_or_default()
@@ -2063,14 +2052,13 @@ enum ImageOf<'a> {
 /// An image from the session's own transcript, by the tool call that returned
 /// it or by the path a Read was given. Never read from disk: a path written in
 /// a reply only reaches an image the session was already shown.
-#[tauri::command]
 pub async fn chat_image(
     id: String,
     tool_use_id: Option<String>,
     path: Option<String>,
     profile_id: Option<String>,
 ) -> Result<Option<TranscriptImage>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::task::spawn_blocking(move || {
         let want = match (&tool_use_id, &path) {
             (Some(t), _) => ImageOf::ToolUse(t),
             (None, Some(p)) => ImageOf::ReadOf(p),
@@ -2226,9 +2214,8 @@ fn waiting_permissions(log: &[Value]) -> Vec<String> {
     waiting
 }
 
-#[tauri::command]
 pub async fn chat_status(
-    state: State<'_, ChatState>,
+    state: &ChatState,
     id: String,
     profile_id: Option<String>,
 ) -> Result<ChatStatus, String> {
@@ -2243,7 +2230,7 @@ pub async fn chat_status(
         Ok((status, s.history_offset))
     })?;
     if status.last_reply.is_none() {
-        status.last_reply = tauri::async_runtime::spawn_blocking(move || {
+        status.last_reply = crate::task::spawn_blocking(move || {
             crate::sessions::find_transcript(&id, profile_id.as_deref())
                 .and_then(|path| transcript_last_reply(&path, until))
         })

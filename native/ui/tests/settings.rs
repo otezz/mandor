@@ -191,30 +191,24 @@ fn the_window_stays_in_the_tray_when_asked_to() {
 }
 
 #[test]
-fn a_mandor_elsewhere_is_not_started_from_here() {
-    let mut app = demo::settings(Section::General);
-    assert!(window(app, (1240.0, 1400.0)).find("old-window").is_some());
-    app = demo::settings(Section::General);
-    app.own_mandor = false;
-    assert!(window(app, (1240.0, 1400.0)).find("old-window").is_none());
-}
-
-#[test]
-fn remote_access_is_changed_here_but_not_turned_off_by_accident() {
+fn remote_access_is_changed_here() {
     let mut rt = at(Section::Remote);
-    for key in ["set-lan", "copy-address", "remove-token", "remote-port"] {
+    for key in ["set-lan", "copy-address", "remote-port", "remote-token"] {
         assert!(rt.find(key).is_some(), "{key}");
     }
-    click(&mut rt, "set-remote");
-    let asked =
-        |rt: &Runtime<App>| matches!(rt.state.dialog, Some(Dialog::Confirm(Confirm::NoRemote)));
-    assert!(asked(&rt));
-    click(&mut rt, "dialog-cancel");
+    assert!(rt.find("copy-token").is_none(), "it isn't known here");
     write(&mut rt, "remote-port", "x");
     click(&mut rt, "save-remote");
     let page = rt.state.settings.as_ref().unwrap();
     assert!(page.trouble.contains("port"));
-    assert!(page.remote.as_ref().unwrap().enabled);
+}
+
+#[test]
+fn a_mandor_that_cannot_start_by_itself_offers_nothing() {
+    assert!(at(Section::General).find("set-on-boot").is_some());
+    let mut app = demo::settings(Section::General);
+    app.settings.as_mut().unwrap().on_boot = None;
+    assert!(window(app, (1240.0, 1400.0)).find("set-on-boot").is_none());
 }
 
 #[test]
@@ -222,7 +216,7 @@ fn an_older_mandor_keeps_remote_access_to_itself() {
     let mut app = demo::settings(Section::Remote);
     app.settings.as_mut().unwrap().take_remote(None);
     let rt = window(app, (1240.0, 900.0));
-    assert!(rt.find("set-remote").is_none());
+    assert!(rt.find("set-lan").is_none());
 }
 
 #[test]
@@ -298,11 +292,9 @@ fn a_desktop_has_its_sections_and_rows() {
     assert_eq!(keys(&rt, "section-"), labels);
     let rows = [
         "Resume sessions after a restart",
-        "Start Mandor hidden",
         "Keep in the tray",
         "Start at login",
-        "Start Mandor at login",
-        "The old window",
+        "Start Mandor with the computer",
         "Copy on select",
         "Editor",
         "Terminal",
@@ -316,7 +308,7 @@ fn a_phone_goes_into_a_section_and_back() {
     assert!(rt.find("set-copy-on-select").is_some());
     click(&mut rt, "section-General");
     assert!(rt.find("set-resumeOnStart").is_some() && rt.find("claude-path").is_some());
-    for key in ["set-startHidden", "set-copy-on-select", "editor-command"] {
+    for key in ["set-copy-on-select", "editor-command"] {
         assert!(rt.find(key).is_none(), "{key}");
     }
     click(&mut rt, "close-settings");
@@ -346,11 +338,11 @@ fn without_a_connection_a_phone_shows_only_what_is_its_own() {
     }
     assert!(rt.find("settings-away").is_some() && rt.find("section-General").is_none());
     let mut rt = phone(Section::Remote);
-    assert!(rt.find("set-remote").is_some());
+    assert!(rt.find("set-lan").is_some());
     rt.state.trouble = Some("It is off.".into());
     rt.invalidate();
     rt.frame(0.02);
-    assert!(rt.find("settings-away").is_some() && rt.find("set-remote").is_none());
+    assert!(rt.find("settings-away").is_some() && rt.find("set-lan").is_none());
 }
 
 #[test]
@@ -358,9 +350,6 @@ fn a_phone_asks_before_it_can_cut_itself_off() {
     let mut rt = phone(Section::Remote);
     let asked =
         |rt: &Runtime<App>| matches!(rt.state.dialog, Some(Dialog::Confirm(Confirm::Remote(_))));
-    click(&mut rt, "remove-token");
-    assert!(asked(&rt));
-    click(&mut rt, "dialog-cancel");
     write(&mut rt, "remote-token", "new");
     click(&mut rt, "save-remote");
     assert!(asked(&rt));

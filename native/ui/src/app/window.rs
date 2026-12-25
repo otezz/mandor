@@ -250,7 +250,7 @@ impl App {
         crate::task::run(async move || {
             let how = LoginItemOptions::new()
                 .app_id(LOGIN_ID)
-                .display_name("Mandor Native")
+                .display_name("Mandor")
                 .arg(HIDDEN);
             if let Some(on) = start
                 && let Err(e) = login_item::set_enabled_with(on, &how)
@@ -273,21 +273,6 @@ impl App {
         self.at_login(Some(on));
     }
 
-    /// Asks whether Mandor itself starts at login, or has it do so first.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn mandor_at_login(&self, start: Option<bool>) {
-        if !self.own_mandor {
-            return;
-        }
-        let link = self.link.clone();
-        crate::task::run(async move || {
-            if let Some(Err(e)) = start.map(own::start_at_login) {
-                link.post(Msg::Trouble(format!("That can't be changed: {e:#}")));
-            }
-            link.post(Msg::Settings(SettingsMsg::MandorAtLogin(own::at_login())));
-        });
-    }
-
     /// Starts the Mandor on this computer when nothing answers there.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn start_mandor(&mut self) {
@@ -306,28 +291,9 @@ impl App {
         });
     }
 
-    /// Shows the window Mandor has of its own.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn show_own_window(&mut self) {
-        let link = self.link.clone();
-        crate::task::run(async move || {
-            if let Err(e) = own::show_window() {
-                link.post(Msg::Trouble(format!("It can't be opened: {e:#}")));
-            }
-        });
-    }
-
     // A browser starts nothing.
     #[cfg(target_arch = "wasm32")]
-    pub(super) fn mandor_at_login(&self, _: Option<bool>) {}
-    #[cfg(target_arch = "wasm32")]
     pub fn start_mandor(&mut self) {}
-    #[cfg(target_arch = "wasm32")]
-    pub fn show_own_window(&mut self) {}
-
-    pub fn start_mandor_at_login(&mut self, on: bool) {
-        self.mandor_at_login(Some(on));
-    }
 
     /// Has the system name the window after its session.
     pub(super) fn name_window(&mut self, tx: &mut Tx) {

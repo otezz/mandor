@@ -24,9 +24,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::app::App;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
 pub struct StoreState {
@@ -98,8 +98,7 @@ fn save_to_disk_at(path: &Path, value: &Value) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub fn get_store(state: State<StoreState>, profile_id: Option<String>) -> Value {
+pub fn get_store(state: &StoreState, profile_id: Option<String>) -> Value {
     read(&state, &profile_id.unwrap_or_default())
 }
 
@@ -222,22 +221,21 @@ fn next_revision(
     Ok(value)
 }
 
-#[tauri::command]
 pub async fn save_store(
-    app: AppHandle,
+    app: App,
     profile_id: Option<String>,
     value: Value,
     base_rev: Option<u64>,
 ) -> Result<u64, String> {
     crate::session_tools::blocking(move || {
-        save_store_now(&app, &app.state(), profile_id, value, base_rev)
+        save_store_now(&app, app.state(), profile_id, value, base_rev)
     })
     .await
 }
 
 /// Blocking body of `save_store`: writes the store file.
 fn save_store_now(
-    app: &AppHandle,
+    app: &App,
     state: &StoreState,
     profile_id: Option<String>,
     value: Value,
@@ -257,7 +255,7 @@ fn save_store_now(
     let saved = rev(&value);
     // Fire-and-forget: the saving client already has this value locally, so a
     // failed/absent listener elsewhere is fine — this is only for OTHER clients.
-    let _ = app.emit(
+    app.emit(
         "store-update",
         StoreUpdate {
             profile_id: key,
@@ -271,7 +269,7 @@ fn save_store_now(
 /// saving it as the next revision and telling every client, like a save from
 /// one more client. Nothing is saved when `change` fails.
 pub fn update<T>(
-    app: &AppHandle,
+    app: &App,
     profile_id: &str,
     change: impl FnOnce(&mut StoreView) -> Result<T, String>,
 ) -> Result<T, String> {
@@ -289,7 +287,7 @@ pub fn update<T>(
         save_to_disk(profile_id, &value);
         (value, out)
     };
-    let _ = app.emit(
+    app.emit(
         "store-update",
         StoreUpdate {
             profile_id: profile_id.to_string(),
@@ -326,6 +324,12 @@ pub struct RemoteConfig {
     pub bind_lan: bool,
 }
 
+impl RemoteConfig {
+    pub fn lets_network_in(&self) -> bool {
+        self.enabled && self.bind_lan
+    }
+}
+
 impl Default for RemoteConfig {
     fn default() -> Self {
         Self {
@@ -341,7 +345,6 @@ fn remote_config_file() -> Option<PathBuf> {
     store_dir().map(|d| d.join("remote.json"))
 }
 
-#[tauri::command]
 pub fn get_remote_config() -> RemoteConfig {
     remote_config_file()
         .and_then(|p| std::fs::read(p).ok())
@@ -349,14 +352,47 @@ pub fn get_remote_config() -> RemoteConfig {
         .unwrap_or_default()
 }
 
-#[tauri::command]
 pub fn save_remote_config(config: RemoteConfig) -> Result<(), String> {
     let path = remote_config_file().ok_or("no data directory available")?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let bytes = serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?;
-    std::fs::write(&path, bytes).map_err(|e| e.to_string())
+    write_private(&path, &bytes).map_err(|e| e.to_string())
+}
+
+/// For the user's eyes alone, as the token is in it.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&tmp)?.write_all(bytes)?;
+    std::fs::rename(&tmp, path)
+}
+
+fn is_private(path: &Path) -> bool {
+    #[cfg(unix)]
+    return std::fs::metadata(path)
+        .is_ok_and(|m| std::os::unix::fs::MetadataExt::mode(&m) & 0o077 == 0);
+    #[cfg(not(unix))]
+    path.is_file()
+}
+
+/// How it is reached, with a token made up when there was none.
+pub fn ready_remote_config() -> Result<RemoteConfig, String> {
+    let mut config = get_remote_config();
+    let without = config.token.trim().is_empty();
+    if without {
+        config.token = crate::mcp::new_key();
+    }
+    if without || !remote_config_file().is_some_and(|p| is_private(&p)) {
+        save_remote_config(config.clone())?;
+    }
+    Ok(config)
 }
 
 /// The remote config as clients see it: whether there is a token, never which.
@@ -388,8 +424,8 @@ fn patched_remote_config(config: &RemoteConfig, patch: Value) -> Result<RemoteCo
     if names_token && !new.token.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("the token can only have letters and digits".into());
     }
-    if new.enabled && new.bind_lan && new.token.is_empty() {
-        return Err("set a token before letting the local network in".into());
+    if new.token.is_empty() {
+        return Err("Mandor needs a token".into());
     }
     Ok(new)
 }
@@ -413,7 +449,6 @@ fn profiles_file() -> Option<PathBuf> {
     store_dir().map(|d| d.join(name))
 }
 
-#[tauri::command]
 pub fn get_profiles() -> Value {
     profiles_file()
         .and_then(|p| std::fs::read(p).ok())
@@ -422,7 +457,6 @@ pub fn get_profiles() -> Value {
         .unwrap_or_else(|| Value::Array(Vec::new()))
 }
 
-#[tauri::command]
 pub fn save_profiles(profiles: Value) -> Result<(), String> {
     if !profiles.is_array() {
         return Err("profiles must be a list".into());
@@ -435,6 +469,18 @@ pub fn save_profiles(profiles: Value) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    #[cfg(unix)]
+    fn the_token_is_written_for_the_user_alone() {
+        let path = std::env::temp_dir().join(format!("mandor-remote-{}.json", std::process::id()));
+        std::fs::write(&path, "{}").unwrap();
+        assert!(!is_private(&path));
+        write_private(&path, b"new").unwrap();
+        assert!(is_private(&path));
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn a_client_changes_the_remote_config_without_seeing_the_token() {
@@ -457,13 +503,11 @@ mod tests {
         };
         let kept = patched_remote_config(&own, json!({"port": 8000})).unwrap();
         assert_eq!(kept.token, "by-hand_1");
-        let cleared = patched_remote_config(&old, json!({"token": " "})).unwrap();
-        assert!(cleared.token.is_empty());
         for bad in [
             json!({"port": 80}),
             json!({"port": 70000}),
             json!({"token": "a b&c"}),
-            json!({"token": "", "bindLan": true}),
+            json!({"token": " "}),
             json!([]),
         ] {
             assert!(patched_remote_config(&old, bad.clone()).is_err(), "{bad}");

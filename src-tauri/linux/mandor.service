@@ -1,0 +1,16 @@
+[Unit]
+Description=Mandor, for claude sessions
+Documentation=https://github.com/otezz/mandor
+
+[Service]
+ExecStart=/usr/bin/mandor serve
+Environment=MANDOR_SERVICE=1
+Restart=on-failure
+RestartSec=2
+# A session's build that runs out of memory shouldn't take the other sessions along.
+OOMPolicy=continue
+KillMode=mixed
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target

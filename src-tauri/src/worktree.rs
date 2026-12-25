@@ -61,12 +61,11 @@ fn worktree_info(dir: &Path) -> Option<WorktreeInfo> {
 }
 
 /// The linked worktree a session works in, if any.
-#[tauri::command]
 pub async fn session_worktree(
     id: String,
     profile_id: Option<String>,
 ) -> Result<Option<WorktreeInfo>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::task::spawn_blocking(move || {
         let cwd = crate::sessions::last_session_cwd(&id, profile_id.as_deref())?;
         worktree_info(Path::new(&cwd))
     })
@@ -169,9 +168,8 @@ fn process_inside(_dir: &Path) -> Option<(u32, String)> {
 }
 
 /// Remove a linked worktree. No --force: git refuses when it has changes.
-#[tauri::command]
 pub async fn remove_worktree(path: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || remove(Path::new(&path)))
+    crate::task::spawn_blocking(move || remove(Path::new(&path)))
         .await
         .map_err(|e| e.to_string())?
 }

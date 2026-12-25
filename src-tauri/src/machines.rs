@@ -12,16 +12,13 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use crate::app::App;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager};
 
 // A forwarded tool call: resuming a session there waits up to 15 s for it to load.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
-const UPLOAD_TIMEOUT: Duration = Duration::from_secs(600);
-/// The remote server's own limit (webserver.rs), checked before sending.
-pub const MAX_UPLOAD_BYTES: u64 = 50 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,7 +136,7 @@ pub fn self_host() -> &'static str {
 /// URL may carry the token as `?token=`; it is split off and returned.
 pub(crate) fn normalize_url(raw: &str) -> Result<(String, Option<String>), String> {
     let raw = raw.trim();
-    let parsed = tauri::Url::parse(raw).map_err(|_| format!("not a URL: {raw}"))?;
+    let parsed = url::Url::parse(raw).map_err(|_| format!("not a URL: {raw}"))?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("the address must start with http:// or https://".into());
     }
@@ -260,35 +257,6 @@ pub fn call(m: &Machine, command: &str, args: &Value, timeout: Duration) -> Resu
     )
 }
 
-/// Saves a file on a machine (its /api/upload) and returns its path there.
-/// Blocking, like `call`.
-pub fn upload(m: &Machine, name: &str, bytes: &[u8]) -> Result<String, String> {
-    let path = format!("/api/upload?name={}", query_escape(name));
-    let saved = post(
-        m,
-        &path,
-        "application/octet-stream",
-        bytes,
-        UPLOAD_TIMEOUT,
-        "upload",
-    )?;
-    saved["path"]
-        .as_str()
-        .map(str::to_string)
-        .ok_or_else(|| format!("machine \"{}\" didn't say where it saved the file", m.name))
-}
-
-fn query_escape(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
 fn post(
     m: &Machine,
     path: &str,
@@ -355,22 +323,20 @@ fn update_host(id: &str, host: &str) {
 }
 
 /// Tells every window and client, and connects anew with what was changed.
-fn changed(app: &AppHandle, id: &str) {
-    app.state::<crate::machine_link::Links>().renew(app, id);
-    let _ = app.emit("machines-changed", json!({}));
+fn changed(app: &App, id: &str) {
+    app.state::<crate::machine_link::Links>().renew(id);
+    app.emit("machines-changed", json!({}));
 }
 
 // --- commands ---
 
-#[tauri::command]
 pub fn machines_list() -> Vec<MachineView> {
     load().iter().map(MachineView::from).collect()
 }
 
 /// Saves a machine only once it answers with this address and token.
-#[tauri::command]
-pub async fn machine_save(app: AppHandle, machine: MachineInput) -> Result<MachineView, String> {
-    let saved = tauri::async_runtime::spawn_blocking(move || {
+pub async fn machine_save(app: App, machine: MachineInput) -> Result<MachineView, String> {
+    let saved = crate::task::spawn_blocking(move || {
         let mut machines = load();
         let m = checked_input(&mut machines, machine, |m| {
             let info = call(m, "app_info", &json!({}), CHECK_TIMEOUT)?;
@@ -389,7 +355,7 @@ pub async fn machine_save(app: AppHandle, machine: MachineInput) -> Result<Machi
 /// the address it was given for, so a client that never had it can't learn it
 /// by pointing the machine at itself.
 pub async fn machine_save_from_client(
-    app: AppHandle,
+    app: App,
     machine: MachineInput,
 ) -> Result<MachineView, String> {
     needs_token(&load(), &machine)?;
@@ -429,22 +395,17 @@ fn checked_input(
     Ok(m)
 }
 
-#[tauri::command]
-pub fn machine_delete(app: AppHandle, id: String) -> Result<(), String> {
+pub fn machine_delete(app: App, id: String) -> Result<(), String> {
     let mut machines = load();
     machines.retain(|m| m.id != id);
     save(&machines)?;
-    if let Some(w) = app.get_webview_window(&window_label(&id)) {
-        let _ = w.close();
-    }
     changed(&app, &id);
     Ok(())
 }
 
 /// Reaches the machine and checks the token: `{ host, version }`.
-#[tauri::command]
 pub async fn machine_check(id: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::task::spawn_blocking(move || {
         let m = load()
             .into_iter()
             .find(|m| m.id == id)
@@ -460,63 +421,6 @@ pub async fn machine_check(id: String) -> Result<Value, String> {
     .map_err(|e| e.to_string())?
 }
 
-fn window_label(id: &str) -> String {
-    format!("machine-{id}")
-}
-
-/// The machine's web UI, with the token it needs to sign in, opening `session`
-/// when one is given.
-fn window_url(m: &Machine, session: Option<&str>) -> Result<tauri::Url, String> {
-    let mut url = tauri::Url::parse(&m.url).map_err(|e| e.to_string())?;
-    if !m.token.is_empty() {
-        url.query_pairs_mut().append_pair("token", &m.token);
-    }
-    if let Some(s) = session {
-        url.set_fragment(Some(&session_fragment(s)?));
-    }
-    Ok(url)
-}
-
-/// Session ids are claude's UUIDs; anything else isn't put in a URL.
-fn session_fragment(id: &str) -> Result<String, String> {
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err("that isn't a session id".into());
-    }
-    Ok(format!("session={id}"))
-}
-
-/// Opens (or focuses) a window showing another machine's web UI, at `session`
-/// when one is given. It is a plain web page there: no window label matches a
-/// capability, so it gets no access to this machine's commands.
-#[tauri::command]
-pub fn open_machine_window(
-    app: AppHandle,
-    id: String,
-    session: Option<String>,
-) -> Result<(), String> {
-    let label = window_label(&id);
-    if let Some(w) = app.get_webview_window(&label) {
-        if let Some(s) = &session {
-            let hash = serde_json::to_string(&session_fragment(s)?).map_err(|e| e.to_string())?;
-            let _ = w.eval(format!("location.hash = {hash}"));
-        }
-        let _ = w.set_focus();
-        return Ok(());
-    }
-    let m = load()
-        .into_iter()
-        .find(|m| m.id == id)
-        .ok_or("that machine was removed")?;
-    let url = window_url(&m, session.as_deref())?;
-    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(url))
-        .title(format!("Mandor: {}", m.name))
-        .inner_size(1200.0, 800.0)
-        .min_inner_size(600.0, 400.0)
-        .build()
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -528,13 +432,6 @@ mod tests {
             url: url.into(),
             token: token.map(str::to_string),
         }
-    }
-
-    #[test]
-    fn upload_names_are_escaped_for_the_query() {
-        assert_eq!(query_escape("shot.png"), "shot.png");
-        assert_eq!(query_escape("a b&c=d#e.txt"), "a%20b%26c%3Dd%23e.txt");
-        assert_eq!(query_escape("é"), "%C3%A9");
     }
 
     #[test]
@@ -724,23 +621,5 @@ mod tests {
         assert_eq!(name_for_host(&ms, "STUDIO-MAC"), ("M2".into(), true));
         assert_eq!(name_for_host(&ms, "pc"), ("PC".into(), true));
         assert_eq!(name_for_host(&ms, "laptop"), ("laptop".into(), false));
-    }
-
-    #[test]
-    fn the_window_url_carries_the_token() {
-        let m = Machine {
-            url: "https://m2.ts.net".into(),
-            token: "a b".into(),
-            ..Default::default()
-        };
-        assert_eq!(
-            window_url(&m, None).unwrap().as_str(),
-            "https://m2.ts.net/?token=a+b"
-        );
-        assert_eq!(
-            window_url(&m, Some("6f1c-42ab")).unwrap().as_str(),
-            "https://m2.ts.net/?token=a+b#session=6f1c-42ab"
-        );
-        assert!(window_url(&m, Some("x\";alert(1)//")).is_err());
     }
 }

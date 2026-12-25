@@ -198,8 +198,8 @@ pub struct Page {
     pub remote_changed: bool,
     /// Whether the system starts this window at login, where it can.
     pub at_login: Option<bool>,
-    /// Whether it starts Mandor at login, without its window.
-    pub mandor_at_login: Option<bool>,
+    /// Whether Mandor starts with its computer, where it can.
+    pub on_boot: Option<bool>,
     pub version: String,
     pub host: String,
 }

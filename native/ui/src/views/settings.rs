@@ -207,33 +207,18 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
                 .on_press(move |a: &mut App| a.start_at_login(!on)),
         )
     }));
-    own.extend(page.mandor_at_login.map(|on| {
+    own.extend(page.on_boot.map(|on| {
         setting_row(
             ui,
-            "Start Mandor at login",
-            "In the background, so that sessions and your phone work before this window is open.",
-            switch(ui, "Start Mandor at login", on)
-                .key("set-mandor-at-login")
-                .on_press(move |a: &mut App| a.start_mandor_at_login(!on)),
-        )
-    }));
-    own.extend(app.own_mandor.then(|| {
-        setting_row(
-            ui,
-            "The old window",
-            "The one Mandor has of its own, in case something is missing here.",
-            act(ui, "old-window", "Open", App::show_own_window),
+            "Start Mandor with the computer",
+            "In the background, so that sessions, browsers and phones work before a window is open.",
+            switch(ui, "Start Mandor with the computer", on)
+                .key("set-on-boot")
+                .on_press(move |a: &mut App| a.start_on_boot(!on)),
         )
     }));
     let mut rows = vec![
         resume,
-        flag(
-            app,
-            ui,
-            "startHidden",
-            "Start Mandor hidden",
-            "For the old window: Mandor starts in the tray. Sessions run as usual.",
-        ),
         flag_copy(app, ui),
         setting_row(
             ui,
@@ -257,7 +242,7 @@ fn general(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
             ],
         ),
     ];
-    rows.splice(2..2, own);
+    rows.splice(1..1, own);
     rows
 }
 
@@ -278,7 +263,7 @@ fn appearance(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
             or_phone(
                 app,
                 "For this window and Mandor's own.",
-                "For this phone and for Mandor's own window there.",
+                "For this phone and for the window there.",
             ),
             pick(app, ui, Menu::Theme, "Theme", name),
         ),
@@ -288,7 +273,7 @@ fn appearance(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
             or_phone(
                 app,
                 "In points. Ctrl and + or \u{2212} makes all of this window larger or smaller.",
-                "In points. For this phone and for Mandor's own window there.",
+                "In points. For this phone and for the window there.",
             ),
             number(ui, "terminalFontSize", points, POINTS, &points.to_string()),
         ),
@@ -490,7 +475,7 @@ fn notifications(app: &App, ui: &Ui) -> Vec<El> {
             "Bell sound",
             or_phone(
                 app,
-                "When a session needs you. Mandor's own window plays it, or this one without it.",
+                "When a session needs you.",
                 "On that computer, when a session needs you.",
             ),
         ),
@@ -742,29 +727,13 @@ fn about(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
     ]
 }
 
-/// How Mandor is reached from elsewhere. This window comes in the same way.
+/// How Mandor is reached, by this window too.
 fn remote(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
     let Some(r) = &page.remote else {
-        let about = "This Mandor can't change it from here. Its own window can.";
+        let about = "This Mandor can't change it from here.";
         return vec![setting_row(ui, "Remote access", about, nothing())];
     };
-    let (enabled, lan) = (r.enabled, r.bind_lan);
-    let on = switch(ui, "Allow remote access", enabled)
-        .key("set-remote")
-        .on_press(move |a: &mut App| match enabled {
-            true => a.dialog = Some(Dialog::Confirm(Confirm::NoRemote)),
-            false => a.change_remote(json!({ "enabled": true })),
-        });
-    let mut rows = vec![setting_row(
-        ui,
-        "Allow remote access",
-        or_phone(
-            app,
-            "For browsers, phones and this window. By itself it reaches this computer only; a tunnel you trust, such as Tailscale, brings it elsewhere.",
-            "For browsers and phones, this one too. By itself it reaches that computer only; a tunnel you trust, such as Tailscale, brings it elsewhere.",
-        ),
-        on,
-    )];
+    let lan = r.enabled && r.bind_lan;
     let said = |words: &str, error| event_line(ui, words, error).key("remote-said");
     let changed = page.remote_changed.then(|| {
         let restart = act(ui, "restart", "Restart", |a| {
@@ -773,35 +742,42 @@ fn remote(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
         setting_row(ui, "Saved", "It counts once Mandor has restarted.", restart)
     });
     let trouble = (!page.trouble.is_empty()).then(|| said(&page.trouble, true));
-    if !enabled {
-        rows.extend(trouble.into_iter().chain(changed));
-        return rows;
-    }
-    rows.push(setting_row(
+    let mut rows = vec![setting_row(
         ui,
         "Allow the local network",
-        "Any device on the same network can then try to connect, without a tunnel. It needs a token.",
+        "Without it only this computer connects, and what a tunnel you trust, such as Tailscale, brings here.",
         switch(ui, "Allow the local network", lan)
             .key("set-lan")
             .on_press(move |a: &mut App| match lan {
                 true => a.ask_remote(json!({ "bindLan": false })),
-                false => a.change_remote(json!({ "bindLan": true })),
+                false => a.change_remote(json!({ "enabled": true, "bindLan": true })),
             }),
-    ));
+    )];
     let host = if lan { &page.host } else { "127.0.0.1" };
     let address = format!("http://{host}:{}", r.port);
-    let copied = address.clone();
-    let copy = button(ui, "Copy", false)
-        .key("copy-address")
-        .on_press(move |a: &mut App, tx: &mut Tx| a.copy(&copied, tx));
-    rows.push(setting_row(ui, "Address", &address, copy));
-    if r.token {
-        let remove = act(ui, "remove-token", "Remove", |a| {
-            a.ask_remote(json!({ "token": "" }));
-        });
-        let about = "One is set. Everything that connects has to bring it.";
-        rows.push(setting_row(ui, "Token", about, remove));
-    }
+    let token = app.own_token();
+    let copy = |key: &str, label: &str, words: String| {
+        button(ui, label, false)
+            .key(key)
+            .on_press(move |a: &mut App, tx: &mut Tx| a.copy(&words, tx))
+    };
+    let link = copy(
+        "copy-address",
+        "Copy link",
+        match token.is_empty() {
+            true => address.clone(),
+            false => format!("{address}/?token={token}"),
+        },
+    );
+    rows.push(setting_row(ui, "Address", &address, link));
+    rows.extend((!token.is_empty()).then(|| {
+        setting_row(
+            ui,
+            "Token",
+            "A phone or another Mandor asks for it, and the link has it. Whoever has it can run anything on that computer.",
+            copy("copy-token", "Copy token", token),
+        )
+    }));
     let port = text_field(
         ui,
         "remote-port",
@@ -1001,16 +977,6 @@ pub fn confirm_dialog(app: &App, ui: &Ui, what: &Confirm) -> El {
                 "Remove",
             )
         }
-        Confirm::NoRemote => (
-            "Turn off remote access?".into(),
-            or_phone(
-                app,
-                "Browsers, phones and this window come in through it. Once Mandor has restarted, only its own window can turn it on again.",
-                "This phone comes in through it. Once Mandor has restarted, the phone loses its connection, and only Mandor's own window can turn it on again.",
-            )
-            .into(),
-            "Turn off",
-        ),
         Confirm::Remote(_) => (
             "Change how Mandor is reached?".into(),
             "This phone can lose its connection once Mandor has restarted. You then set the new address or token under Computers, Change.".into(),
