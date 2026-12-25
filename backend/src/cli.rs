@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::older;
 use crate::service;
 use crate::store::{self, RemoteConfig};
 
@@ -187,7 +188,11 @@ fn find() -> Result<Found, String> {
             }
         }
     }
-    not_own(ask(&config, "app_info")?, &address(&config))
+    let found = not_own(ask(&config, "app_info")?, &address(&config))?;
+    if matches!(found, Found::Nothing) && older::runs() {
+        return Ok(Found::Older(Value::Null));
+    }
+    Ok(found)
 }
 
 fn not_own(info: Option<Value>, address: &str) -> Result<Found, String> {
@@ -254,6 +259,9 @@ fn start_and_wait() -> Result<(), String> {
 /// Doesn't wait for Mandor: the window tells when it can't be reached.
 fn open() -> Result<(), String> {
     let found = find()?;
+    if matches!(found, Found::Older(_)) && older::show() {
+        return Ok(());
+    }
     if matches!(found, Found::Nothing) {
         start()?;
     }
@@ -323,7 +331,7 @@ fn status() -> Result<(), String> {
     let (config, info) = match find()? {
         Found::Own(config, info) => (config, info),
         Found::Older(info) => {
-            let version = info["version"].as_str().unwrap_or("?");
+            let version = info["version"].as_str().unwrap_or("before 0.13");
             println!("An older Mandor, {version}, is running");
             return Ok(());
         }

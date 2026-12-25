@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 use crate::chat::ChatState;
 use crate::pty::PtyState;
 use crate::runtime::RuntimeHandle;
-use crate::session_tools::Caller;
+use crate::session_tools::{Caller, Settings};
 use crate::store::{GroupRecord, SessionRecord, StoreState, StoreView};
 
 static PORT: OnceLock<u16> = OnceLock::new();
@@ -371,7 +371,9 @@ fn display_name(name: Option<String>, cwd: Option<&str>) -> String {
 /// Blocking: may load the store from disk.
 pub(crate) fn gather(app: &App, profile: Option<&str>) -> (Vec<GroupRecord>, Vec<Entry>) {
     let store = crate::store::read(app.state::<StoreState>(), profile.unwrap_or(""));
-    let view = StoreView::from_value(store);
+    let chat = Settings::from_store(&store).chat_by_default;
+    let mut view = StoreView::from_value(store);
+    view.name_missing_kinds(chat);
     let (pty, chat) = (app.state::<PtyState>(), app.state::<ChatState>());
     let now = Instant::now();
     let mut entries: Vec<Entry> = view

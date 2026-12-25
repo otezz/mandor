@@ -51,7 +51,7 @@ fn run(command: &mut Command) -> Result<String, String> {
 }
 
 /// A Mandor with other data, as for a test, is none of the service's business.
-fn own_data() -> bool {
+pub fn own_data() -> bool {
     let usual = std::env::home_dir().map(|h| h.join(".local/share"));
     let set = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty());
     set.is_none_or(|d| Some(PathBuf::from(d)) == usual)
