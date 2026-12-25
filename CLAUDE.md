@@ -126,3 +126,9 @@ auto-update.
 5. **Reconnect on reload.** On a webview reload the Rust backend and its PTYs
    survive; reconnect the frontend to running PTYs (reuse the session id so
    events keep routing) rather than rebuilding cold.
+6. **A test copy must not reach the real Mandor or claude.** Run it in its own
+   network and process namespaces, and check that before anything that stops or
+   kills: on a shared network a wrong port once ended the real one with all its
+   sessions. Set `DISABLE_AUTOUPDATER=1`: claude installs its update under
+   `XDG_DATA_HOME` but points the real `~/.local/bin/claude` at it. A debug build
+   and any Mandor with another data folder set it by themselves.
