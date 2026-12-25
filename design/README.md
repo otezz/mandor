@@ -42,7 +42,7 @@ component rules, not the code.
 
 Neutral dark and neutral light are new built-in themes, and neutral dark becomes
 the default for new installs. Someone's saved theme never changes. Existing and
-custom themes stay: `applyTheme()` in `ui/app.js` knows nine chrome colours, so
+custom themes stay: they set nine colours, so
 the roles above must be derived from those for any theme that doesn't set them.
 The mockup's Frappé option shows the intended result.
 

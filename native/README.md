@@ -1,9 +1,8 @@
 # Mandor native
 
-A native desktop client of a running Mandor, drawn with
+The clients of a running Mandor, drawn with
 [Rune](https://github.com/anomalyco/rune). It talks to the remote API
-(`docs/api.md`) only. Where it is installed beside Mandor and Remote access is on, starting
-Mandor opens this window, and `mandor --old-window` the one before it. The look
+(`docs/api.md`) only. `mandor` opens this window, and serves the same interface as a page. The look
 is the one agreed in `design/README.md` and `design/mockup.html`.
 
 - `ui/` (`mandor-ui`): everything on screen, with no platform code.
@@ -24,14 +23,8 @@ cargo build --release --manifest-path native/Cargo.toml
 native/target/release/mandor-native
 ```
 
-It finds the Mandor on this computer by itself, once Remote access is on there, and starts it
-in the background (`mandor --headless`) when it doesn't run. Mandor's own window stays one
-press away, in the settings and the tray's menu. As an app
-for Fedora, with a launcher entry of its own beside Mandor's:
-
-```bash
-native/linux/package-rpm.sh     # prints where the .rpm is
-```
+It finds the Mandor on this computer by itself, and starts it when it doesn't run. It is packed
+together with Mandor: see `package/`.
 
 | Variable | Meaning |
 | --- | --- |
@@ -50,8 +43,8 @@ mandor-native --scene gallery --snap out.png --settle --size 1240x1000
 
 ## In a browser
 
-The same interface as a page. Mandor serves it at `/`, and the page before it at `/old/`, when it
-was packed before Mandor was built. Without it the old one is at `/` too:
+The same interface as a page, which Mandor serves at `/`. It is built into Mandor, so it has to be
+packed before:
 
 ```bash
 native/web/build.sh                       # prints the folder with the page
@@ -77,9 +70,8 @@ build needs the `wasm32-unknown-unknown` target and `wasm-bindgen` in the versio
 
 ## How the interface is built
 
-- `theme.rs` derives the colour roles from a theme, the same way as `ui/theme.js`.
-  `bun native/export-themes.js` writes the built-in themes and the expected roles; tests
-  on both sides fail when they drift apart.
+- `theme.rs` derives the colour roles from a theme. A test compares them with
+  `ui/tests/fixtures/theme-roles.json`.
 - `style.rs` holds every size, text style and colour.
 - `components/` holds the reusable pieces. A new look or state goes there.
 - `views/` only puts components together.
@@ -96,24 +88,17 @@ Its API is listed in `docs/api-index.md` in its own repository.
 
 ## What is done
 
-What the web interface has and this one doesn't yet is a numbered list in [GAPS.md](GAPS.md).
-
-First version:
-
 - [x] Themes: colour roles, sizes, built-in and custom themes
 - [x] Sidebar: row states, groups, project tiles, All, Active, Recent, search, "needs you"
 - [x] Sidebar: other machines, other profiles
 - [x] Title bar drawn by the app, with the window's buttons in it
 - [x] Header and conversation
 - [x] Message box, permission requests, questions, plan approval
-- [x] New session (also incognito) on a page of its own in place of the session, with the choices
-      of the web UI's dialog; resuming an earlier one in a dialog
+- [x] New session (also incognito) on a page of its own in place of the session; resuming an earlier one in a dialog
 - [x] Right click on text and text fields: copy, cut, paste, links, copy a whole message; code blocks
       have a copy button
 - [x] A `!` command for the shell is marked as one in the message box
 - [x] Terminal view, and switching a session between the two views
-
-Then what the web interface has besides:
 
 - [x] Session menu: rename, move to group, open in editor or terminal, copy id, remote
       control, mute, pin (never suspended for idling), YOLO mode, switch view, suspend, close
@@ -134,8 +119,7 @@ Then what the web interface has besides:
   for this phone alone. Pressing one opens its session, and the session on screen makes none. Not on
   an iPhone, as that needs a paid Apple account.
 - [x] Notifications: Mandor sends them, and holds them back while this window has the focus. The
-      bell is played by Mandor's own window, or by this one when Mandor runs without a window;
-      the sound can be chosen and tried
+      window plays the bell; the sound can be chosen and tried
 - [x] What needs you: a list in the title bar and the sidebar's footer, a line across the window
       while Mandor can't be reached, limits and MCP servers in view under the message box
 - [x] Settings: general, appearance (theme, custom themes), sessions, notifications, groups,
@@ -148,10 +132,14 @@ Then what the web interface has besides:
 - [x] Zoom and the other keyboard shortcuts: Ctrl (Cmd on the Mac) with `+`, `-`, `0`, `,` for
       settings, `F` to find, `N` for a new session, `B` for the sidebar; F2 or a double press renames in place; Tab and the
       arrows reach every control
-- [x] Tray, launch at login (of this window, and of Mandor without its own), one main
+- [x] Tray, starting with the computer, one main
       window at a time
 - [x] A session, a machine or a profile in a window of its own, each a program of its own
       (`MANDOR_WINDOW`)
+
+Different on purpose: a suspended session opens without starting claude, which starts when something
+is sent. No costs are shown. Mandor saves nothing of an incognito session, so it can't be muted,
+moved or restarted. The window's size comes back everywhere, its place not on Wayland.
 
 The terminal view is a rarely used fallback, so it stays as it is and only gets fixes: no find,
 copy on select or font choice of its own. What still sends people to it belongs in the chat view.

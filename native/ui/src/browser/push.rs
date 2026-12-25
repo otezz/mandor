@@ -1,4 +1,4 @@
-//! Notifications while the page is closed: the browser's push service brings them to `ui/sw.js`.
+//! Notifications while the page is closed: the browser's push service brings them to `web/static/sw.js`.
 
 use anyhow::{Result, anyhow, bail};
 use base64::Engine as _;

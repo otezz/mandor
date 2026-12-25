@@ -219,28 +219,16 @@ pub fn update<T>(
     Ok(out)
 }
 
-/// Whether the remote web server (`webserver.rs`) runs at all, and how. This is
-/// a property of the running app process, not of any one profile — so unlike
-/// the per-profile store above, it lives in its own file and is only ever shown
-/// in the main window's Settings. Read once at startup: toggling it requires a
-/// restart (a bound listener can't be hot-swapped as cheaply as most settings,
-/// and this is rare enough to change that the tradeoff is an easy one).
+/// How Mandor is reached: one for all profiles, read once at the start.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RemoteConfig {
     pub enabled: bool,
     pub port: u16,
-    /// "" = no token required — the loopback bind + your own tunnel (SSH
-    /// port-forward, `tailscale serve`) is the trust boundary. Set one for
-    /// defense-in-depth if more than one person/device can reach the tunnel.
+    /// Made at the first start; without one nothing is served.
     pub token: String,
-    /// Off (default): bind 127.0.0.1 only — nothing but a tunnel you run
-    /// yourself (SSH -L, `tailscale serve`) can ever reach this. On: bind every
-    /// interface, so any device on the same LAN/Wi-Fi can connect directly at
-    /// this machine's LAN IP, with no tunnel at all. This is a real widening of
-    /// who can reach a full read/write control surface for your sessions — to
-    /// anything on that network, not just your own devices — so it's a
-    /// separate, explicit opt-in rather than folded into "enabled".
+    /// Off: only this computer, and what is put in front of it, such as a tunnel. On: every
+    /// device on the same network can reach it, so it is a choice of its own.
     pub bind_lan: bool,
 }
 

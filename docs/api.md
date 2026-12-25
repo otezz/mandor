@@ -1,6 +1,6 @@
 # Mandor client API
 
-The remote server that serves the browser UI is also the API for any other client (a native app, a script). It calls the same backend commands the desktop window calls, so a client sees and changes exactly what the window does.
+This is how every client talks to Mandor: its own window, the page in a browser, a phone app, a script. They all see and change the same things.
 
 It is always on. It listens on `127.0.0.1:7420` by default; reach it through a tunnel you trust (SSH port-forward, `tailscale serve`, a Cloudflare tunnel), or opt in to binding the LAN.
 
@@ -102,7 +102,7 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 `{ profileId?, options: { cwd, name?, groupId?, kind?, model?, worktree?, yolo?, remoteControl?, prompt?, resume? } }` starts a session and saves it. Returns its record.
 
 - `cwd` must be an existing folder on the Mandor machine (`browse_dir` lists folders).
-- `groupId` defaults to the group whose folder holds `cwd`; `""` asks for no group. A group's name prefix, worktree and model settings apply as in the window.
+- `groupId` defaults to the group whose folder holds `cwd`; `""` asks for no group. A group's name prefix, worktree and model settings apply.
 - `model`: `""` asks for claude's own default, also in a group that has a model.
 - `kind`: `chat`, `terminal` or `incognito`; defaults to the "chat by default" setting. An incognito session is a terminal session that isn't saved and keeps nothing on disk: it is in the list only while it runs, in no group, and can't be suspended, restarted or changed.
 - `prompt`: the first message.
@@ -186,7 +186,7 @@ Each is one small change, saved at once and sent to every client as `store-updat
 - `group_move { id, beforeId? }`: just before group `beforeId`, or else last.
 - `group_delete { id }`: its sessions stay, ungrouped.
 - `detect_editors`, `detect_terminals`: `[{ name, command, icon }]`, the known ones installed on the Mandor machine, for the settings `editorCommand` and `terminalCommand`.
-- `settings_update { patch }`: each key replaces that setting; keys not in `patch` stay. Setting names and values are the desktop window's (see `settings` in `get_store`).
+- `settings_update { patch }`: each key replaces that setting; keys not in `patch` stay. Setting names and values are those Mandor's own window uses (see `settings` in `get_store`).
 
 ## Other machines
 
@@ -223,7 +223,7 @@ Each message replaces the last, and ends with the socket. Mandor answers with `{
 
 ## Store
 
-`get_store { profileId? }` returns the profile's saved state: `sessions`, `groups`, `settings`, `rev` and more. Change it with the `session_*`, `group_*` and `settings_update` commands. `save_store { profileId?, value, baseRev }` replaces the whole value and is what the desktop window uses; a client that calls it must keep fields it doesn't know and pass `baseRev`, the `rev` it read. If another client saved in between, it fails with `stale store`: reload and reapply.
+`get_store { profileId? }` returns the profile's saved state: `sessions`, `groups`, `settings`, `rev` and more. Change it with the `session_*`, `group_*` and `settings_update` commands.
 
 ## Other
 
@@ -232,8 +232,8 @@ Each message replaces the last, and ends with the socket. Mandor answers with `{
 - `create_dir { path, name }`: makes the folder `name` in `path` and returns its path.
 - `recent_dir_forget { profileId?, path }`: takes `path` off `recentDirs` in the store.
 - `POST /api/upload?token=&name=<file>` with the raw bytes: saves a file on the Mandor machine and returns `{ path }`, to reference in a message.
-- `app_info`: `{ version, description, host, instance, window }`; `host` is the machine's name for itself, `instance` is another one at each start (absent before 0.13), and `window` is always false since 0.13.
+- `app_info`: `{ version, description, host, instance, window }`; `host` is the machine's name for itself, `instance` is another one at each start (absent before 0.13), and `window` is always false: it is kept for older clients.
 - `get_profiles`.
-- `remote_config`: `{ enabled, port, bindLan, token }`, how this very API is reached; `token` only says whether one is set. `remote_config_update { patch }` changes the fields named in `patch` (here `token` is the new token, `""` for none) and returns the same. It takes effect when Mandor restarts, and refuses to open to the local network without a token.
+- `remote_config`: `{ enabled, port, bindLan, token }`, how this very API is reached; `token` only says whether one is set. `remote_config_update { patch }` changes the fields named in `patch` (here `token` is the new token; there always has to be one) and returns the same. It takes effect when Mandor restarts, and refuses to open to the local network without a token.
 
 The full command list is the `dispatch` match in `backend/src/webserver.rs`.
