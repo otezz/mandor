@@ -241,6 +241,10 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                         None,
                     ),
                 ))
+                .child(chosen_row(
+                    ui,
+                    group_header(ui, &group("A group with its menu open", Some(2), false)),
+                ))
                 .child(empty_line(ui, "No session matches")),
         ))
         .child(part(ui, "Where a dragged row lands", {

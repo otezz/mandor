@@ -103,11 +103,12 @@ pub fn landing_mark(ui: &Ui, row: El, edge: Edge) -> El {
 fn header(ui: &Ui, parts: RowParts) -> El {
     let mut line = row()
         .w_full()
-        .pt(space::S3)
-        .pb(space::S1)
+        .h(ui.pick(28.0, 36.0))
+        .mt(ui.pick(6.0, space::S1))
         .px(space::S2)
         .gap(space::S2)
-        .center_y();
+        .center_y()
+        .radius(radius::SMALL);
     if let Some(lead) = parts.lead {
         line = line.child(lead);
     }

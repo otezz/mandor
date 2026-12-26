@@ -66,6 +66,12 @@ const SCENES: &[Scene] = &[
         let target = Target::Session(demo::here("titles"));
         a.open_context(target, From::Point(150.0, 360.0));
     }),
+    ("chosen-group", |a| {
+        replace(a, demo::app());
+        let group = Some(a.sections[0].list.groups[0].id.clone());
+        let target = Target::Group(demo::here("titles").place, group);
+        a.open_context(target, From::Point(150.0, 200.0));
+    }),
     ("choices", |a| {
         replace(a, demo::app());
         a.shown = mandor_ui::app::Shown::Session;
