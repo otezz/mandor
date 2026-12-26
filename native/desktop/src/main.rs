@@ -66,9 +66,9 @@ const SCENES: &[Scene] = &[
         a.shown = mandor_ui::app::Shown::Session;
         a.menu = Some(Menu::Model);
     }),
-    ("choices-effort", |a| {
+    ("choices-older", |a| {
         replace(a, demo::app());
-        a.menu = Some(Menu::Effort);
+        a.menu = Some(Menu::OlderModels);
     }),
     ("programs", |a| {
         replace(a, demo::app());

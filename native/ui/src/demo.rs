@@ -401,6 +401,8 @@ fn conversation(id: &str, events: &[Value]) -> Conversation {
         {"value": "opus", "displayName": "Opus 5.6", "description": "For complex work"},
         {"value": "sonnet", "displayName": "Sonnet 5.6", "description": "For everyday work"},
         {"value": "haiku", "displayName": "Haiku 5.5", "description": "The fastest"},
+        {"value": "claude-opus-5-5", "displayName": "Opus 5.5", "description": "For complex work", "overflow": true},
+        {"value": "claude-sonnet-5", "displayName": "Sonnet 5", "description": "For everyday work", "overflow": true},
     ]);
     model.load_snapshot(&json!({
         "init": {"current_permission_mode": "default", "models": models, "commands": [

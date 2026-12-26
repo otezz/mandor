@@ -172,7 +172,7 @@ fn foot(
     if what == BoxFor::Shell {
         foot = foot.child(shell_mark(ui));
     } else if c.running {
-        let open = matches!(app.menu, Some(Menu::Model | Menu::Effort | Menu::Mode));
+        let open = app.menu.is_some_and(|m| m.key() == Menu::Model.key());
         let (model, rest) = (info.model_label(), info.choices_label());
         let shown = match model.as_str() {
             "" => picker(ui, "Permissions", info.mode_label(), current && open),
@@ -375,11 +375,23 @@ pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
             ui, anchor, heading, back, groups, close,
         ))
     };
+    let models = |older: bool| {
+        let one = |m: &crate::chat::info::Model| {
+            item(&m.value, &m.label, &m.description, m.value == info.model)
+        };
+        let some = info.models.iter().filter(move |m| m.older == older);
+        some.map(one).collect::<Vec<_>>()
+    };
     let (heading, items): (_, Vec<El>) = match which {
         Menu::Model => {
-            let one = |m: &crate::chat::info::Model| {
-                item(&m.value, &m.label, &m.description, m.value == info.model)
-            };
+            let older = info.models.iter().any(|m| m.older).then(|| {
+                let now = info
+                    .models
+                    .iter()
+                    .find(|m| m.older && m.value == info.model);
+                let now = now.map_or("", |m| &m.label);
+                page("More models", now, Menu::OlderModels)
+            });
             let effort = (!info.efforts().is_empty() && !info.effort.is_empty()).then(|| {
                 let now = crate::chat::info::effort_label(&info.effort);
                 page("Effort", &now, Menu::Effort)
@@ -391,9 +403,12 @@ pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
                     .on_press(App::toggle_ultracode)
             });
             let mode = page("Permissions", info.mode_label(), Menu::Mode);
-            let models = info.models.iter().map(one).collect();
+            let models = models(false).into_iter().chain(older).collect();
             let rest = effort.into_iter().chain(ultracode).chain([mode]).collect();
             return choose_from("Model", None, vec![models, rest]);
+        }
+        Menu::OlderModels => {
+            return choose_from("More models", Some(back), vec![models(true)]);
         }
         Menu::Effort => {
             let efforts = info.efforts();

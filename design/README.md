@@ -89,7 +89,8 @@ Text needs a contrast of at least 4.5 to 1 against what it sits on.
 - **Message box:** the text, then one button for how the session runs ("Opus 5.6
   High", and the permissions when they aren't "Ask"), then a square send button
   that never shrinks. It becomes Stop while Claude works. The button's menu has
-  the models, and lines for Effort, Ultracode and Permissions; on a phone it is a
+  the models (older ones on a page of their own), and lines for Effort,
+  Ultracode and Permissions; on a phone it is a
   sheet from the bottom.
 
 ## Not in the mockup

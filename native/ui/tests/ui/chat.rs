@@ -148,6 +148,19 @@ fn one_button_offers_the_model_and_the_rest() {
 }
 
 #[test]
+fn older_models_are_on_a_page_of_their_own() {
+    let mut rt = window(demo::app());
+    click(&mut rt, "pick-model");
+    assert!(rt.find("item-opus").is_some() && rt.find("item-claude-opus-5-5").is_none());
+    click(&mut rt, "open-More models");
+    assert!(rt.find("item-opus").is_none());
+    click(&mut rt, "item-claude-opus-5-5");
+    assert_eq!(rt.state.menu, None);
+    let info = &rt.state.conversation().unwrap().model.info;
+    assert_eq!(info.model_label(), "Opus 5.5");
+}
+
+#[test]
 fn ultracode_is_a_switch_where_the_session_has_it() {
     let mut rt = window(demo::app());
     let on = |rt: &Runtime<App>| rt.state.conversation().unwrap().model.info.ultracode;

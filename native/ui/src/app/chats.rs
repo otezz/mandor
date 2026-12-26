@@ -85,6 +85,7 @@ pub enum Menu {
     /// The model and all else that a session's button offers.
     Model,
     /// Pages of it.
+    OlderModels,
     Effort,
     Mode,
     /// Where to add something to the message from.
@@ -111,7 +112,7 @@ impl Menu {
     /// The picker that opens it.
     pub fn key(self) -> &'static str {
         match self {
-            Self::Model | Self::Effort | Self::Mode => "pick-model",
+            Self::Model | Self::OlderModels | Self::Effort | Self::Mode => "pick-model",
             Self::Add => "add-files",
             Self::Place => "pick-place",
             Self::Folder => "pick-folder",
@@ -944,7 +945,7 @@ impl App {
     pub fn choose(&mut self, value: &str) {
         match self.menu.take() {
             Some(Menu::Mode) => self.set_mode(value),
-            Some(Menu::Model) => self.set_model(value),
+            Some(Menu::Model | Menu::OlderModels) => self.set_model(value),
             Some(Menu::Effort) => self.set_effort(value),
             _ => {}
         }

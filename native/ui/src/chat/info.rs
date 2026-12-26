@@ -20,6 +20,8 @@ pub struct Model {
     pub value: String,
     pub label: String,
     pub description: String,
+    /// An older one, not among those claude shows first.
+    pub older: bool,
     resolved: String,
     efforts: Vec<String>,
     no_effort: bool,
@@ -117,6 +119,19 @@ fn model_id_label(id: &str) -> String {
         .to_owned()
 }
 
+/// With its version, which some sessions leave out ("Opus").
+fn model_name(m: &Value) -> String {
+    let (value, name, resolved) = (s(&m["value"]), s(&m["displayName"]), s(&m["resolvedModel"]));
+    let versioned = name.contains(|c: char| c.is_ascii_digit());
+    match value.as_str() {
+        "default" if !name.is_empty() => name,
+        _ if versioned => name,
+        _ if resolved.starts_with("claude-") => model_id_label(&resolved),
+        _ if name.is_empty() => value,
+        _ => name,
+    }
+}
+
 impl Info {
     /// The reply to claude's initialize request, also the snapshot's `init`.
     pub fn init(&mut self, init: &Value) {
@@ -134,10 +149,8 @@ impl Info {
         if init["models"].is_array() {
             let model = |m: &Value| Model {
                 value: s(&m["value"]),
-                label: match s(&m["displayName"]) {
-                    label if label.is_empty() => s(&m["value"]),
-                    label => label,
-                },
+                label: model_name(m),
+                older: m["overflow"] == true,
                 description: s(&m["description"]),
                 resolved: s(&m["resolvedModel"]),
                 efforts: list(&m["supportedEffortLevels"]).map(s).collect(),
@@ -368,6 +381,21 @@ mod tests {
             ],
         }));
         info
+    }
+
+    #[test]
+    fn a_model_is_named_with_its_version() {
+        let name = |name: &str, resolved: &str| {
+            let model = json!({"value": "opus", "displayName": name, "resolvedModel": resolved});
+            let mut i = Info::default();
+            i.init(&json!({"models": [model]}));
+            i.set_model("claude-opus-5-6");
+            i.model_label()
+        };
+        assert_eq!(name("Opus", "claude-opus-5-6"), "Opus 5.6");
+        assert_eq!(name("Opus 5.6", "claude-opus-5-6"), "Opus 5.6");
+        assert_eq!(name("Opus", ""), "Opus 5.6", "from what the session runs");
+        assert_eq!(name("Own model", "my-own"), "Opus 5.6");
     }
 
     #[test]
