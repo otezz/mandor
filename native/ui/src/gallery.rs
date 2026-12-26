@@ -233,6 +233,14 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                         mini_button(ui, &MOON, "Suspend"),
                     ],
                 ))
+                .child(chosen_row(
+                    ui,
+                    session_row(
+                        ui,
+                        &session(RowState::Idle, "Its menu is open", true, false),
+                        None,
+                    ),
+                ))
                 .child(empty_line(ui, "No session matches")),
         ))
         .child(part(ui, "Where a dragged row lands", {

@@ -3,10 +3,10 @@ use rune::{El, PointerPress, Side, Tx};
 use crate::app::{App, Confirm, Dialog, Dragged, From, Menu, NAME_HERE, Shown, Target, short_path};
 use crate::components::icons::{CLOCK, CLOSE, GEAR, LAPTOP, MOON, PEN, PERSON, PLUS, RESTART};
 use crate::components::{
-    attention_line, empty_line, footer_bar, footer_text, group_header, icon_button, kept_mark,
-    label_header, landing_mark, menu, menu_item, menu_off, mini_button, name_field, nav_button,
-    nav_list, notice_button, page_head, place_header, pr_mark, row_actions, row_list, search_field,
-    session_row, sidebar_panel, tab, tab_bar, wide_menu,
+    attention_line, chosen_row, empty_line, footer_bar, footer_text, group_header, icon_button,
+    kept_mark, label_header, landing_mark, menu, menu_item, menu_off, mini_button, name_field,
+    nav_button, nav_list, notice_button, page_head, place_header, pr_mark, row_actions, row_list,
+    search_field, session_row, sidebar_panel, tab, tab_bar, wide_menu,
 };
 use crate::sessions::{
     Attention, Filter, Item, Place, SessionRef, SessionRow, active_count, attention, needs_you,
@@ -30,6 +30,14 @@ fn with_menu(el: El, target: Target) -> El {
     el.on_secondary_press(move |a: &mut App, at: PointerPress, _: &mut Tx| {
         a.open_context(target.clone(), From::Point(at.x, at.y));
     })
+}
+
+/// Stands out while its menu is open.
+fn chosen(app: &App, ui: &Ui, row: El, target: &Target) -> El {
+    match app.menu_is_at(target) {
+        true => chosen_row(ui, row),
+        false => row,
+    }
 }
 
 /// Can be dropped on, and dragged itself if it `moves`.
@@ -143,6 +151,11 @@ fn item(app: &App, ui: &Ui, item: &Item) -> El {
             let header = with_new(ui, header, &g.place, g.id.as_deref());
             let target = Target::Group(g.place.clone(), g.id.clone());
             let header = movable(app, ui, header, &target, g.id.is_some());
+            // Without a group it is the menu of the whole list.
+            let header = match g.id {
+                Some(_) => chosen(app, ui, header, &target),
+                None => header,
+            };
             with_menu(nameable(ui, header, &target), target)
         }
         Item::Session(s) => {
@@ -164,7 +177,7 @@ fn item(app: &App, ui: &Ui, item: &Item) -> El {
                 });
             let row = with_actions(ui, row, s);
             let target = Target::Session(s.at.clone());
-            let row = nameable(ui, row, &target);
+            let row = chosen(app, ui, nameable(ui, row, &target), &target);
             with_menu(movable(app, ui, row, &target, true), target)
         }
     }

@@ -62,6 +62,22 @@ fn a_right_click_opens_the_menu_of_that_row() {
 }
 
 #[test]
+fn the_row_whose_menu_is_open_stands_out() {
+    let mut rt = window(demo::app());
+    let titles = Target::Session(session("titles"));
+    assert!(!rt.state.menu_is_at(&titles));
+    right_click(&mut rt, "session---titles");
+    assert!(rt.state.menu_is_at(&titles));
+    assert!(!rt.state.menu_is_at(&Target::Session(session("stream"))));
+    rt.key(Key::Escape.into());
+    rt.frame(0.02);
+    assert!(!rt.state.menu_is_at(&titles));
+    click(&mut rt, "session-menu");
+    let current = Target::Session(rt.state.current.clone().unwrap());
+    assert!(!rt.state.menu_is_at(&current), "it is the header's");
+}
+
+#[test]
 fn the_header_has_the_same_menu() {
     let mut rt = window(demo::app());
     click(&mut rt, "session---stream");

@@ -79,6 +79,11 @@ pub fn row_actions(ui: &Ui, line: El, buttons: impl IntoIterator<Item = El>) -> 
     line.hover_group().child(buttons)
 }
 
+/// The row whose menu is open.
+pub fn chosen_row(ui: &Ui, row: El) -> El {
+    row.fill(ui.c.control).expanded(true)
+}
+
 /// A mark of the row that stays in sight among its `row_actions`.
 pub fn kept_mark(mark: El) -> El {
     mark.px(space::S2)

@@ -124,6 +124,12 @@ impl App {
         });
     }
 
+    /// Whether the open menu is that of the row of `target`.
+    pub fn menu_is_at(&self, target: &Target) -> bool {
+        let open = self.context.as_ref();
+        open.is_some_and(|c| matches!(c.from, From::Point(..)) && c.target == *target)
+    }
+
     /// Offers what the folder of a session can be opened in.
     pub fn open_programs(&mut self, at: &SessionRef, from: From) {
         self.open_context(Target::Session(at.clone()), from);
