@@ -1,6 +1,9 @@
 //! What another app of the phone shares, until the user chooses a session for it.
 
+use std::fs;
 use std::path::Path;
+use std::sync::Once;
+use std::time::Duration;
 
 use rune::FileHandle;
 
@@ -10,6 +13,9 @@ use super::{App, Msg, Shown, TERMINAL};
 use crate::pictures::is_picture;
 use crate::sessions::SessionRef;
 use crate::typing::typed;
+
+/// Nothing takes this long to be shared.
+const GIVEN_UP: Duration = Duration::from_secs(3600);
 
 #[derive(Default)]
 pub struct Shared {
@@ -30,6 +36,42 @@ impl Shared {
         Self { text, files }
     }
 
+    /// What an iPhone's share sheet left in `from`, each time in a folder of its own. It moves to
+    /// `own`, where it stays until the app has been started again.
+    pub fn take(from: &Path, own: &Path) -> Option<Self> {
+        static CLEARED: Once = Once::new();
+        CLEARED.call_once(|| drop(fs::remove_dir_all(own)));
+        let mut all = Self::default();
+        for left in fs::read_dir(from).ok()?.flatten() {
+            let (left, name) = (left.path(), left.file_name());
+            if left.extension().is_some() {
+                // Still being filled, unless that was given up.
+                let age = fs::metadata(&left).and_then(|m| m.modified()).ok();
+                if age.and_then(|m| m.elapsed().ok()) > Some(GIVEN_UP) {
+                    let _ = fs::remove_dir_all(&left);
+                }
+                continue;
+            }
+            let here = own.join(name);
+            if let Err(e) = fs::create_dir_all(own).and_then(|()| fs::rename(&left, &here)) {
+                log::warn!("something shared: {e}");
+                continue;
+            }
+            let read = |name| fs::read_to_string(here.join(name)).ok();
+            let one = Self::new(
+                read("title").as_deref(),
+                read("text").as_deref(),
+                files_in(&here.join("files")),
+            );
+            if !all.text.is_empty() && !one.text.is_empty() {
+                all.text.push('\n');
+            }
+            all.text.push_str(&one.text);
+            all.files.extend(one.files);
+        }
+        (!all.is_empty()).then_some(all)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.text.is_empty() && self.files.is_empty()
     }
@@ -47,6 +89,19 @@ impl Shared {
             false => format!("{files} and a text"),
         }
     }
+}
+
+/// Each is in a numbered folder, as two can have the same name.
+fn files_in(folder: &Path) -> Vec<FileHandle> {
+    let list = |folder: &Path| {
+        let all = fs::read_dir(folder).into_iter().flatten().flatten();
+        let mut all: Vec<_> = all.map(|e| e.path()).collect();
+        all.sort();
+        all
+    };
+    let numbers = list(folder);
+    let files = numbers.iter().flat_map(|n| list(n));
+    files.map(FileHandle::from_path).collect()
 }
 
 /// Other apps don't always give a picture a name that tells.
@@ -135,6 +190,31 @@ mod tests {
         assert!(Shared::new(Some(" "), None, vec![]).is_empty());
         let named = Shared::new(Some("IMG_1"), None, vec![file("a.png")]);
         assert_eq!(named.text, "", "it only names the file");
+    }
+
+    #[test]
+    fn what_the_share_sheet_left_is_taken_once() {
+        let base = std::env::temp_dir().join(format!("mandor-shared-{}", std::process::id()));
+        let (from, own) = (base.join("group"), base.join("own"));
+        assert!(Shared::take(&from, &own).is_none(), "no folder yet");
+        let put = |path: &str, words: &str| {
+            let path = from.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, words).unwrap();
+        };
+        put("A/title", "Rune");
+        put("A/text", "https://a.b");
+        put("A/files/001/a.png", "second");
+        put("A/files/000/a.png", "first");
+        put("B.part/text", "not yet");
+        let shared = Shared::take(&from, &own).unwrap();
+        assert_eq!(shared.text, "Rune\nhttps://a.b");
+        assert_eq!(shared.words(), "2 pictures and a text");
+        let first = shared.files[0].path().unwrap();
+        assert_eq!(fs::read(first).unwrap(), b"first");
+        assert!(Shared::take(&from, &own).is_none(), "only once");
+        assert!(from.join("B.part").exists());
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

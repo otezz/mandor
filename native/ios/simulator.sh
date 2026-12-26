@@ -15,6 +15,7 @@ export IPHONEOS_DEPLOYMENT_TARGET=15.0
 cargo rustc -p mandor-ios --locked --target aarch64-apple-ios-sim -- \
     -C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$here/ios/simulator.entitlements"
 ios/bundle.sh "$target/aarch64-apple-ios-sim/debug/mandor-ios" "$out" --target sim --debug
+codesign --force --sign - --timestamp=none "$out/Mandor.app/PlugIns/Share.appex"
 codesign --force --sign - --timestamp=none "$out/Mandor.app"
 
 device=$(xcrun simctl list devices | grep "mandor-trial (" | grep -oE "[0-9A-F-]{36}" | head -1 || true)

@@ -4,7 +4,8 @@
 #   tap NAME | hold NAME | at X Y | hold-at X Y | type TEXT | type-file PATH | up | down | back |
 #   drag X Y X Y
 #   answer BUTTON, on a question of the phone itself |
-#   wait NAME | gone NAME | sleep SECONDS | home | open | shot PATH.png | tree
+#   wait NAME | gone NAME | sleep SECONDS | home | open | shot PATH.png | tree |
+#   app ID, for the steps after it, as com.apple.mobileslideshow
 # Nothing is kept of a run, as what is typed would be in it.
 set -euo pipefail
 

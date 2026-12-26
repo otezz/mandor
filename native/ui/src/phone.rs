@@ -48,9 +48,11 @@ pub struct Phone {
     /// Notifications while the app is closed.
     pub device: Option<&'static dyn Device>,
     pub scanner: Option<&'static dyn Scanner>,
+    /// The folder where the app's part in the share sheet leaves things, if it has one.
+    pub shared: Option<fn() -> Option<PathBuf>>,
 }
 
-thread_local!(static PHONE: Cell<Phone> = const { Cell::new(Phone { device: None, scanner: None }) });
+thread_local!(static PHONE: Cell<Phone> = const { Cell::new(Phone { device: None, scanner: None, shared: None }) });
 
 fn load() -> App {
     if let Some(app) = made_up() {
@@ -69,6 +71,17 @@ fn load() -> App {
         app.remember_in(folder.join("window.json"));
     }
     app
+}
+
+/// Asks for a session for what came through the share sheet.
+fn take_shared(app: &mut App) {
+    let from = PHONE.get().shared.and_then(|folder| folder());
+    let (Some(from), Some(own)) = (from, folder()) else {
+        return;
+    };
+    if let Some(shared) = Shared::take(&from, &own.join("shared")) {
+        app.share(shared);
+    }
 }
 
 /// Has the phone draw its clock and battery to be read on the chosen theme.
@@ -106,10 +119,18 @@ pub fn run() {
     // As the first theme is. Android's window isn't there yet when the app tells it at first.
     .color_scheme(ColorScheme::Dark)
     .on_ime(App::ime)
-    .on_focus(App::focus_changed)
+    .on_focus(|app: &mut App, focused, tx| {
+        app.focus_changed(focused, tx);
+        if focused {
+            take_shared(app);
+        }
+    })
     .on_key_capture(App::shortcut)
     .on_popup_menu(App::open_text_menu)
-    .on_open_url(App::open_address)
+    .on_open_url(|app: &mut App, url, tx| {
+        app.open_address(url, tx);
+        take_shared(app);
+    })
     .on_share(|app: &mut App, given, _| {
         let (title, text) = (given.subject.as_deref(), given.text.as_deref());
         app.share(Shared::new(title, text, given.files.clone()));

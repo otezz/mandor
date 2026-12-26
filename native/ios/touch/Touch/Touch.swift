@@ -80,6 +80,9 @@ final class Touch: XCTestCase {
         case "sleep": Thread.sleep(forTimeInterval: Double(rest) ?? 1)
         case "home": XCUIDevice.shared.press(.home)
         case "open": app.activate()
+        case "app":
+            app = XCUIApplication(bundleIdentifier: rest)
+            app.activate()
         case "shot":
             try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: rest))
         case "tree": print(app.debugDescription)

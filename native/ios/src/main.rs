@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "ios")]
 mod scan;
+#[cfg(target_os = "ios")]
+mod shared;
 
 use mandor_ui::phone::{self, Phone};
 
@@ -9,6 +11,8 @@ fn main() {
     phone::run_with(Phone {
         #[cfg(target_os = "ios")]
         scanner: Some(&scan::Camera),
+        #[cfg(target_os = "ios")]
+        shared: Some(shared::folder),
         ..Default::default()
     });
 }

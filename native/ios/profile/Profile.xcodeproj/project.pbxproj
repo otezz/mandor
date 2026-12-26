@@ -7,25 +7,57 @@
 	objects = {
 		B20000000000000000000001 /* Profile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Profile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20000000000000000000002 /* Profile */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Profile; sourceTree = "<group>"; };
-		B20000000000000000000003 = {isa = PBXGroup; children = (B20000000000000000000002, B20000000000000000000004); sourceTree = "<group>"; };
-		B20000000000000000000004 /* Products */ = {isa = PBXGroup; children = (B20000000000000000000001); name = Products; sourceTree = "<group>"; };
+		B20000000000000000000011 /* Share.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Share.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B20000000000000000000012 /* Share */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Share; sourceTree = "<group>"; };
+		B20000000000000000000003 = {isa = PBXGroup; children = (B20000000000000000000002, B20000000000000000000012, B20000000000000000000004); sourceTree = "<group>"; };
+		B20000000000000000000004 /* Products */ = {isa = PBXGroup; children = (B20000000000000000000001, B20000000000000000000011); name = Products; sourceTree = "<group>"; };
 		B20000000000000000000005 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		B20000000000000000000006 /* Profile */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = B20000000000000000000007;
 			buildPhases = (B20000000000000000000005);
 			buildRules = ();
-			dependencies = ();
+			dependencies = (B20000000000000000000019);
 			fileSystemSynchronizedGroups = (B20000000000000000000002);
 			name = Profile;
 			productName = Profile;
 			productReference = B20000000000000000000001;
 			productType = "com.apple.product-type.application";
 		};
+		B20000000000000000000015 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		B20000000000000000000016 /* Share */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B20000000000000000000017;
+			buildPhases = (B20000000000000000000015);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (B20000000000000000000012);
+			name = Share;
+			productName = Share;
+			productReference = B20000000000000000000011;
+			productType = "com.apple.product-type.app-extension";
+		};
+		B20000000000000000000017 = {isa = XCConfigurationList; buildConfigurations = (B20000000000000000000018); defaultConfigurationName = Debug; };
+		B20000000000000000000018 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Shared.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.otezz.mandor-native.trial.share";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		B20000000000000000000019 = {isa = PBXTargetDependency; target = B20000000000000000000016; targetProxy = B2000000000000000000001A; };
+		B2000000000000000000001A = {isa = PBXContainerItemProxy; containerPortal = B2000000000000000000000B; proxyType = 1; remoteGlobalIDString = B20000000000000000000016; remoteInfo = Share; };
 		B20000000000000000000007 = {isa = XCConfigurationList; buildConfigurations = (B20000000000000000000008); defaultConfigurationName = Debug; };
 		B20000000000000000000008 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Shared.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.otezz.mandor-native.trial";
@@ -56,7 +88,7 @@
 			productRefGroup = B20000000000000000000004;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (B20000000000000000000006);
+			targets = (B20000000000000000000006, B20000000000000000000016);
 		};
 	};
 	rootObject = B2000000000000000000000B /* Project object */;

@@ -34,20 +34,19 @@ field() {
 }
 for profile in "$profiles"/*.mobileprovision; do
     [ -f "$profile" ] || continue
-    if [ "$(field "$profile" Entitlements.application-identifier)" = "$TEAM.$id" ]; then
-        mv "$profile" "$old/"
-    fi
+    case $(field "$profile" Entitlements.application-identifier) in
+    "$TEAM.$id" | "$TEAM.$id.share") mv "$profile" "$old/" ;;
+    esac
 done
 rm -rf "$out/profile"
 xcodebuild build -quiet -project ios/profile/Profile.xcodeproj -scheme Profile \
     -destination "id=$DEVICE" -derivedDataPath "$out/profile" \
     -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" IPHONEOS_DEPLOYMENT_TARGET=17.0
-signed=$out/profile/Build/Products/Debug-iphoneos/Profile.app
-expires=$(field "$signed/embedded.mobileprovision" ExpirationDate)
+made=$out/profile/Build/Products/Debug-iphoneos
+expires=$(field "$made/Profile.app/embedded.mobileprovision" ExpirationDate)
 trap - EXIT
 rm -rf "$old"
-codesign -d --entitlements - --xml "$signed" > "$out/entitlements.plist" 2> /dev/null
-identity=$(codesign -dvv "$signed" 2>&1 | sed -n 's/^Authority=\(Apple Development.*\)/\1/p')
+identity=$(codesign -dvv "$made/Profile.app" 2>&1 | sed -n 's/^Authority=\(Apple Development.*\)/\1/p')
 
 if [ "$again" = --again ]; then
     rm -rf "$app"
@@ -55,9 +54,16 @@ if [ "$again" = --again ]; then
 else
     ios/bundle.sh "$target/aarch64-apple-ios/release/mandor-ios" "$out" --target device --release
 fi
-cp "$signed/embedded.mobileprovision" "$app/"
-codesign --force --sign "$identity" --entitlements "$out/entitlements.plist" "$app"
-codesign --verify --strict "$app"
+# Signs $2 as Xcode signed $1.
+sign() {
+    codesign -d --entitlements - --xml "$1" > "$out/entitlements.plist" 2> /dev/null
+    cp "$1/embedded.mobileprovision" "$2/"
+    codesign --force --sign "$identity" --entitlements "$out/entitlements.plist" "$2"
+}
+# What is inside comes first, as the app's own signature covers it.
+sign "$made/Share.appex" "$app/PlugIns/Share.appex"
+sign "$made/Profile.app" "$app"
+codesign --verify --strict --deep "$app"
 
 xcrun devicectl device install app --device "$DEVICE" "$app"
 mkdir -p "$kept"
