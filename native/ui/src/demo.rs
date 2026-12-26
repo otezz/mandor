@@ -419,6 +419,7 @@ fn conversation(id: &str, events: &[Value]) -> Conversation {
     let info = &mut model.info;
     info.model = "opus".into();
     info.effort = "high".into();
+    info.has_ultracode = true;
     (info.context, info.tokens) = (Some(used), Some(tokens));
     Conversation::ready(model)
 }

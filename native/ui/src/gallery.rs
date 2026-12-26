@@ -518,7 +518,8 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 ui,
                 [
                     picker_with(ui, Some(quiet_icon(ui, &PEN)), "Permissions", "Ask", false),
-                    picker(ui, "Model", "Opus 5.6", true),
+                    picker_more(ui, "Model", "Opus 5.6", "High", true),
+                    picker(ui, "Effort", "High", false),
                 ],
             ))
             .child(spacer())
@@ -628,6 +629,8 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 menu_item(ui, "Opus 5.6", "For complex work", true),
                 menu_item(ui, "Plan", "", false),
                 menu_item_with(ui, theme_sample(ui, ui), "Neutral dark", true),
+                menu_link(ui, "Effort", "High"),
+                menu_switch(ui, "Ultracode", "Many agents for big tasks", true),
             ]),
         ))
         .child(one("Menu", {
@@ -638,6 +641,17 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
             let side = rune::Side::Bottom;
             let menu = menu::<App>(ui, "gallery-anchor", side, "Menu", items, |_| {});
             stack([anchor]).child(wide_menu(menu))
+        }))
+        .child(one("Choices", {
+            let groups = vec![
+                vec![menu_item(ui, "Opus 5.6", "For complex work", true)],
+                vec![menu_link(ui, "Effort", "High")],
+            ];
+            let anchor = row()
+                .key("gallery-choices")
+                .child(link_button(ui, "Opens here"));
+            let menu = choices_menu::<App>(ui, "gallery-choices", "Model", None, groups, |_| {});
+            stack([anchor]).child(menu)
         }))
         .child(one("Found words", {
             let seek = Seek {

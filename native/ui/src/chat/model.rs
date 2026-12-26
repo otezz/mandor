@@ -778,6 +778,10 @@ impl ChatModel {
         if let Some(effort) = body["applied"]["effort"].as_str() {
             effort.clone_into(&mut self.info.effort);
         }
+        if let Some(on) = body["applied"]["ultracode"].as_bool() {
+            self.info.ultracode = on;
+            self.info.has_ultracode = body["applied"]["ultracodeAvailable"] == true;
+        }
         if let Some(used) = body["contextUsage"]["percentage"].as_f64() {
             self.info.context = Some(used);
             self.info.tokens = body["contextUsage"]["totalTokens"].as_u64();

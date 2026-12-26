@@ -172,24 +172,18 @@ fn foot(
     if what == BoxFor::Shell {
         foot = foot.child(shell_mark(ui));
     } else if c.running {
-        let pick = |menu: Menu, what: &str, value: &str| {
-            let shown = picker(ui, what, value, current && app.menu == Some(menu));
-            match current {
-                true => shown
-                    .key(menu.key())
-                    .on_press(move |a: &mut App| a.menu = Some(menu)),
-                false => shown,
-            }
+        let open = matches!(app.menu, Some(Menu::Model | Menu::Effort | Menu::Mode));
+        let (model, rest) = (info.model_label(), info.choices_label());
+        let shown = match model.as_str() {
+            "" => picker(ui, "Permissions", info.mode_label(), current && open),
+            model => picker_more(ui, "Model", model, &rest, current && open),
         };
-        foot = foot.child(pick(Menu::Mode, "Permissions", info.mode_label()));
-        let model = info.model_label();
-        if !info.models.is_empty() && !model.is_empty() {
-            foot = foot.child(pick(Menu::Model, "Model", &model));
-        }
-        if !info.efforts().is_empty() && !info.effort.is_empty() {
-            let effort = crate::chat::info::effort_label(&info.effort);
-            foot = foot.child(pick(Menu::Effort, "Effort", &effort));
-        }
+        foot = foot.child(match current {
+            true => shown
+                .key(Menu::Model.key())
+                .on_press(|a: &mut App| a.menu = Some(Menu::Model)),
+            false => shown,
+        });
     }
     let no_command = what == BoxFor::Shell && draft.shell_command().as_deref() == Some("");
     let empty = (draft.is_empty() && !app.is_adding(at)) || no_command;
@@ -368,22 +362,49 @@ pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
             .key(format!("item-{value}"))
             .on_press(move |a: &mut App| a.choose(&value))
     };
+    let page = |label: &str, value: &str, menu: Menu| {
+        menu_link(ui, label, value)
+            .key(format!("open-{label}"))
+            .on_press(move |a: &mut App| a.menu = Some(menu))
+    };
+    let close = |a: &mut App| a.menu = None;
+    let back = |a: &mut App| a.menu = Some(Menu::Model);
+    let choose_from = |heading: &str, back: Option<fn(&mut App)>, groups| {
+        let anchor = Menu::Model.key();
+        Some(choices_menu::<App>(
+            ui, anchor, heading, back, groups, close,
+        ))
+    };
     let (heading, items): (_, Vec<El>) = match which {
-        Menu::Mode => {
-            let modes = crate::chat::info::MODES.iter();
-            let one = |(v, l): &(&str, &str)| item(v, l, "", info.mode_label() == *l);
-            ("Permissions", modes.map(one).collect())
-        }
         Menu::Model => {
             let one = |m: &crate::chat::info::Model| {
                 item(&m.value, &m.label, &m.description, m.value == info.model)
             };
-            ("Model", info.models.iter().map(one).collect())
+            let effort = (!info.efforts().is_empty() && !info.effort.is_empty()).then(|| {
+                let now = crate::chat::info::effort_label(&info.effort);
+                page("Effort", &now, Menu::Effort)
+            });
+            let about = "Many agents for big tasks, more usage";
+            let ultracode = info.has_ultracode.then(|| {
+                menu_switch(ui, "Ultracode", about, info.ultracode)
+                    .key("ultracode")
+                    .on_press(App::toggle_ultracode)
+            });
+            let mode = page("Permissions", info.mode_label(), Menu::Mode);
+            let models = info.models.iter().map(one).collect();
+            let rest = effort.into_iter().chain(ultracode).chain([mode]).collect();
+            return choose_from("Model", None, vec![models, rest]);
         }
         Menu::Effort => {
             let efforts = info.efforts();
             let one = |(v, l): &(String, String)| item(v, l, "", *v == info.effort);
-            ("Effort", efforts.iter().map(one).collect())
+            let all = efforts.iter().map(one).collect();
+            return choose_from("Effort", Some(back), vec![all]);
+        }
+        Menu::Mode => {
+            let modes = crate::chat::info::MODES.iter();
+            let one = |(v, l): &(&str, &str)| item(v, l, "", info.mode_label() == *l);
+            return choose_from("Permissions", Some(back), vec![modes.map(one).collect()]);
         }
         Menu::Add => {
             let from = |label: &str, pick: fn(&mut App, &mut Tx)| {
@@ -402,7 +423,6 @@ pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
         }
         _ => return None,
     };
-    let close = |a: &mut App| a.menu = None;
     Some(menu(
         ui,
         which.key(),

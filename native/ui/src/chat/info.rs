@@ -66,6 +66,9 @@ pub struct Info {
     pub mode: String,
     pub model: String,
     pub effort: String,
+    /// Whether claude spreads big tasks over many agents, and whether this session can.
+    pub ultracode: bool,
+    pub has_ultracode: bool,
     pub models: Vec<Model>,
     pub commands: Vec<Command>,
     pub servers: Vec<Server>,
@@ -212,6 +215,23 @@ impl Info {
         }
         let known = MODES.iter().chain([&SKIPS]).find(|(v, _)| *v == self.mode);
         known.map_or(&self.mode, |(_, label)| label)
+    }
+
+    /// What else is worth knowing beside the model, without what is as usual.
+    pub fn choices_label(&self) -> String {
+        let effort = match self.effort.as_str() {
+            _ if self.efforts().is_empty() => String::new(),
+            effort => effort_label(effort),
+        };
+        let mode = Some(self.mode_label()).filter(|m| *m != MODES[0].1);
+        let ultracode = self.ultracode.then_some("Ultracode");
+        let all = [Some(effort.as_str()), ultracode, mode];
+        let all: Vec<_> = all
+            .into_iter()
+            .flatten()
+            .filter(|w| !w.is_empty())
+            .collect();
+        all.join(" · ")
     }
 
     /// The model in a word or two, or nothing when it isn't known.

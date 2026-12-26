@@ -173,6 +173,23 @@ pub fn picker(ui: &Ui, what: &str, value: &str, open: bool) -> El {
 
 /// A `picker` with something before its words, to tell it from others.
 pub fn picker_with(ui: &Ui, lead: Option<El>, what: &str, value: &str, open: bool) -> El {
+    picker_of(ui, lead, what, value, "", open)
+}
+
+/// A `picker` for several things: the main one, and quieter the rest.
+pub fn picker_more(ui: &Ui, what: &str, value: &str, more: &str, open: bool) -> El {
+    picker_of(ui, None, what, value, more, open)
+}
+
+fn picker_of(ui: &Ui, lead: Option<El>, what: &str, value: &str, more: &str, open: bool) -> El {
+    let label = match more {
+        "" => format!("{what}: {value}"),
+        more => format!("{what}: {value}, {more}"),
+    };
+    let rest = (!more.is_empty()).then(|| {
+        let rest = text(more).font(ui.body()).color(ui.c.faint);
+        rest.min_w(0.0).shrink().truncate()
+    });
     let button = row()
         .h(ui.pick(30.0, 40.0))
         .px(space::S2)
@@ -184,7 +201,7 @@ pub fn picker_with(ui: &Ui, lead: Option<El>, what: &str, value: &str, open: boo
         .hover_group()
         .hover_fill(ui.c.control)
         .role("button")
-        .label(format!("{what}: {value}"))
+        .label(label)
         .help(what)
         .expanded(open)
         .children(lead)
@@ -197,6 +214,7 @@ pub fn picker_with(ui: &Ui, lead: Option<El>, what: &str, value: &str, open: boo
                 .shrink()
                 .truncate(),
         )
+        .children(rest)
         .child(small_icon(&CHEVRON_DOWN, ui.c.quiet));
     if open {
         button.fill(ui.c.control)
@@ -669,7 +687,22 @@ fn menu_list<S: 'static>(
     items: impl IntoIterator<Item = El>,
     close: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let mut menu = col()
+    let head = (!heading.is_empty()).then(|| {
+        let heading = text(heading).font(ui.small()).color(ui.c.quiet);
+        row().px(space::S2).pt(6.0).pb(2.0).child(heading)
+    });
+    menu_box(ui, heading, head, items, close)
+}
+
+/// What a menu is in: `head`, then its items.
+pub(super) fn menu_box<S: 'static>(
+    ui: &Ui,
+    label: &str,
+    head: Option<El>,
+    items: impl IntoIterator<Item = El>,
+    close: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let menu = col()
         .key("menu")
         .min_w(200.0)
         .max_w(360.0)
@@ -679,14 +712,11 @@ fn menu_list<S: 'static>(
         .border(1.0, ui.c.line)
         .shadow(10.0, 30.0, ui.c.shadow)
         .role("menu")
-        .label(heading)
+        .label(label)
         .focus_group()
         .scroll(rune::ScrollSpec::default())
-        .modal_tx(true, close);
-    if !heading.is_empty() {
-        let heading = text(heading).font(ui.small()).color(ui.c.quiet);
-        menu = menu.child(row().px(space::S2).pt(6.0).pb(2.0).child(heading));
-    }
+        .modal_tx(true, close)
+        .children(head);
     // Arrow keys move on from the item that has the keyboard.
     let mut items = items.into_iter();
     let first = items.next().map(El::autofocus);

@@ -1,6 +1,6 @@
 //! Drives a conversation and its message box without a window.
 
-use mandor_ui::app::{App, COMPOSER, Menu};
+use mandor_ui::app::{App, COMPOSER, Menu, Shown};
 use mandor_ui::chat::info::Command;
 use mandor_ui::chat::model::Kind;
 use mandor_ui::{demo, views};
@@ -80,10 +80,10 @@ fn return_breaks_the_line_on_a_phone_only() {
 #[test]
 fn a_command_for_the_shell_is_marked() {
     let mut rt = window(demo::app());
-    assert!(rt.find("shell").is_none() && rt.find("pick-mode").is_some());
+    assert!(rt.find("shell").is_none() && rt.find("pick-model").is_some());
     click(&mut rt, COMPOSER);
     press(&mut rt, Key::Text("!".into()));
-    assert!(rt.find("shell").is_some() && rt.find("pick-mode").is_none());
+    assert!(rt.find("shell").is_some() && rt.find("pick-model").is_none());
     press(&mut rt, Key::Text("ls".into()));
     assert_eq!(rt.state.chats.draft.shell_command().as_deref(), Some("ls"));
     press(&mut rt, Key::Enter);
@@ -126,17 +126,46 @@ fn up_goes_through_what_was_sent() {
 }
 
 #[test]
-fn a_picker_opens_a_menu_that_changes_it() {
+fn one_button_offers_the_model_and_the_rest() {
+    for size in [(1240.0, 1500.0), (390.0, 844.0)] {
+        let mut app = demo::app();
+        app.shown = Shown::Session;
+        let mut rt = window_of(app, size);
+        let info = |rt: &Runtime<App>| rt.state.conversation().unwrap().model.info.clone();
+        click(&mut rt, "pick-model");
+        click(&mut rt, "open-Permissions");
+        assert_eq!(rt.state.menu, Some(Menu::Mode));
+        click(&mut rt, "menu-back");
+        assert_eq!(rt.state.menu, Some(Menu::Model));
+        click(&mut rt, "open-Permissions");
+        click(&mut rt, "item-plan");
+        assert_eq!((rt.state.menu, info(&rt).mode.as_str()), (None, "plan"));
+        assert_eq!(info(&rt).choices_label(), "High · Plan");
+        click(&mut rt, "pick-model");
+        press(&mut rt, Key::Escape);
+        assert_eq!((rt.state.menu, info(&rt).mode.as_str()), (None, "plan"));
+    }
+}
+
+#[test]
+fn ultracode_is_a_switch_where_the_session_has_it() {
     let mut rt = window(demo::app());
-    click(&mut rt, "pick-mode");
-    assert_eq!(rt.state.menu, Some(Menu::Mode));
-    click(&mut rt, "item-plan");
-    assert_eq!(rt.state.menu, None);
-    let mode = |rt: &Runtime<App>| rt.state.conversation().unwrap().model.info.mode.clone();
-    assert_eq!(mode(&rt), "plan");
-    click(&mut rt, "pick-mode");
-    press(&mut rt, Key::Escape);
-    assert_eq!((rt.state.menu, mode(&rt).as_str()), (None, "plan"));
+    let on = |rt: &Runtime<App>| rt.state.conversation().unwrap().model.info.ultracode;
+    click(&mut rt, "pick-model");
+    click(&mut rt, "ultracode");
+    assert!(
+        on(&rt) && rt.state.menu == Some(Menu::Model),
+        "it stays open"
+    );
+    click(&mut rt, "open-Effort");
+    click(&mut rt, "item-low");
+    assert!(on(&rt), "another effort leaves it on");
+    let info = |app: &mut App, has| app.conversation_mut().unwrap().model.info.has_ultracode = has;
+    let mut app = demo::app();
+    info(&mut app, false);
+    let mut rt = window(app);
+    click(&mut rt, "pick-model");
+    assert!(rt.find("ultracode").is_none());
 }
 
 #[test]

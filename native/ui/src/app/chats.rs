@@ -82,9 +82,11 @@ impl Chats {
 /// The menu open over the message box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Menu {
-    Mode,
+    /// The model and all else that a session's button offers.
     Model,
+    /// Pages of it.
     Effort,
+    Mode,
     /// Where to add something to the message from.
     Add,
     /// Those of the new session dialog.
@@ -109,9 +111,7 @@ impl Menu {
     /// The picker that opens it.
     pub fn key(self) -> &'static str {
         match self {
-            Self::Mode => "pick-mode",
-            Self::Model => "pick-model",
-            Self::Effort => "pick-effort",
+            Self::Model | Self::Effort | Self::Mode => "pick-model",
             Self::Add => "add-files",
             Self::Place => "pick-place",
             Self::Folder => "pick-folder",
@@ -915,13 +915,30 @@ impl App {
     }
 
     pub fn set_effort(&mut self, effort: &str) {
+        let mut settings = json!({ "effortLevel": effort });
         if let Some(c) = self.conversation_mut() {
             effort.clone_into(&mut c.model.info.effort);
+            // Another effort alone turns it off.
+            if c.model.info.ultracode {
+                settings["ultracode"] = true.into();
+            }
         }
-        self.control_current(json!({
-            "subtype": "apply_flag_settings",
-            "settings": { "effortLevel": effort },
-        }));
+        self.flag_settings(&settings);
+    }
+
+    pub fn toggle_ultracode(&mut self) {
+        let Some(c) = self.conversation_mut() else {
+            return;
+        };
+        let on = !c.model.info.ultracode;
+        c.model.info.ultracode = on;
+        self.flag_settings(&json!({ "ultracode": on }));
+        // It may not be allowed.
+        self.control_current(json!({ "subtype": "get_settings" }));
+    }
+
+    fn flag_settings(&self, settings: &serde_json::Value) {
+        self.control_current(json!({ "subtype": "apply_flag_settings", "settings": settings }));
     }
 
     pub fn choose(&mut self, value: &str) {

@@ -61,6 +61,15 @@ const SCENES: &[Scene] = &[
         let target = Target::Session(demo::here("stream"));
         a.open_context(target, From::Key("session-menu"));
     }),
+    ("choices", |a| {
+        replace(a, demo::app());
+        a.shown = mandor_ui::app::Shown::Session;
+        a.menu = Some(Menu::Model);
+    }),
+    ("choices-effort", |a| {
+        replace(a, demo::app());
+        a.menu = Some(Menu::Effort);
+    }),
     ("programs", |a| {
         replace(a, demo::app());
         a.open_programs(&demo::here("stream"), From::Key("session-path"));
