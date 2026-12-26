@@ -1,6 +1,6 @@
 use rune::{El, Icon, col, el, row, text};
 
-use super::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, small_icon};
+use super::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, CLIP, PEN, small_icon};
 use super::layout::hairline;
 use super::status::{muted_mark, pin_mark, state_mark, tasks_mark, tile, yolo_mark};
 use crate::sessions::{Edge, GroupRow, PlaceRow, RowState, SessionRow};
@@ -201,6 +201,22 @@ pub fn place_header(ui: &Ui, i: &'static Icon, p: &PlaceRow) -> El {
         .expanded(!p.collapsed)
         .child(hairline(ui))
         .child(header(ui, parts))
+}
+
+/// What another app shares, over the sessions that can get it.
+pub fn shared_line(ui: &Ui, only_text: bool, what: &str) -> El {
+    let icon = if only_text { &PEN } else { &CLIP };
+    let what = text(what).font(ui.body()).color(ui.c.quiet);
+    row()
+        .key("shared")
+        .w_full()
+        .px(space::S2)
+        .pb(space::S2)
+        .gap(space::S2)
+        .center_y()
+        .role("status")
+        .child(small_icon(icon, ui.c.quiet))
+        .child(what.grow(1.0).truncate_fade())
 }
 
 /// Says why there are no rows.

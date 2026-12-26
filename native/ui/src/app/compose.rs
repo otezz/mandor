@@ -1,14 +1,13 @@
 //! What helps to write a message: pictures and files, and suggestions for commands.
 
-use std::path::Path;
-
 use anyhow::{Result, bail};
 use rune::{ClipboardContent, FileHandle, PhotoPickerOptions, Tx, WebFile};
 
+use super::share::pictured;
 use super::{App, Msg};
 use crate::chat::info::{Command, slash_word};
 use crate::conversation::{Attachment, Conversation};
-use crate::pictures::{is_picture, prepare};
+use crate::pictures::prepare;
 use crate::sessions::SessionRef;
 use crate::typing::{caret, typed};
 
@@ -217,7 +216,7 @@ impl App {
         });
     }
 
-    fn add_files(&mut self, files: Vec<Held>) {
+    pub(super) fn add_files(&mut self, files: Vec<Held>) {
         self.add(files.into_iter().map(Source::File).collect());
     }
 
@@ -257,7 +256,7 @@ impl App {
                     }
                     Err(file) => file,
                 };
-                let picture = match is_picture(Path::new(file.name())) {
+                let picture = match pictured(&file) {
                     true => file.read().await.ok(),
                     false => None,
                 };

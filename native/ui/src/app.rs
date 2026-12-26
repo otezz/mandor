@@ -18,6 +18,7 @@ mod only;
 mod page;
 mod scan;
 mod settings;
+mod share;
 mod split;
 mod start;
 mod terminals;
@@ -70,6 +71,7 @@ pub use page::Push;
 pub use scan::{Found, Scanner, is_mandors};
 use settings::SettingsMsg;
 pub use settings::{Confirm, GroupEdit};
+pub use share::Shared;
 pub use split::{pane_key, transcript_key};
 use start::StartMsg;
 pub use start::{EARLIER, START_NAME};
@@ -328,6 +330,8 @@ pub struct App {
     page: Option<page::Page>,
     /// The session of a notification, until it is known.
     told: Option<String>,
+    /// What another app gave, until a session is chosen for it.
+    sharing: Option<Shared>,
     /// What a phone's program does for notifications, and how it is with them.
     device: Option<&'static dyn Device>,
     /// Reads QR codes, where there is a camera for it.
@@ -434,6 +438,7 @@ impl App {
             touch: false,
             page: None,
             told: None,
+            sharing: None,
             device: None,
             scanner: None,
             registered: None,

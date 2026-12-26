@@ -146,6 +146,13 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         ))
         .child(part(
             ui,
+            "What another app shares",
+            list()
+                .child(shared_line(ui, false, "2 pictures"))
+                .child(shared_line(ui, true, "A link worth reading")),
+        ))
+        .child(part(
+            ui,
             "Navigation button",
             list().child(nav_button(ui, &PEN, "New session")),
         ))

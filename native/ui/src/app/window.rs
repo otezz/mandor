@@ -350,6 +350,8 @@ impl App {
             self.keep_access();
         } else if self.settings.is_some() {
             self.leave_settings();
+        } else if self.shown == Shown::List {
+            self.stop_sharing();
         } else {
             if self.start.page {
                 self.close_start();
@@ -364,7 +366,7 @@ impl App {
             return page.changing;
         }
         let inside = self.shown == Shown::Session && !self.only_session();
-        inside || !self.nothing_over()
+        inside || self.sharing.is_some() || !self.nothing_over()
     }
 
     /// Android's Back, which comes as Escape. In a session it must not get to the message box,
@@ -377,7 +379,7 @@ impl App {
             self.close_find(tx);
             return true;
         }
-        let back = self.shown == Shown::Session;
+        let back = self.shown == Shown::Session || self.sharing.is_some();
         if back {
             self.go_back();
         }

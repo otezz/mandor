@@ -269,6 +269,7 @@ impl App {
         }
         fresh.scanner = self.scanner;
         fresh.told = self.told.take();
+        fresh.sharing = self.sharing.take();
         fresh.pictures = self.pictures.take();
         fresh.kept = self.kept.take();
         fresh.zoom = self.zoom;

@@ -170,7 +170,7 @@ impl App {
             section.list.sessions.push(session);
         }
         self.close_start();
-        self.open(at);
+        self.open_chosen(at);
         self.focus_soon = true;
     }
 
@@ -211,7 +211,7 @@ impl App {
         };
         if self.session(&at).is_some() {
             self.close_start();
-            self.open(at);
+            self.open_chosen(at);
             self.focus_soon = true;
             return;
         }

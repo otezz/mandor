@@ -51,7 +51,7 @@ pub use layout::{
 };
 pub use row::{
     chosen_row, earlier_row, empty_line, group_header, kept_mark, label_header, landing_mark,
-    place_header, row_actions, session_row,
+    place_header, row_actions, session_row, shared_line,
 };
 pub use setting::{
     setting_buttons, setting_head, setting_link, setting_part, setting_row, settings_page,

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use rune::{AppSpec, ColorScheme, Tx};
 
 use crate::api::Api;
-use crate::app::{App, Device, Scanner};
+use crate::app::{App, Device, Scanner, Shared};
 use crate::{demo, style, views};
 
 /// The Mandor that a test names, instead of asking for it.
@@ -110,6 +110,10 @@ pub fn run() {
     .on_key_capture(App::shortcut)
     .on_popup_menu(App::open_text_menu)
     .on_open_url(App::open_address)
+    .on_share(|app: &mut App, given, _| {
+        let (title, text) = (given.subject.as_deref(), given.text.as_deref());
+        app.share(Shared::new(title, text, given.files.clone()));
+    })
     .on_close(App::closing)
     .run();
 }

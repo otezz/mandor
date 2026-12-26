@@ -1,6 +1,6 @@
 //! Drives the sidebar without a window.
 
-use mandor_ui::app::{App, Menu, Shown};
+use mandor_ui::app::{App, Menu, Shared, Shown};
 use mandor_ui::sessions::Edge;
 use mandor_ui::style::TITLEBAR_H;
 use mandor_ui::{components, demo, views};
@@ -354,4 +354,69 @@ fn a_dialog_stays_above_a_phones_keyboard() {
         .iter()
         .find(|e| e.key.as_deref() == Some("folder-path-field"));
     assert!(new.unwrap().rect[0] >= inside.unwrap().rect[0] - 0.5);
+}
+
+/// A phone, or a tablet when it is wide, that is given a text.
+fn given(app: App, width: f32) -> Runtime<App> {
+    let mut app = app;
+    app.on_phone();
+    let mut rt = showing(app, width);
+    rt.state
+        .share(Shared::new(None, Some("https://a.b"), vec![]));
+    rt.invalidate();
+    rt.frame(0.02);
+    rt
+}
+
+#[test]
+fn what_is_shared_goes_to_the_session_that_is_chosen() {
+    for width in [390.0, 1240.0] {
+        let mut app = demo::app();
+        app.draft_text().insert("Look:");
+        let mut rt = given(app, width);
+        assert!(has(&rt, "shared"), "over the list, also from a session");
+        click(&mut rt, "session---titles");
+        assert_eq!(rt.state.current, Some(demo::here("titles")));
+        assert_eq!(rt.state.shown, Shown::Session);
+        assert_eq!(rt.state.draft_text().text, "https://a.b");
+        assert!(rt.state.sharing().is_none(), "only once");
+        rt.state.open_chosen(demo::here("stream"));
+        assert_eq!(rt.state.draft_text().text, "Look:");
+    }
+}
+
+#[test]
+fn a_shared_text_comes_after_what_is_written() {
+    let mut app = demo::app();
+    app.draft_text().insert("Look:");
+    let mut rt = given(app, 390.0);
+    click(&mut rt, "session---stream");
+    assert_eq!(rt.state.draft_text().text, "Look:\nhttps://a.b");
+}
+
+#[test]
+fn sharing_waits_while_a_new_session_is_made_and_back_ends_it() {
+    let mut rt = given(demo::app(), 390.0);
+    click(&mut rt, "new-session");
+    rt.state.go_back();
+    rt.invalidate();
+    rt.frame(0.02);
+    assert!(has(&rt, "shared"), "back on the list");
+    assert!(rt.state.can_step_back());
+    rt.state.go_back();
+    rt.invalidate();
+    rt.frame(0.02);
+    assert!(!has(&rt, "shared"));
+    let mut rt = given(demo::app(), 390.0);
+    click(&mut rt, "stop-sharing");
+    assert!(!has(&rt, "shared") && has(&rt, "new-session"));
+}
+
+#[test]
+fn something_shared_leaves_the_settings() {
+    let mut app = demo::app();
+    app.on_phone();
+    app.open_settings();
+    let rt = given(app, 390.0);
+    assert!(has(&rt, "shared"));
 }

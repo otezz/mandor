@@ -6,7 +6,7 @@ use crate::components::{
     attention_line, chosen_row, empty_line, footer_bar, footer_text, group_header, icon_button,
     kept_mark, label_header, landing_mark, menu, menu_item, menu_off, mini_button, name_field,
     nav_button, nav_list, notice_button, page_head, place_header, pr_mark, row_actions, row_list,
-    search_field, session_row, sidebar_panel, tab, tab_bar, wide_menu,
+    search_field, session_row, shared_line, sidebar_panel, tab, tab_bar, wide_menu,
 };
 use crate::sessions::{
     Attention, Filter, Item, Place, SessionRef, SessionRow, active_count, attention, needs_you,
@@ -77,9 +77,21 @@ fn nav(app: &App, ui: &Ui) -> El {
         let new = icon_button(ui, &PEN, "New session")
             .key("new-session")
             .on_press(|a: &mut App, tx: &mut Tx| a.new_session(Place::default(), None, tx));
-        return nav_list()
-            .child(page_head(ui, "Mandor", [resume, new]))
-            .child(search);
+        let head = match app.sharing() {
+            Some(shared) => {
+                let stop = icon_button(ui, &CLOSE, "Don't share")
+                    .key("stop-sharing")
+                    .on_press(App::stop_sharing);
+                let head = page_head(ui, "Share with", [resume, new, stop]);
+                nav_list().child(head).child(shared_line(
+                    ui,
+                    shared.files.is_empty(),
+                    &shared.words(),
+                ))
+            }
+            None => nav_list().child(page_head(ui, "Mandor", [resume, new])),
+        };
+        return head.child(search);
     }
     nav_list()
         .child(
@@ -170,7 +182,7 @@ fn item(app: &App, ui: &Ui, item: &Item) -> El {
                 .help(format!("{}\n{}\n{}", s.title, short_path(&s.cwd), s.at.id))
                 .on_press(move |a: &mut App, tx: &mut Tx| {
                     tx.instant();
-                    a.open(at.clone());
+                    a.open_chosen(at.clone());
                     if !narrow {
                         a.focus_main(tx);
                     }
@@ -301,7 +313,7 @@ fn attention_item(ui: &Ui, a: Attention) -> El {
         .key(format!("attention-{}", row_key(&a.at)))
         .on_press(move |app: &mut App, tx: &mut Tx| {
             app.menu = None;
-            app.open(a.at.clone());
+            app.open_chosen(a.at.clone());
             if !narrow {
                 app.focus_main(tx);
             }
