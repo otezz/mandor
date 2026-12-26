@@ -20,6 +20,7 @@ fn start() {
     mandor_ui::phone::run_with(Phone {
         device: Some(&PUSH),
         scanner: Some(&scan::Camera),
+        ..Default::default()
     });
 }
 
