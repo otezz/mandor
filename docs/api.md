@@ -152,6 +152,7 @@ With the setting `messageWithoutAsking` (off by default), Mandor itself allows a
 
 ## Chat sessions
 
+- `chat_open { id, profileId? }`: `{ history, snapshot }`, the replies of `chat_history` and `chat_snapshot` in one request. `snapshot` is `null` when the chat isn't running. An older Mandor answers `unknown command`: ask for the two apart then.
 - `chat_snapshot { id }`: `{ init, events, busy }`. `init` is claude's `system/init` event (model, tools, slash commands). `events` is the recent log (capped), each with `seq` (rising per session) and `at` (ms since epoch). Render from this, then apply `chat-event`s with a higher `seq`. The log leaves out `stream_event`, `system/thinking_tokens` and `system/commands_changed`: they arrive only live, without `seq`. A reply to a `get_settings` control request keeps only `response.applied`. A `stream_event` keeps only `type`, `event` and a non-null `parent_tool_use_id`, without token `usage` or thinking `signature`.
 - `chat_history { id, profileId? }`: older events from the transcript, before what the snapshot holds.
 - `chat_image { id, toolUseId?, path?, profileId? }`: `{ mediaType, data }` (base64) or `null`. Events carry a tool result's image as a bare `{ "type": "image" }`; fetch it by its `toolUseId`. With `path` instead, the image the latest `Read` of that exact path returned, for a reply that embeds `![...](/local/path.png)`. Both read only the session's transcript, never the disk.

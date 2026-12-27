@@ -63,6 +63,7 @@ const READ_COMMANDS: &[&str] = &[
     "get_store",
     "get_profiles",
     "machines_list",
+    "chat_open",
     "chat_snapshot",
     "chat_history",
     "chat_image",

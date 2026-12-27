@@ -622,4 +622,31 @@ mod tests {
         assert_eq!(name_for_host(&ms, "pc"), ("PC".into(), true));
         assert_eq!(name_for_host(&ms, "laptop"), ("laptop".into(), false));
     }
+
+    #[tokio::test]
+    async fn a_long_reply_comes_compressed() {
+        use axum::{http::HeaderMap, routing::post, Json, Router};
+        let long = "word ".repeat(10_000);
+        let reply = json!({ "text": long });
+        let sent = reply.clone();
+        let answer = move |headers: HeaderMap| async move {
+            assert!(headers["accept-encoding"]
+                .to_str()
+                .unwrap()
+                .contains("gzip"));
+            Json(sent)
+        };
+        let compressed = tower_http::compression::CompressionLayer::new();
+        let router = Router::new().route("/api/invoke/x", post(answer).layer(compressed));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let m = Machine {
+            url,
+            ..Default::default()
+        };
+        let ask = move || call(&m, "x", &json!({}), CALL_TIMEOUT);
+        let got = tokio::task::spawn_blocking(ask).await.unwrap();
+        assert_eq!(got.unwrap(), reply);
+    }
 }

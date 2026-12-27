@@ -155,14 +155,27 @@ pub(super) fn with_profile(at: &SessionRef, mut args: Value) -> Value {
     args
 }
 
-async fn read(api: &Api, at: &SessionRef, cwd: &str, now_ms: u64) -> Result<Loaded> {
+/// The transcript, and the snapshot of a session that is running.
+async fn opened(api: &Api, at: &SessionRef) -> Result<(Value, Option<Value>)> {
     let machine = at.place.machine.as_ref();
     let id = json!({ "id": at.id });
-    let history = api
-        .invoke_on(machine, "chat_history", with_profile(at, id.clone()))
-        .await?;
-    // A session that isn't running has no snapshot, only its transcript.
+    let args = with_profile(at, id.clone());
+    match api.invoke_on(machine, "chat_open", args.clone()).await {
+        Ok(mut both) => {
+            let snapshot = Some(both["snapshot"].take()).filter(|s| !s.is_null());
+            return Ok((both["history"].take(), snapshot));
+        }
+        // An older Mandor has only the two apart.
+        Err(e) if e.to_string().contains("unknown command") => {}
+        Err(e) => return Err(e),
+    }
+    let history = api.invoke_on(machine, "chat_history", args).await?;
     let snapshot = api.invoke_on(machine, "chat_snapshot", id).await.ok();
+    Ok((history, snapshot))
+}
+
+async fn read(api: &Api, at: &SessionRef, cwd: &str, now_ms: u64) -> Result<Loaded> {
+    let (history, snapshot) = opened(api, at).await?;
     let mut model = ChatModel::new(cwd, now_ms);
     model.load_history(history.as_array().map_or(&[], Vec::as_slice));
     if let Some(snapshot) = &snapshot {
@@ -1120,5 +1133,45 @@ mod tests {
         rt.click("add-Photos");
         rt.frame(0.02);
         assert!(rt.state.menu.is_none());
+    }
+
+    #[test]
+    fn a_session_opens_with_one_request_or_two_at_an_older_mandor() {
+        const BOTH: &str =
+            "200 OK\r\nContent-Length: 40\r\n\r\n{\"history\":[1],\"snapshot\":{\"busy\":true}}";
+        const STOPPED: &str =
+            "200 OK\r\nContent-Length: 31\r\n\r\n{\"history\":[1],\"snapshot\":null}";
+        const UNKNOWN: &str =
+            "400 Bad\r\nContent-Length: 38\r\n\r\n{\"error\":\"unknown command: chat_open\"}";
+        const FAILED: &str = "400 Bad\r\nContent-Length: 19\r\n\r\n{\"error\":\"no disk\"}";
+        const HISTORY: &str = "200 OK\r\nContent-Length: 3\r\n\r\n[1]";
+        const BUSY: &str = "200 OK\r\nContent-Length: 13\r\n\r\n{\"busy\":true}";
+        let cases: [(&'static [&'static str], &[&str], Option<bool>); 5] = [
+            (&[BOTH], &["chat_open"], Some(true)),
+            (&[STOPPED], &["chat_open"], Some(false)),
+            (
+                &[UNKNOWN, HISTORY, BUSY],
+                &["chat_open", "chat_history", "chat_snapshot"],
+                Some(true),
+            ),
+            (
+                &[UNKNOWN, HISTORY, FAILED],
+                &["chat_open", "chat_history", "chat_snapshot"],
+                Some(false),
+            ),
+            (&[FAILED], &["chat_open"], None),
+        ];
+        for (answers, commands, running) in cases {
+            let (base, asked) = crate::api::tests::answering(answers);
+            let api = Api::new(base, "t".into(), false);
+            let got = futures::executor::block_on(opened(&api, &crate::demo::here("a"))).ok();
+            assert_eq!(got.as_ref().map(|(_, s)| s.is_some()), running);
+            assert!(got.is_none_or(|(history, _)| history == json!([1])));
+            let asked: Vec<_> = asked.iter().collect();
+            assert_eq!(asked.len(), commands.len());
+            for (request, command) in asked.iter().zip(commands) {
+                assert!(request.starts_with(&format!("post /api/invoke/{command} ")));
+            }
+        }
     }
 }

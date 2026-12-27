@@ -1897,6 +1897,24 @@ fn snapshot(sh: &Shared) -> ChatSnapshot {
     }
 }
 
+/// All that a client needs to show a chat, in one reply.
+#[derive(Serialize)]
+pub struct ChatOpened {
+    history: Vec<Value>,
+    /// None when it isn't running.
+    snapshot: Option<ChatSnapshot>,
+}
+
+pub async fn chat_open(
+    app: App,
+    id: String,
+    profile_id: Option<String>,
+) -> Result<ChatOpened, String> {
+    let history = chat_history(app.state(), id.clone(), profile_id).await?;
+    let snapshot = chat_snapshot(app, id).await.ok();
+    Ok(ChatOpened { history, snapshot })
+}
+
 #[derive(Serialize)]
 pub struct ChatLocation {
     cwd: String,

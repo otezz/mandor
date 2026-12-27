@@ -342,6 +342,12 @@ async fn invoke_handler(
                 .map(|s| Json(s).into_response()),
             Err(e) => Err(e),
         },
+        "chat_open" => match req_str(&args, "id") {
+            Ok(id) => chat::chat_open(app.clone(), id, opt_str(&args, "profileId"))
+                .await
+                .map(|o| Json(o).into_response()),
+            Err(e) => Err(e),
+        },
         _ => dispatch(&app, &command, args)
             .await
             .map(|v| Json(v).into_response()),
