@@ -124,7 +124,9 @@ fn a_group_can_be_edited() {
     };
     let (before, _) = was(&rt);
     click(&mut rt, "group-worktree");
+    click(&mut rt, "pick-group-model");
     click(&mut rt, "group-model-Claude's own");
+    assert!(rt.state.menu.is_none());
     assert_eq!(was(&rt), (!before, Some(String::new())));
 }
 

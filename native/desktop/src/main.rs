@@ -72,6 +72,17 @@ const SCENES: &[Scene] = &[
         let target = Target::Group(demo::here("titles").place, group);
         a.open_context(target, From::Point(150.0, 200.0));
     }),
+    ("edit-group", |a| {
+        replace(a, demo::app());
+        let group = a.sections[0].list.groups[0].id.clone();
+        a.edit_group(&demo::here("titles").place, &group);
+    }),
+    ("edit-group-model", |a| {
+        replace(a, demo::app());
+        let group = a.sections[0].list.groups[0].id.clone();
+        a.edit_group(&demo::here("titles").place, &group);
+        a.menu = Some(Menu::GroupModel);
+    }),
     ("choices", |a| {
         replace(a, demo::app());
         a.shown = mandor_ui::app::Shown::Session;

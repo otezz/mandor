@@ -412,7 +412,7 @@ fn open_dialog(app: &App, ui: &Ui, open: &Dialog) -> El {
         } => closing(app, ui, at, worktree.as_ref(), *remove),
         Dialog::Earlier => start::earlier_dialog(app, ui),
         Dialog::Confirm(what) => confirm_dialog(app, ui, what),
-        Dialog::Group(g) => group_dialog(ui, g),
+        Dialog::Group(g) => group_dialog(app, ui, g),
         Dialog::Servers(s) => servers_dialog(app, ui, s),
     }
 }

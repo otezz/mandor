@@ -887,22 +887,50 @@ pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
     Some(menu(ui, which.key(), Side::Bottom, "", items, close))
 }
 
-pub fn group_dialog(ui: &Ui, g: &GroupEdit) -> El {
-    let close = |a: &mut App| a.dialog = None;
-    let save = |a: &mut App, _: &mut Tx| a.save_group();
-    let models = [(None, "Default setting"), (Some(""), "Claude's own")]
+/// What a group's new sessions can start with: its value and its name.
+fn group_models() -> impl Iterator<Item = (Option<&'static str>, &'static str)> {
+    let models = MODELS[1..]
+        .iter()
+        .map(|(value, name)| (Some(*value), *name));
+    [(None, "Default setting"), (Some(""), "Claude's own")]
         .into_iter()
-        .chain(MODELS[1..].iter().map(|(v, l)| (Some(*v), *l)));
-    let models = models.map(|(value, label)| {
-        let to = value.map(str::to_owned);
-        tab(ui, label, None, g.model.as_deref() == value)
-            .key(format!("group-model-{label}"))
+        .chain(models)
+}
+
+/// The menu of a group's dialog.
+pub fn group_menu(app: &App, ui: &Ui) -> Option<El> {
+    let which = app.menu.filter(|m| *m == Menu::GroupModel)?;
+    let Some(Dialog::Group(g)) = &app.dialog else {
+        return None;
+    };
+    let items = group_models().map(|(value, name)| {
+        menu_item(ui, name, "", g.model.as_deref() == value)
+            .key(format!("group-model-{name}"))
             .on_press(move |a: &mut App| {
+                a.menu = None;
                 if let Some(Dialog::Group(g)) = &mut a.dialog {
-                    g.model.clone_from(&to);
+                    g.model = value.map(str::to_owned);
                 }
             })
     });
+    let close = |a: &mut App| a.menu = None;
+    Some(menu(ui, which.key(), Side::Bottom, "", items, close))
+}
+
+pub fn group_dialog(app: &App, ui: &Ui, g: &GroupEdit) -> El {
+    let close = |a: &mut App| a.dialog = None;
+    let save = |a: &mut App, _: &mut Tx| a.save_group();
+    let now = g.model.as_deref();
+    let shown = group_models().find(|(value, _)| *value == now);
+    let model = select_field(
+        ui,
+        Menu::GroupModel.key(),
+        "Model for new sessions",
+        shown.map_or(now.unwrap_or_default(), |(_, name)| name),
+        "",
+        app.menu == Some(Menu::GroupModel),
+        |a: &mut App, _| a.menu = Some(Menu::GroupModel),
+    );
     let worktree = check_row(
         ui,
         "Worktree",
@@ -926,8 +954,7 @@ pub fn group_dialog(ui: &Ui, g: &GroupEdit) -> El {
             App::group_prefix,
             save,
         ),
-        dialog_text(ui, "Model for new sessions"),
-        tab_bar(ui).children(models),
+        model,
         worktree,
     ];
     let buttons = [

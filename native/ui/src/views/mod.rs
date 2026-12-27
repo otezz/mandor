@@ -105,6 +105,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         .children(chat::viewer(app, &ui))
         .children(sidebar::attention_menu(app, &ui))
         .children(menus::overlays(app, &ui))
+        .children(settings::group_menu(app, &ui))
         .children(start::folders(app, &ui))
         .children(start::open_menu(app, &ui))
         .children(menus::text_menu(app, &ui))

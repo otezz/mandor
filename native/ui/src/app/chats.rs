@@ -106,6 +106,8 @@ pub enum Menu {
     Editor,
     Terminal,
     DefaultModel,
+    /// That of the dialog that edits a group.
+    GroupModel,
 }
 
 impl Menu {
@@ -125,6 +127,7 @@ impl Menu {
             Self::Editor => "pick-editor",
             Self::Terminal => "pick-terminal",
             Self::DefaultModel => "pick-default-model",
+            Self::GroupModel => "pick-group-model",
         }
     }
 }
