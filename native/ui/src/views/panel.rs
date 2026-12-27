@@ -12,7 +12,7 @@ use crate::sessions::{Section, Session, SessionRef, find, tile_for};
 use crate::settings::Line;
 use crate::style::Ui;
 use crate::views::menus::opens_folders;
-use crate::views::{bell, chat, start, terminal};
+use crate::views::{bell, brings_sidebar, chat, start, terminal};
 
 /// Opens the menu of the current session.
 const MENU: &str = "session-menu";
@@ -52,7 +52,7 @@ fn back(app: &App, ui: &Ui, head: El) -> El {
             .key("back")
             .on_press(|a: &mut App| a.shown = Shown::List)
     });
-    head.children(back)
+    head.children(back).children(brings_sidebar(app, ui))
 }
 
 /// What the session is called, over where it works; that opens elsewhere when it is `current`.
@@ -129,7 +129,9 @@ fn beside_others(app: &App, ui: &Ui, at: &SessionRef) -> El {
     let remove = icon_button(ui, &CLOSE, "Remove from split view")
         .key("remove-pane")
         .on_press(move |a: &mut App, tx: &mut Tx| a.remove_pane(&gone, tx));
+    let first = app.panes().first() == Some(at);
     let head = header_bar(ui)
+        .children(first.then(|| brings_sidebar(app, ui)).flatten())
         .children(names(app, ui, section, s, current))
         .children(chat::header(app, ui).into_iter().filter(|_| current))
         .children(current.then(|| programs(app, ui, at)).into_iter().flatten())

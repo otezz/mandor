@@ -420,3 +420,29 @@ fn something_shared_leaves_the_settings() {
     let rt = given(app, 390.0);
     assert!(has(&rt, "shared"));
 }
+
+#[test]
+fn a_phone_held_sideways_hides_the_sidebar_and_brings_it_back() {
+    let mut split = demo::split(2);
+    split.on_phone();
+    let mut alone = demo::app();
+    alone.on_phone();
+    for app in [alone, split] {
+        let mut rt = showing(app, 900.0);
+        assert!(has(&rt, "sessions"));
+        click(&mut rt, "toggle-sidebar");
+        assert!(!has(&rt, "sessions"));
+        click(&mut rt, "toggle-sidebar");
+        assert!(has(&rt, "sessions"));
+    }
+    let mut app = demo::app();
+    app.on_phone();
+    assert!(!has(&showing(app, 390.0), "toggle-sidebar"), "upright");
+}
+
+#[test]
+fn something_shared_shows_a_hidden_sidebar() {
+    let mut app = demo::app();
+    app.sidebar_open = false;
+    assert!(has(&given(app, 900.0), "shared"));
+}

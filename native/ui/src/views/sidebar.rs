@@ -12,6 +12,7 @@ use crate::sessions::{
     Attention, Filter, Item, Place, SessionRef, SessionRow, active_count, attention, needs_you,
 };
 use crate::style::Ui;
+use crate::views::sidebar_button;
 
 pub fn view(app: &App, ui: &Ui) -> El {
     let rows = app.items();
@@ -77,19 +78,21 @@ fn nav(app: &App, ui: &Ui) -> El {
         let new = icon_button(ui, &PEN, "New session")
             .key("new-session")
             .on_press(|a: &mut App, tx: &mut Tx| a.new_session(Place::default(), None, tx));
+        let hide = (!ui.narrow).then(|| sidebar_button(app, ui));
+        let buttons = hide.into_iter().chain([resume, new]);
         let head = match app.sharing() {
             Some(shared) => {
                 let stop = icon_button(ui, &CLOSE, "Don't share")
                     .key("stop-sharing")
                     .on_press(App::stop_sharing);
-                let head = page_head(ui, "Share with", [resume, new, stop]);
+                let head = page_head(ui, "Share with", buttons.chain([stop]));
                 nav_list().child(head).child(shared_line(
                     ui,
                     shared.files.is_empty(),
                     &shared.words(),
                 ))
             }
-            None => nav_list().child(page_head(ui, "Mandor", [resume, new])),
+            None => nav_list().child(page_head(ui, "Mandor", buttons)),
         };
         return head.child(search);
     }

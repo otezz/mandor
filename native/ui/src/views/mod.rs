@@ -146,6 +146,21 @@ fn bell(app: &App, ui: &Ui) -> Option<El> {
 }
 
 /// What stays in reach whether or not the sidebar is there.
+fn sidebar_button(app: &App, ui: &Ui) -> El {
+    let open = app.sidebar_open;
+    let label = if open { "Hide sidebar" } else { "Show sidebar" };
+    icon_button(ui, &PANEL, label)
+        .key("toggle-sidebar")
+        .on_press(|a: &mut App| a.sidebar_open = !a.sidebar_open)
+}
+
+/// For the top of what is there without the sidebar, on a phone that is held sideways or a
+/// tablet: those have no title bar for it.
+fn brings_sidebar(app: &App, ui: &Ui) -> Option<El> {
+    let hidden = !ui.narrow && !app.sidebar_open && !app.only_session();
+    (app.phone && hidden).then(|| sidebar_button(app, ui))
+}
+
 fn window_buttons(app: &App, ui: &Ui) -> Vec<El> {
     if app.only_session() {
         return Vec::new();
@@ -155,16 +170,12 @@ fn window_buttons(app: &App, ui: &Ui) -> Vec<El> {
         return bell.into_iter().collect();
     }
     let open = app.sidebar_open;
-    let label = if open { "Hide sidebar" } else { "Show sidebar" };
-    let toggle = icon_button(ui, &PANEL, label)
-        .key("toggle-sidebar")
-        .on_press(|a: &mut App| a.sidebar_open = !a.sidebar_open);
     let new = icon_button(ui, &PEN, "New session")
         .key("title-new-session")
         .on_press(|a: &mut App, tx: &mut Tx| {
             a.new_session(Place::default(), None, tx);
         });
-    [Some(toggle), (!open).then_some(new), bell]
+    [Some(sidebar_button(app, ui)), (!open).then_some(new), bell]
         .into_iter()
         .flatten()
         .collect()

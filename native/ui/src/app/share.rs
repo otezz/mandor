@@ -128,6 +128,7 @@ impl App {
         self.renaming = None;
         self.told = None;
         self.shown = Shown::List;
+        self.sidebar_open = true;
         self.sharing = Some(shared);
     }
 
