@@ -176,6 +176,9 @@ fn create(app: &App, profile: Option<&str>, o: NewSession) -> Result<SessionReco
     let worktree = o
         .worktree
         .unwrap_or_else(|| group_extra.is_some_and(|x| extra_flag(x, "worktree")));
+    if worktree && o.resume.is_none() {
+        crate::worktree::can_be_made(&cwd, profile)?;
+    }
     let model = non_empty(match o.model {
         // An empty one asks for claude's own default, over the group's.
         Some(m) => Some(m),

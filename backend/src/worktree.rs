@@ -60,6 +60,40 @@ fn worktree_info(dir: &Path) -> Option<WorktreeInfo> {
     })
 }
 
+/// Refuses a new session a worktree where claude can't make one. It would only say so and end,
+/// leaving a session that never ran.
+pub(crate) fn can_be_made(cwd: &str, profile: Option<&str>) -> Result<(), String> {
+    let config = match profile.filter(|p| !p.is_empty()) {
+        Some(p) => crate::pty::profile_dir(p),
+        None => crate::pty::default_config_dir(),
+    };
+    no_new_worktree(Path::new(cwd), config.as_deref()).map_or(Ok(()), Err)
+}
+
+/// Why there can be none in `dir`. A hook can make worktrees without git.
+fn no_new_worktree(dir: &Path, config: Option<&Path>) -> Option<String> {
+    if git(dir, &["rev-parse", "--git-dir"]).is_ok() {
+        return None;
+    }
+    let own = dir.join(".claude");
+    let hooked = [
+        config.map(|c| c.join("settings.json")),
+        Some(own.join("settings.json")),
+        Some(own.join("settings.local.json")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|file| std::fs::read_to_string(file).ok())
+    .any(|settings| settings.contains("\"WorktreeCreate\""));
+    let why = || {
+        format!(
+            "{} isn't in a git repository, which a worktree needs",
+            dir.display()
+        )
+    };
+    (!hooked).then(why)
+}
+
 /// The linked worktree a session works in, if any.
 pub async fn session_worktree(
     id: String,
@@ -228,6 +262,20 @@ mod tests {
         assert!(process_alive(std::process::id(), &own_start()));
         #[cfg(target_os = "linux")]
         assert!(!process_alive(std::process::id(), "1"), "recycled pid");
+    }
+
+    #[test]
+    fn a_new_worktree_needs_git_or_a_hook() {
+        let repo = scratch_repo("new");
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        assert_eq!(no_new_worktree(&repo.join("sub"), None), None);
+        let plain = repo.parent().unwrap().join("plain");
+        std::fs::create_dir_all(plain.join(".claude")).unwrap();
+        assert!(no_new_worktree(&plain, None).is_some());
+        let hook = r#"{ "hooks": { "WorktreeCreate": [] } }"#;
+        std::fs::write(plain.join(".claude/settings.json"), hook).unwrap();
+        assert_eq!(no_new_worktree(&plain, None), None);
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
     }
 
     #[test]

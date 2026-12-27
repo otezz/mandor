@@ -104,6 +104,7 @@ keeps running when you close the window.
 ```bash
 mandor                    # open the window
 mandor start              # start in the background, without the window
+mandor new < brief.md     # start a session in this folder, with that as its first message
 mandor status             # whether it runs, its address, and a QR code for your phone
 mandor address <url>      # where your phone reaches it, such as a tunnel's https address
 mandor service on         # start with the computer, before you log in (Linux) or at login (Mac)
@@ -114,6 +115,11 @@ mandor serve              # run here until Ctrl+C, as on a server
 The address from `mandor status` contains the token, so keep it to yourself. Mandor listens on
 `127.0.0.1:7420`. For your phone, put something you trust in front of it (`tailscale serve`, a
 tunnel), or let your own network in with `mandor serve --lan` or the settings.
+
+`mandor new` is for scripts, git hooks and editors too. It prints the new session's id, and `mandor
+--help` lists its options. It ends with 3 when Mandor isn't running, and with 1 when it refuses. A
+message that isn't given with `--prompt` is read from standard input, so give a hook one or the
+other. The session asks for permission as any other does.
 
 After an update, Mandor offers to restart. Its sessions stop then and can be resumed. It can also
 wait until no session is busy: choose that when it asks, run `mandor restart --when-idle`, or turn

@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+mod new;
+
 use crate::older;
 use crate::service;
 use crate::store::{self, RemoteConfig};
@@ -20,6 +22,15 @@ mandor start              Start it in the background, without the window
 mandor serve              Run it here, until Ctrl+C
     --port <port>         ... at another port, also from now on
     --lan                 ... for the local network too, also from now on
+mandor new                Start a session in this folder, and print its id. Its first message
+                          comes from standard input
+    --prompt <text>       ... or from here
+    --cwd <folder>        ... in another folder
+    --name <name>         ... with a name
+    --group <name>        ... in a group, instead of the one that has the folder
+    --worktree            ... in a git worktree of its own
+    --model <model>       ... with another model than the group's
+    --json                ... and print all of it
 mandor status             Whether it is running, its address, and a QR code for a phone
 mandor address <url>      Where a phone reaches it, such as a tunnel; \"none\" forgets it
 mandor stop               Stop it, and every session's claude with it
@@ -37,6 +48,7 @@ enum Asked {
     Open,
     Start,
     Serve { port: Option<u16>, lan: bool },
+    New(new::New),
     Status,
     Address(Option<String>),
     Stop,
@@ -53,6 +65,7 @@ fn asked(args: &[String]) -> Result<Asked, String> {
         ["start"] => Asked::Start,
         // `--headless` is from before there were commands.
         ["serve" | "--headless", ref rest @ ..] => serve_with(rest)?,
+        ["new", ref rest @ ..] => Asked::New(new::New::read(rest)?),
         ["status"] => Asked::Status,
         ["address", "none"] => Asked::Address(None),
         ["address", url] => Asked::Address(Some(url.into())),
@@ -94,6 +107,7 @@ pub fn run() -> ExitCode {
         Ok(Asked::Open) => open(),
         Ok(Asked::Start) => start_and_wait(),
         Ok(Asked::Serve { port, lan }) => serve(port, lan),
+        Ok(Asked::New(new)) => return new::run(new),
         Ok(Asked::Status) => status(),
         Ok(Asked::Address(url)) => set_address(url),
         Ok(Asked::Stop) => stop(),
@@ -137,9 +151,18 @@ fn ask(config: &RemoteConfig, command: &str) -> Result<Option<Value>, String> {
 }
 
 fn ask_with(config: &RemoteConfig, command: &str, args: &Value) -> Result<Option<Value>, String> {
+    ask_within(config, command, args, Duration::from_secs(5))
+}
+
+fn ask_within(
+    config: &RemoteConfig,
+    command: &str,
+    args: &Value,
+    time: Duration,
+) -> Result<Option<Value>, String> {
     let url = format!("{}/api/invoke/{command}", address(config));
     let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(5)))
+        .timeout_global(Some(time))
         .http_status_as_error(false)
         .build()
         .new_agent();
@@ -156,8 +179,14 @@ fn ask_with(config: &RemoteConfig, command: &str, args: &Value) -> Result<Option
         Err(e) => return Err(format!("{}: {e}", address(config))),
     };
     let words = answer.body_mut().read_to_string().unwrap_or_default();
-    match (answer.status().as_u16(), serde_json::from_str(&words)) {
+    match (
+        answer.status().as_u16(),
+        serde_json::from_str::<Value>(&words),
+    ) {
         (200, Ok(reply)) => Ok(Some(reply)),
+        (400, Ok(reply)) if reply["error"].is_string() => {
+            Err(reply["error"].as_str().unwrap_or_default().to_owned())
+        }
         (401, _) => Err("what runs there has another token".into()),
         _ => Err(format!("something else answers at {}", address(config))),
     }
@@ -482,6 +511,8 @@ mod tests {
             "address",
             "stop it",
             "restart --now",
+            "new --name",
+            "new session",
         ] {
             assert!(of(wrong).is_err(), "{wrong}");
         }

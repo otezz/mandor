@@ -107,6 +107,7 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 - `model`: `""` asks for claude's own default, also in a group that has a model.
 - `kind`: `chat`, `terminal` or `incognito`; defaults to the "chat by default" setting. An incognito session is a terminal session that isn't saved and keeps nothing on disk: it is in the list only while it runs, in no group, and can't be suspended, restarted or changed.
 - `prompt`: the first message.
+- `worktree`: refused where `cwd` isn't in a git repository, unless a `WorktreeCreate` hook makes them.
 - `yolo`: skip all permission prompts.
 - `resume`: a transcript's session id from `list_sessions`, to continue it (with its history) instead of starting fresh. Its `cwd` is the transcript's folder; `worktree`, `model` and `prompt` don't apply. A session already in the list can't be added again.
 
@@ -220,7 +221,7 @@ Each message replaces the last, and ends with the socket. Mandor answers with `{
 
 ## Starting and stopping it
 
-`mandor serve` runs Mandor in the foreground, `mandor start` in the background, and `mandor service on` with the computer. `mandor status` prints its address with the token. `status`, `start`, `stop` and `restart` act only on the Mandor that uses the same data folder: they compare `instance` with the one in its `running.json`, and refuse when something else answers at the port.
+`mandor serve` runs Mandor in the foreground, `mandor start` in the background, and `mandor service on` with the computer. `mandor status` prints its address with the token. `mandor new` starts a session in the default profile, as `session_create` does. `status`, `new`, `start`, `stop` and `restart` act only on the Mandor that uses the same data folder: they compare `instance` with the one in its `running.json`, and refuse when something else answers at the port.
 
 ## Store
 

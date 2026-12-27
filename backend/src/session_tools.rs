@@ -428,6 +428,9 @@ fn create(app: &App, caller: &Caller, a: &Value) -> Result<String, String> {
         None | Some(Value::Null) => group_extra.is_some_and(|x| extra_flag(x, "worktree")),
         Some(v) => truthy(v),
     };
+    if worktree {
+        crate::worktree::can_be_made(&cwd, profile)?;
+    }
     let model = Some(ref_arg(&a["model"]))
         .filter(|m| !m.is_empty())
         .or_else(|| {

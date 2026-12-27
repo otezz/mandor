@@ -147,7 +147,7 @@ pub fn profile_dir(id: &str) -> Option<PathBuf> {
 
 /// The real default Claude config dir to seed a new profile from (`$CLAUDE_CONFIG_DIR`
 /// if Mandor was launched with one, else `~/.claude`).
-fn default_config_dir() -> Option<PathBuf> {
+pub(crate) fn default_config_dir() -> Option<PathBuf> {
     std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude")))
