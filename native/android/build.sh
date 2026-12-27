@@ -2,8 +2,6 @@
 # Builds the Android app without Gradle, signed with this computer's debug key:
 #   native/android/build.sh [x86_64|arm64-v8a|armeabi-v7a] [debug|release]
 # x86_64 is for the emulator, arm64-v8a for phones, armeabi-v7a for devices with 32-bit Android.
-# The last one needs a Rune without the size check in rune-staging/src/owned.rs, which can't hold
-# on 32-bit; the pinned one still has it.
 # Needs an Android SDK with an NDK, and kotlinc or a Kotlin compiler that Gradle has downloaded
 # before. The last line it prints is the APK.
 set -euo pipefail
