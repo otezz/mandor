@@ -1,10 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use memchr::{memchr, memmem::Finder, memrchr_iter};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
@@ -21,6 +24,17 @@ const SCAN_LIMIT: usize = 500;
 /// cwd+preview point we only parse the cheap `custom-title` lines.
 const SCAN_LINES: usize = 20_000;
 const PREVIEW_CHARS: usize = 100;
+const READ_SIZE: usize = 64 * 1024;
+const SCAN_THREADS: usize = 4;
+
+/// Whether a line holds a text. A scan asks this of every line of every
+/// transcript, so each text is prepared once.
+macro_rules! holds {
+    ($line:expr, $text:literal) => {{
+        static TEXT: LazyLock<Finder<'static>> = LazyLock::new(|| Finder::new($text));
+        TEXT.find($line.as_bytes()).is_some()
+    }};
+}
 
 /// A pull request claude created/updated in this session (from a git tool's
 /// `gitOperation.pr` record in the transcript).
@@ -105,12 +119,13 @@ fn scan_sessions(profile_id: Option<&str>) -> Vec<SessionInfo> {
     files.truncate(SCAN_LIMIT);
     forget_heads_except(&projects, &files.iter().map(|(_, p)| p.as_path()).collect());
 
+    let heads = transcript_heads(&files);
     let mut out = Vec::new();
-    for (mtime, path) in files {
+    for ((mtime, path), head) in files.into_iter().zip(heads) {
         let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
-        let Some(h) = transcript_head(&path).filter(|h| !h.script_run) else {
+        let Some(h) = head.filter(|h| !h.script_run) else {
             continue;
         };
         out.push(SessionInfo {
@@ -325,6 +340,66 @@ fn read_tail(path: &Path, bytes: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&tail).into_owned())
 }
 
+/// Calls `take` with the lines of a file's first `until` bytes, the last one
+/// first, until it breaks. What a chat needs is near the end, and a transcript
+/// can run past 100 MB. A line that `until` cuts through is left out.
+pub(crate) fn lines_back(path: &Path, until: u64, mut take: impl FnMut(&[u8]) -> ControlFlow<()>) {
+    let Ok(mut file) = File::open(path) else {
+        return;
+    };
+    let mut read = |from: u64, bytes: &mut [u8]| {
+        file.seek(SeekFrom::Start(from))
+            .and_then(|_| file.read_exact(bytes))
+            .is_ok()
+    };
+    let mut next = [0];
+    let mut cut = read(until, &mut next) && next[0] != b'\n';
+    let Ok(len) = std::fs::metadata(path).map(|m| m.len()) else {
+        return;
+    };
+    let mut at = until.min(len);
+    let mut size = BACK_FIRST;
+    // From `at` on, up to the end of the line that is there.
+    let mut rest = Vec::new();
+    while at > 0 {
+        let more = size.min(at);
+        at -= more;
+        let mut buf = vec![0; more as usize];
+        if !read(at, &mut buf) {
+            return;
+        }
+        let Some(first) = memchr(b'\n', &buf) else {
+            // Longer steps keep a very long line from being copied many times.
+            size *= 2;
+            buf.append(&mut rest);
+            rest = buf;
+            continue;
+        };
+        let mut end = buf.len();
+        for newline in memrchr_iter(b'\n', &buf) {
+            let line = &buf[newline + 1..end];
+            end = newline;
+            let whole;
+            let line = if rest.is_empty() {
+                line
+            } else {
+                whole = [line, &std::mem::take(&mut rest)].concat();
+                &whole
+            };
+            if !std::mem::take(&mut cut) && take(line).is_break() {
+                return;
+            }
+        }
+        buf.truncate(first);
+        rest = buf;
+    }
+    if !cut {
+        let _ = take(&rest);
+    }
+}
+
+const BACK_FIRST: u64 = 256 * 1024;
+
 /// Blocking: reads the transcript from disk.
 pub fn transcript_tail(id: &str, profile_id: Option<&str>, max_chars: usize) -> Option<String> {
     let path = find_transcript(id, profile_id)?;
@@ -410,17 +485,42 @@ static HEADS: LazyLock<Mutex<HashMap<PathBuf, HeadScan>>> = LazyLock::new(Defaul
 fn transcript_head(path: &Path) -> Option<Head> {
     let meta = std::fs::metadata(path).ok()?;
     let (len, modified) = (meta.len(), meta.modified().ok());
-    let mut heads = HEADS.lock().unwrap_or_else(PoisonError::into_inner);
-    let scan = heads.entry(path.to_path_buf()).or_default();
+    // Taken out while the file is read, so others needn't wait for that.
+    let heads = || HEADS.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut scan = heads().remove(path).unwrap_or_default();
     if len < scan.len || (len == scan.len && modified != scan.modified) {
-        *scan = HeadScan::default();
+        scan = HeadScan::default();
     }
     if len != scan.len || modified != scan.modified {
         scan.len = len;
         scan.modified = modified;
         scan.read_on(path);
     }
-    scan.head()
+    let head = scan.head();
+    heads().insert(path.to_path_buf(), scan);
+    head
+}
+
+/// `transcript_head` of each file, in the same order.
+fn transcript_heads(files: &[(u64, PathBuf)]) -> Vec<Option<Head>> {
+    let next = AtomicUsize::new(0);
+    let some = || {
+        let mut out = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some((_, path)) = files.get(i) else {
+                return out;
+            };
+            out.push((i, transcript_head(path)));
+        }
+    };
+    let mut heads: Vec<_> = std::thread::scope(|s| {
+        let threads: Vec<_> = (0..SCAN_THREADS).map(|_| s.spawn(some)).collect();
+        let done = threads.into_iter().map(|t| t.join().expect("a scan"));
+        done.flatten().collect()
+    });
+    heads.sort_by_key(|(i, _)| *i);
+    heads.into_iter().map(|(_, head)| head).collect()
 }
 
 /// Drop cached scans of `projects` transcripts no longer among `keep`.
@@ -446,9 +546,9 @@ impl HeadScan {
     /// claude lists near the top of the transcript.
     fn note_origin(&mut self, line: &str) {
         if !self.by_person {
-            self.by_sdk |= line.contains("\"entrypoint\":\"sdk-");
+            self.by_sdk = self.by_sdk || holds!(line, "\"entrypoint\":\"sdk-");
             self.by_person =
-                line.contains("\"entrypoint\":\"cli\"") || line.contains("mcp__mandor__");
+                holds!(line, "\"entrypoint\":\"cli\"") || holds!(line, "mcp__mandor__");
         }
     }
 
@@ -461,7 +561,7 @@ impl HeadScan {
         if file.seek(SeekFrom::Start(self.offset)).is_err() {
             return;
         }
-        let mut reader = BufReader::new(file);
+        let mut reader = BufReader::with_capacity(READ_SIZE, file);
         let mut buf = Vec::new();
         while self.lines < SCAN_LINES {
             buf.clear();
@@ -481,9 +581,9 @@ impl HeadScan {
     fn take(&mut self, line: &str) {
         self.note_origin(line);
         let need_meta = self.cwd.is_none() || self.preview.is_none();
-        let is_title = line.contains("\"type\":\"custom-title\"");
+        let is_title = holds!(line, "\"type\":\"custom-title\"");
         // A git tool result records a PR under toolUseResult.gitOperation.pr.
-        let is_git = line.contains("\"gitOperation\"");
+        let is_git = holds!(line, "\"gitOperation\"");
         if !need_meta && !is_title && !is_git {
             return;
         }
@@ -558,8 +658,8 @@ fn user_text(entry: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        conversation_tail, find_transcript, forget_heads_except, last_cwd, last_said_in, said_at,
-        start_args, transcript_head, HEADS,
+        conversation_tail, find_transcript, forget_heads_except, last_cwd, last_said_in,
+        lines_back, said_at, start_args, transcript_head, transcript_heads, BACK_FIRST, HEADS,
     };
     use std::io::Write;
 
@@ -602,6 +702,43 @@ mod tests {
         let p = transcript("large", &body);
         assert_eq!(last_cwd(&p).as_deref(), Some("/new"));
         std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn lines_come_last_first_up_to_where_reading_ends() {
+        use std::ops::ControlFlow;
+        let back = |path: &std::path::Path, until: u64, most: usize| {
+            let mut got = Vec::new();
+            lines_back(path, until, |line| {
+                got.push(String::from_utf8(line.to_vec()).unwrap());
+                match got.len() == most {
+                    true => ControlFlow::Break(()),
+                    false => ControlFlow::Continue(()),
+                }
+            });
+            got
+        };
+        let step = BACK_FIRST as usize;
+        for long in [0, 1, step - 1, step, step + 1, step * 3 + 7, step * 9] {
+            let long = "x".repeat(long);
+            let p = transcript("back", &format!("one\n{long}\n\nlast\nhalf"));
+            let len = std::fs::metadata(&p).unwrap().len();
+            let all = ["half", "last", "", &long, "one"];
+            assert_eq!(back(&p, u64::MAX, 9), all);
+            assert_eq!(back(&p, len, 9), all);
+            assert_eq!(back(&p, len, 2), all[..2]);
+            assert_eq!(back(&p, len - 1, 9), all[1..], "cut within a line");
+            // With and without the newline that ends "last".
+            assert_eq!(back(&p, len - 5, 9), all[1..]);
+            assert_eq!(back(&p, len - 6, 9), all[2..]);
+            assert_eq!(back(&p, 3, 9), ["one"]);
+            assert!(back(&p, 2, 9).is_empty());
+            std::fs::remove_file(p).unwrap();
+        }
+        let whole = transcript("back-whole", "a\nb\n");
+        assert_eq!(back(&whole, u64::MAX, 9), ["", "b", "a"]);
+        std::fs::remove_file(whole).unwrap();
+        assert!(back(std::path::Path::new("/nonexistent/x"), 9, 9).is_empty());
     }
 
     #[test]
@@ -787,6 +924,27 @@ mod tests {
         assert!(!is_script("origin-mandor", &format!("{sdk}{tools}")));
         let typed = "{\"type\":\"user\",\"entrypoint\":\"cli\"}\n";
         assert!(!is_script("origin-continued", &format!("{sdk}{typed}")));
+    }
+
+    #[test]
+    fn heads_come_back_in_the_order_of_their_files() {
+        let file = |i: u64| {
+            let body = HEAD.replace("first ask", &format!("ask {i}"));
+            (i, transcript(&format!("head-order-{i}"), &body))
+        };
+        let mut files: Vec<_> = (0..40).map(file).collect();
+        std::fs::remove_file(&files[7].1).unwrap();
+        let heads = transcript_heads(&files);
+        assert_eq!(heads.len(), 40);
+        assert!(heads[7].is_none());
+        files.remove(7);
+        for (i, path) in files {
+            assert_eq!(
+                heads[i as usize].as_ref().unwrap().preview,
+                format!("ask {i}")
+            );
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]
