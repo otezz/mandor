@@ -13,7 +13,8 @@
 //! transcript instead.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
@@ -21,12 +22,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::app::App;
+use memchr::memmem;
 use serde::{Deserialize, Serialize};
 use serde_json::value::{to_raw_value, RawValue};
 use serde_json::{json, Value};
 
 use crate::pty::{LiveSession, PtyState};
 use crate::runtime::{RuntimeHandle, SessionRuntime, Status};
+use crate::sessions::lines_back;
 
 const FLUSH_INTERVAL: Duration = Duration::from_millis(40);
 // Long enough for MCP servers to finish connecting after claude starts.
@@ -495,85 +498,66 @@ fn peer_event(ev: &Value) -> Option<Value> {
 /// Conversation entries (user/assistant) of a transcript, read up to `until`
 /// bytes and capped to the newest `HISTORY_CAP`.
 fn read_history(path: &Path, until: Option<u64>) -> Vec<Value> {
-    let Ok(file) = std::fs::File::open(path) else {
-        return Vec::new();
-    };
-    let limit = until.unwrap_or(u64::MAX);
-    let mut read = 0u64;
     let mut out = VecDeque::new();
-    for line in BufReader::new(file).split(b'\n') {
-        let Ok(line) = line else { break };
-        read += line.len() as u64 + 1;
-        if read > limit.saturating_add(1) {
-            break;
+    lines_back(path, until.unwrap_or(u64::MAX), |line| {
+        if let Some(entry) = history_entry(line) {
+            out.push_front(entry);
         }
-        let Ok(entry) = serde_json::from_slice::<Value>(&line) else {
-            continue;
-        };
-        if entry.get("isSidechain").and_then(Value::as_bool) == Some(true) {
-            continue;
+        if out.len() == HISTORY_CAP {
+            return ControlFlow::Break(());
         }
-        let kind = entry.get("type").and_then(Value::as_str);
-        if let Some(peer) = peer_event(&entry) {
-            out.push_back(peer);
-        } else if matches!(kind, Some("user") | Some("assistant")) {
-            let mut slim = json!({ "type": kind, "message": entry.get("message") });
-            if let Some(ts) = entry.get("timestamp").filter(|t| t.is_string()) {
-                slim["timestamp"] = ts.clone();
-            }
-            for flag in ["isMeta", "isCompactSummary"] {
-                if entry.get(flag).and_then(Value::as_bool) == Some(true) {
-                    slim[flag] = json!(true);
-                }
-            }
-            out.push_back(trim_event(slim));
-        } else {
-            continue;
-        }
-        if out.len() > HISTORY_CAP {
-            out.pop_front();
-        }
-    }
+        ControlFlow::Continue(())
+    });
     out.into()
 }
 
-/// `last_reply` of a transcript's first `until` bytes. Read back from there in
-/// a growing window: the reply is near the end, and a transcript can run past
-/// 100 MB, which takes seconds to parse whole.
-fn transcript_last_reply(path: &Path, until: u64) -> Option<String> {
-    let mut file = std::fs::File::open(path).ok()?;
-    let until = until.min(file.metadata().ok()?.len());
-    let mut window = 256 * 1024;
-    loop {
-        let start = until.saturating_sub(window);
-        let mut buf = vec![0; (until - start) as usize];
-        file.seek(SeekFrom::Start(start)).ok()?;
-        file.read_exact(&mut buf).ok()?;
-        // Unless the window reaches the start, its first line is cut off.
-        let body = match (start, buf.iter().position(|&b| b == b'\n')) {
-            (0, _) => &buf[..],
-            (_, Some(i)) => &buf[i + 1..],
-            (_, None) => &[][..],
-        };
-        let reply = body
-            .rsplit(|&b| b == b'\n')
-            .filter(|line| {
-                std::str::from_utf8(line).is_ok_and(|l| l.contains(r#""type":"assistant""#))
-            })
-            .find_map(|line| {
-                let entry = serde_json::from_slice::<Value>(line).ok()?;
-                if entry.get("type")? != "assistant"
-                    || entry.get("isSidechain").and_then(Value::as_bool) == Some(true)
-                {
-                    return None;
-                }
-                last_reply([json!({"type": "assistant", "message": entry.get("message")})].iter())
-            });
-        if reply.is_some() || start == 0 {
-            return reply;
-        }
-        window *= 4;
+/// What the chat view shows of a transcript's line, if anything.
+fn history_entry(line: &[u8]) -> Option<Value> {
+    let entry = serde_json::from_slice::<Value>(line).ok()?;
+    if entry.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+        return None;
     }
+    if let Some(peer) = peer_event(&entry) {
+        return Some(peer);
+    }
+    let kind = entry.get("type").and_then(Value::as_str);
+    if !matches!(kind, Some("user") | Some("assistant")) {
+        return None;
+    }
+    let mut slim = json!({ "type": kind, "message": entry.get("message") });
+    if let Some(ts) = entry.get("timestamp").filter(|t| t.is_string()) {
+        slim["timestamp"] = ts.clone();
+    }
+    for flag in ["isMeta", "isCompactSummary"] {
+        if entry.get(flag).and_then(Value::as_bool) == Some(true) {
+            slim[flag] = json!(true);
+        }
+    }
+    Some(trim_event(slim))
+}
+
+/// `last_reply` of a transcript's first `until` bytes.
+fn transcript_last_reply(path: &Path, until: u64) -> Option<String> {
+    let mut reply = None;
+    lines_back(path, until, |line| {
+        reply = reply_in(line);
+        match reply {
+            Some(_) => ControlFlow::Break(()),
+            None => ControlFlow::Continue(()),
+        }
+    });
+    reply
+}
+
+fn reply_in(line: &[u8]) -> Option<String> {
+    memmem::find(line, br#""type":"assistant""#)?;
+    let entry = serde_json::from_slice::<Value>(line).ok()?;
+    if entry.get("type")? != "assistant"
+        || entry.get("isSidechain").and_then(Value::as_bool) == Some(true)
+    {
+        return None;
+    }
+    last_reply([json!({"type": "assistant", "message": entry.get("message")})].iter())
 }
 
 fn write_line(stdin: &mut ChildStdin, msg: &Value) -> Result<(), String> {
@@ -2021,57 +2005,80 @@ pub async fn chat_image(
 const IMAGE_MEDIA_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 fn transcript_image(path: &Path, want: ImageOf) -> Option<TranscriptImage> {
-    let file = std::fs::File::open(path).ok()?;
-    let contains = |line: &[u8], needle: &[u8]| line.windows(needle.len()).any(|w| w == needle);
-    let mut reads = HashSet::new();
-    let mut found = None;
-    for line in BufReader::new(file).split(b'\n') {
-        let Ok(line) = line else { break };
-        let read_call = matches!(want, ImageOf::ReadOf(_)) && contains(&line, b"\"Read\"");
-        if !read_call && !contains(&line, b"\"type\":\"image\"") {
-            continue;
-        }
-        let Ok(entry) = serde_json::from_slice::<Value>(&line) else {
-            continue;
-        };
-        let blocks = entry.pointer("/message/content").and_then(Value::as_array);
-        for block in blocks.into_iter().flatten() {
-            match block.get("type").and_then(Value::as_str) {
-                Some("tool_use") => {
-                    let ImageOf::ReadOf(want_path) = want else {
-                        continue;
-                    };
-                    let is_read = block.get("name").and_then(Value::as_str) == Some("Read");
-                    let file_path = block.pointer("/input/file_path").and_then(Value::as_str);
-                    if let (true, Some(Value::String(id))) =
-                        (is_read && file_path == Some(want_path), block.get("id"))
-                    {
-                        reads.insert(id.clone());
-                    }
+    match want {
+        ImageOf::ToolUse(id) => tool_image(path, id),
+        ImageOf::ReadOf(file) => {
+            let mut found = None;
+            // A Read that failed or still runs has no image, an earlier one may.
+            lines_back(path, u64::MAX, |line| {
+                found = read_ids(line, file)
+                    .iter()
+                    .rev()
+                    .find_map(|id| tool_image(path, id));
+                match found {
+                    Some(_) => ControlFlow::Break(()),
+                    None => ControlFlow::Continue(()),
                 }
-                Some("tool_result") => {
-                    let Some(rid) = block.get("tool_use_id").and_then(Value::as_str) else {
-                        continue;
-                    };
-                    let wanted = match want {
-                        ImageOf::ToolUse(t) => rid == t,
-                        ImageOf::ReadOf(_) => reads.contains(rid),
-                    };
-                    if !wanted {
-                        continue;
-                    }
-                    if let Some(image) = first_image(block.get("content")) {
-                        if matches!(want, ImageOf::ToolUse(_)) {
-                            return Some(image);
-                        }
-                        found = Some(image);
-                    }
-                }
-                _ => {}
-            }
+            });
+            found
         }
     }
+}
+
+/// The ids of a line's Read calls of `file`.
+fn read_ids(line: &[u8], file: &str) -> Vec<String> {
+    if memmem::find(line, b"\"Read\"").is_none() {
+        return Vec::new();
+    }
+    let blocks = content_blocks(line);
+    let calls = blocks.iter().filter(|b| {
+        let at = |path| b.pointer(path).and_then(Value::as_str);
+        at("/type") == Some("tool_use")
+            && at("/name") == Some("Read")
+            && at("/input/file_path") == Some(file)
+    });
+    calls
+        .filter_map(|b| Some(b.get("id")?.as_str()?.to_string()))
+        .collect()
+}
+
+/// The image the tool call `id` returned. Its result comes after the call, so
+/// nothing before that is read.
+fn tool_image(path: &Path, id: &str) -> Option<TranscriptImage> {
+    let quoted = json!(id).to_string();
+    let named = memmem::Finder::new(quoted.as_bytes());
+    let mut found = None;
+    lines_back(path, u64::MAX, |line| {
+        if named.find(line).is_none() {
+            return ControlFlow::Continue(());
+        }
+        for block in content_blocks(line) {
+            let is = |key: &str, v: &str| block.get(key).and_then(Value::as_str) == Some(v);
+            if is("type", "tool_result") && is("tool_use_id", id) {
+                found = first_image(block.get("content"));
+            }
+            if found.is_some() || (is("type", "tool_use") && is("id", id)) {
+                return ControlFlow::Break(());
+            }
+        }
+        ControlFlow::Continue(())
+    });
     found
+}
+
+/// The blocks of a message. claude also writes copies of messages, in entries
+/// of another type and out of order: those don't count.
+fn content_blocks(line: &[u8]) -> Vec<Value> {
+    let Ok(mut entry) = serde_json::from_slice::<Value>(line) else {
+        return Vec::new();
+    };
+    if !matches!(str_at(&entry, "/type"), "user" | "assistant") {
+        return Vec::new();
+    }
+    match entry.pointer_mut("/message/content").map(Value::take) {
+        Some(Value::Array(blocks)) => blocks,
+        _ => Vec::new(),
+    }
 }
 
 fn first_image(content: Option<&Value>) -> Option<TranscriptImage> {
@@ -2908,6 +2915,11 @@ mod tests {
             result("t3", "image/png", "BBB"),
             call("t4", "Read", read("/tmp/c.svg")),
             result("t4", "image/svg+xml", "SVG"),
+            call("t5", "Read", read("/tmp/d.png")),
+            result("t5", "image/png", "DDD"),
+            call("t6", "Read", read("/tmp/d.png")),
+            json!({"type": "api-request-blob",
+                "message": call("t3", "Read", read("/tmp/a.png"))["message"]}),
         ];
         let path = std::env::temp_dir().join(format!("mandor-images-{}.jsonl", std::process::id()));
         let body: Vec<String> = lines.iter().map(Value::to_string).collect();
@@ -2922,6 +2934,17 @@ mod tests {
         assert_eq!(data(ImageOf::ToolUse("t2")).as_deref(), Some("BASH"));
         assert_eq!(data(ImageOf::ReadOf("/tmp/c.svg")), None);
         assert_eq!(data(ImageOf::ToolUse("missing")), None);
+        assert_eq!(data(ImageOf::ToolUse("t6")), None);
+        assert_eq!(
+            data(ImageOf::ReadOf("/tmp/d.png")).as_deref(),
+            Some("DDD"),
+            "the latest Read has no image yet"
+        );
+        assert_eq!(
+            data(ImageOf::ToolUse("t3")).as_deref(),
+            Some("BBB"),
+            "a copy of the call after its result hides nothing"
+        );
         assert_eq!(
             transcript_image(&path, ImageOf::ToolUse("t3")).map(|i| i.media_type),
             Some("image/png".to_string())
