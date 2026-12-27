@@ -89,16 +89,6 @@ a component brings its own colour, or when a component is missing from the galle
 Rune has no releases, so `Cargo.toml` names an exact commit. Move it on purpose, in a commit
 of its own, and repeat the measurements below. The first download is about 340 MB.
 
-The commit is on the branch `mandor` of [a copy of Rune](https://github.com/otezz/rune): Rune's own
-6e57ad7, and on top of it what Mandor needs from later:
-
-- dragging the text cursor on an iPhone, and a size check that 32-bit Android can't pass: both are in
-  Rune's `dev` already
-- dragging the text cursor on Android while the keyboard composes a word: ours, on the branch
-  `android-caret-while-composing`
-
-Go back to Rune's own repository once a commit there has all of them.
-
 Its API is listed in `docs/api-index.md` in its own repository.
 
 ## What is done
