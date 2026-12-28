@@ -861,6 +861,17 @@ impl App {
         }
     }
 
+    pub fn flip_plan(&mut self) {
+        let found = self.find.take().is_some();
+        let Some(c) = self.conversation_mut() else {
+            return;
+        };
+        // Looking for something had only covered it.
+        if !(found && c.plan().is_some_and(|(.., shown)| shown)) {
+            c.flip_plan();
+        }
+    }
+
     /// Sends the answers to claude's questions once all are given.
     pub fn send_answers(&mut self) {
         if let Some(response) = self.conversation().and_then(Conversation::answered) {

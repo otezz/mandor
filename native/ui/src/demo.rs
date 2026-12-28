@@ -380,7 +380,35 @@ pub fn question() -> App {
 }
 
 pub fn plan() -> App {
-    let plan = "## Send the rename\n\n1. Add `session.renamed` to the server's events\n2. Update the title when it arrives\n3. Test with two clients";
+    let plan = "\
+# Send the rename
+
+**Branch:** `send-rename` off `main`
+
+## Context
+
+A session that is renamed on one client keeps its old title on the others until they connect again. \
+The server knows the new name, but tells nobody.
+
+## Changes
+
+1. Add `session.renamed` to the server's events, with the session's id and its new title
+2. Update the title in the sidebar and the header when it arrives
+3. Leave a title alone while the user is writing one
+
+```rust
+events.send(Event::SessionRenamed { id, title });
+```
+
+## Tests
+
+- Two clients: a rename on one shows on the other
+- A rename while the other client is away shows when it is back
+- A name that is being written isn't overwritten
+
+## Not part of this
+
+Renaming groups, which goes another way.";
     asking("ExitPlanMode", &json!({ "plan": plan }))
 }
 
@@ -392,6 +420,7 @@ fn asking(tool: &str, input: &Value) -> App {
     events.push(ask("ask", tool, input));
     app.put_conversation(here("titles"), conversation("titles", &events));
     app.current = Some(here("titles"));
+    app.shown = Shown::Session;
     app
 }
 

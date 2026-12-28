@@ -4,7 +4,7 @@ use crate::app::{App, Confirm, Dialog, Dragged, From, Menu, NAME_HERE, Shown, Ta
 use crate::components::icons::{CLOCK, CLOSE, GEAR, LAPTOP, MOON, PEN, PERSON, PLUS, RESTART};
 use crate::components::{
     attention_line, chosen_row, empty_line, footer_bar, footer_text, group_header, icon_button,
-    kept_mark, label_header, landing_mark, menu, menu_item, menu_off, mini_button, name_field,
+    kept_mark, label_header, landing_mark, menu, menu_off, menu_session, mini_button, name_field,
     nav_button, nav_list, notice_button, page_head, place_header, pr_mark, row_actions, row_list,
     search_field, session_row, shared_line, sidebar_panel, tab, tab_bar, wide_menu,
 };
@@ -307,12 +307,8 @@ fn attention_item(ui: &Ui, a: Attention) -> El {
     } else {
         "Finished"
     };
-    let about = match a.place.as_str() {
-        "" => state.to_owned(),
-        place => format!("{state} \u{b7} {place}"),
-    };
     let narrow = ui.narrow;
-    menu_item(ui, &a.title, &about, false)
+    menu_session(ui, &a.title, state, a.asks, &a.place)
         .key(format!("attention-{}", row_key(&a.at)))
         .on_press(move |app: &mut App, tx: &mut Tx| {
             app.menu = None;

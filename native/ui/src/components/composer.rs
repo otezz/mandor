@@ -757,6 +757,19 @@ pub fn menu_item_with(ui: &Ui, lead: El, label: &str, chosen: bool) -> El {
     menu_choice(ui, Some(lead), label, "", chosen)
 }
 
+/// A session in a `menu`: what it does now, in red when it waits for the user, and where it is.
+pub fn menu_session(ui: &Ui, name: &str, state: &str, asks: bool, place: &str) -> El {
+    let color = if asks { ui.c.needs } else { ui.c.quiet };
+    let small = |words: &str| text(words).font(ui.small());
+    let mut about = row().gap(space::S1).child(small(state).color(color));
+    if !place.is_empty() {
+        let place = small(&format!("\u{b7} {place}")).color(ui.c.quiet);
+        about = about.child(place.min_w(0.0).truncate());
+    }
+    pressable(ui, menu_row(ui, None, name, Some(about), ui.c.text))
+        .label(format!("{name}, {state}"))
+}
+
 fn menu_choice(ui: &Ui, lead: Option<El>, label: &str, about: &str, chosen: bool) -> El {
     let item = menu_line(ui, lead, label, about, ui.c.text);
     if chosen {
@@ -767,24 +780,31 @@ fn menu_choice(ui: &Ui, lead: Option<El>, label: &str, about: &str, chosen: bool
 }
 
 fn menu_line(ui: &Ui, lead: Option<El>, label: &str, about: &str, color: Color) -> El {
-    menu_words(ui, lead, label, about, color)
-        .hover_fill(ui.c.control)
-        .focusable(true)
+    pressable(ui, menu_words(ui, lead, label, about, color))
+}
+
+fn pressable(ui: &Ui, item: El) -> El {
+    item.hover_fill(ui.c.control).focusable(true)
 }
 
 fn menu_words(ui: &Ui, lead: Option<El>, label: &str, about: &str, color: Color) -> El {
-    let mut words = col()
+    let small = || text(about).font(ui.small()).color(ui.c.quiet).truncate();
+    let about = (!about.is_empty()).then(small);
+    menu_row(ui, lead, label, about, color)
+}
+
+fn menu_row(ui: &Ui, lead: Option<El>, label: &str, about: Option<El>, color: Color) -> El {
+    let pad = if about.is_some() { 5.0 } else { 0.0 };
+    let words = col()
         .grow(1.0)
         .min_w(0.0)
-        .child(text(label).font(ui.body()).color(color).truncate());
-    if !about.is_empty() {
-        words = words.child(text(about).font(ui.small()).color(ui.c.quiet).truncate());
-    }
+        .child(text(label).font(ui.body()).color(color).truncate())
+        .children(about);
     row()
         .w_full()
         .min_h(ui.pick(32.0, 44.0))
         .px(space::S2)
-        .py(if about.is_empty() { 0.0 } else { 5.0 })
+        .py(pad)
         .gap(space::S3)
         .center_y()
         .radius(radius::SMALL)

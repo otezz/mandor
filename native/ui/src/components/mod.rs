@@ -23,17 +23,17 @@ pub use button::{
 pub use chat::{
     CodeActions, FOUND, Links, Seek, ToolLine, answers_card, bubble, bubble_foot, code_block,
     diff_block, disclosure, event_line, event_with, live_line, mark_found, nest, nothing,
-    peer_card, peer_head, picture, picture_viewer, prose, small_prose, stack, thought,
-    thought_step, thumbnail, todo_list, tool_row, transcript, transcript_row, under_bubble,
-    under_reply,
+    peer_card, peer_head, picture, picture_viewer, prose, reading_page, small_prose, stack,
+    thought, thought_step, thumbnail, todo_list, tool_row, transcript, transcript_row,
+    under_bubble, under_reply,
 };
 pub use choices::{choices_menu, menu_link, menu_switch};
 pub use composer::{
     BoxFor, above_box, ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row,
     box_foot, button, choice, choice_list, divider, dock, drop_note, fact_line, field_with,
     file_chip, jump_button, line_fact, link_button, menu, menu_at, menu_danger, menu_divider,
-    menu_item, menu_item_with, menu_off, menu_part, message_box, message_field, picker,
-    picker_more, picker_row, picker_with, question_list, question_part, remove_button,
+    menu_item, menu_item_with, menu_off, menu_part, menu_session, message_box, message_field,
+    picker, picker_more, picker_row, picker_with, question_list, question_part, remove_button,
     resting_field, send_button, shell_mark, spacer, suggestion, suggestion_list, take_button,
     waiting_button, wide_menu,
 };

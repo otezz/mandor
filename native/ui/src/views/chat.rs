@@ -10,6 +10,7 @@ pub(crate) use find::hits;
 pub use servers::servers_dialog;
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use find::Marks;
 
@@ -18,7 +19,8 @@ use rune::{El, Tx};
 use crate::app::{App, Menu, transcript_key};
 use crate::chat::Kind;
 use crate::components::{
-    live_line, note, nothing, picture_viewer, tasks_button, transcript, transcript_row, usage,
+    CodeActions, Seek, live_line, note, nothing, picture_viewer, prose, reading_page, tasks_button,
+    transcript, transcript_row, usage,
 };
 use crate::conversation::{Conversation, Load, Sending};
 use crate::sessions::SessionRef;
@@ -29,8 +31,40 @@ use crate::when::span_text;
 pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> Vec<El> {
     let find = app.find.as_ref().filter(|_| current);
     let bar = find.map(|f| find::bar(ui, f));
-    let rest = [body(app, ui, at), composer::view(app, ui, at, current)];
+    let shown = app.conversation_of(at);
+    let plan = shown.and_then(|c| shown_plan(app, c, current));
+    let body = match plan {
+        Some((id, plan)) => plan_page(app, ui, id, plan),
+        None => body(app, ui, at),
+    };
+    let rest = [body, composer::view(app, ui, at, current)];
     bar.into_iter().chain(rest).collect()
+}
+
+/// The plan that has the conversation's place, by its request. What is looked for is in the
+/// conversation, so that comes back then.
+fn shown_plan<'a>(
+    app: &App,
+    c: &'a Conversation,
+    current: bool,
+) -> Option<(&'a str, &'a Arc<str>)> {
+    let finds = current && app.find.is_some();
+    let (id, plan, shown) = c.plan()?;
+    (shown && !finds).then_some((id, plan))
+}
+
+fn plan_page(app: &App, ui: &Ui, id: &str, plan: &Arc<str>) -> El {
+    let words = prose(
+        ui,
+        plan,
+        false,
+        Seek::default(),
+        |_| None,
+        App::view_picture,
+        CodeActions::copy(App::copy),
+        app.links(),
+    );
+    reading_page(ui, format!("plan-{id}"), words).on_selection_change(App::selection_changed)
 }
 
 /// What the header says about the session, at its end.

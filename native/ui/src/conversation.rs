@@ -62,6 +62,8 @@ pub struct Conversation {
     pub answer: Answer,
     /// Rows the user has folded or unfolded, against how they start out.
     toggled: HashSet<String>,
+    /// The plan the user has put aside to see the conversation, by its request.
+    plan_aside: Option<String>,
     /// Events that came while the conversation was being read.
     early: Vec<Value>,
     pub pictures: Pictures,
@@ -327,6 +329,21 @@ pub struct Given {
 }
 
 impl Conversation {
+    /// The plan that waits for an answer, by its request, and whether it is what the pane shows.
+    pub fn plan(&self) -> Option<(&str, &Arc<str>, bool)> {
+        let ask = self.model.asks.first()?;
+        let AskKind::Plan(plan) = &ask.kind else {
+            return None;
+        };
+        Some((&ask.id, plan, self.plan_aside.as_ref() != Some(&ask.id)))
+    }
+
+    /// Changes between the plan and the conversation.
+    pub fn flip_plan(&mut self) {
+        let shown = self.plan().filter(|(.., shown)| *shown);
+        self.plan_aside = shown.map(|(id, ..)| id.to_owned());
+    }
+
     pub fn given(&self, question: usize) -> Option<&Given> {
         self.answer.to.get(question)
     }

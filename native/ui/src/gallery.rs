@@ -789,6 +789,11 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
                     button(ui, "New", true),
                 ])),
             );
+    let plan = dialog_text(ui, "A plan, which has the conversation's place.");
+    let plan = col()
+        .w(400.0)
+        .h(60.0)
+        .child(reading_page(ui, "gallery-plan".into(), plan));
     let form = col().w(400.0).h(420.0).child(form_page(
         ui,
         "New session",
@@ -873,6 +878,8 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
     let items = [
         menu_item(ui, "Move to group", "lumen", false),
         menu_item(ui, "Mute notifications", "", true),
+        menu_session(ui, "Fix the export", "Waiting for you", true, "lumen"),
+        menu_session(ui, "Trim titles", "Finished", false, "lumen"),
         menu_divider(ui),
         menu_off(ui, "Copy"),
         menu_danger(ui, "Close session"),
@@ -939,7 +946,7 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         .child(
             panes([
                 parts,
-                column().child(page).child(form).child(settings),
+                column().child(page).child(plan).child(form).child(settings),
                 stack([asks, beside]),
             ])
             .padding(space::S5)

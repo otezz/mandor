@@ -89,3 +89,13 @@ fn nothing_found_says_so() {
     let rt = look_for(demo::app(), "xyzzy");
     assert_eq!(count(&rt), "Not found");
 }
+
+#[test]
+fn looking_for_words_brings_the_conversation_back_from_behind_a_plan() {
+    let mut rt = look_for(demo::plan(), "title");
+    assert!(rt.find("plan-ask").is_none() && rt.find("rows").is_some());
+    rt.click("flip-plan");
+    settle(&mut rt);
+    assert!(rt.state.find.is_none());
+    assert!(rt.find("plan-ask").is_some(), "the plan, not put aside");
+}

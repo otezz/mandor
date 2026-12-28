@@ -94,6 +94,21 @@ pub fn transcript_row(ui: &Ui, content: El) -> El {
     )
 }
 
+/// One long text in place of the conversation.
+pub fn reading_page(ui: &Ui, key: String, content: El) -> El {
+    let content = transcript_row(ui, content);
+    col()
+        .key(key)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(space::S4)
+        .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
+        .selection_group(true)
+        .child(content.pt(ui.pick(space::S4, space::S3)))
+}
+
 /// What the user said, with the pictures sent along. `waiting` for claude to take it in.
 pub fn bubble(ui: &Ui, words: &str, pictures: Vec<El>, waiting: bool) -> El {
     let mut inside = col()

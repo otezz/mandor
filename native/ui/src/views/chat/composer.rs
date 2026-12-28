@@ -11,6 +11,7 @@ use crate::conversation::{Conversation, Draft, Reply};
 use crate::sessions::SessionRef;
 use crate::style::Ui;
 use crate::views::chat::servers::{limit_facts, servers_fact};
+use crate::views::chat::shown_plan;
 
 fn box_key(at: &SessionRef) -> String {
     format!("box-{}", at.id)
@@ -36,7 +37,9 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
     };
     let mut inside = message_box(ui, box_key(at), focused, what);
     if let Some(ask) = ask {
-        inside = inside.child(asked(app, ui, c, ask)).child(divider(ui));
+        inside = inside
+            .child(asked(app, ui, c, ask, current))
+            .child(divider(ui));
     }
     inside = inside.children(attached(ui, draft));
     let hint = match ask.map(|a| &a.kind) {
@@ -83,7 +86,7 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
     let foot = foot(app, ui, c, at, draft, what, current);
     let inside = inside.child(field).child(foot);
     let mut dock = dock(ui).child(inside);
-    if !c.at_bottom && !c.is_empty() {
+    if !c.at_bottom && !c.is_empty() && shown_plan(app, c, current).is_none() {
         let transcript = transcript_key(at);
         let jump = jump_button(ui)
             .key("jump")
@@ -231,7 +234,7 @@ pub fn attached(ui: &Ui, draft: &Draft) -> Option<El> {
     any.then(|| attachment_row(pictures.chain(files)))
 }
 
-fn asked(app: &App, ui: &Ui, c: &Conversation, ask: &Ask) -> El {
+fn asked(app: &App, ui: &Ui, c: &Conversation, ask: &Ask, current: bool) -> El {
     let waiting = c.model.asks.len();
     let count = if waiting > 1 {
         format!("1 of {waiting}")
@@ -258,16 +261,19 @@ fn asked(app: &App, ui: &Ui, c: &Conversation, ask: &Ask) -> El {
                 .child(content)
                 .child(actions.child(answer("Deny", false, Reply::No)))
         }
-        AskKind::Plan(plan) => ask_panel(ui, &ask.title, &count, &ask.about)
-            .child(ask_detail(
-                ui,
-                small_prose(ui, plan, Seek::default(), App::copy, app.links()),
-            ))
-            .child(
+        AskKind::Plan(_) => {
+            let label = match shown_plan(app, c, current) {
+                Some(_) => "Show conversation",
+                None => "Show plan",
+            };
+            let flip = button(ui, label, false).key("flip-plan");
+            ask_panel(ui, &ask.title, &count, &ask.about).child(
                 ask_actions()
                     .child(answer("Start", true, Reply::Once))
-                    .child(answer("Keep planning", false, Reply::No)),
-            ),
+                    .child(answer("Keep planning", false, Reply::No))
+                    .child(flip.on_press(App::flip_plan)),
+            )
+        }
         AskKind::Questions(_) if ask.answering => {
             ask_panel(ui, &ask.title, "", "Sending your answers")
         }

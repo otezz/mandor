@@ -221,6 +221,34 @@ fn a_request_can_be_answered() {
 }
 
 #[test]
+fn a_plan_has_the_conversations_place_until_it_is_put_aside() {
+    let mut rt = window(demo::plan());
+    let shown = |rt: &Runtime<App>| {
+        let plan = rt.find("plan-ask").is_some();
+        assert_ne!(plan, rt.find("rows").is_some(), "one or the other");
+        plan
+    };
+    assert!(shown(&rt));
+    click(&mut rt, "flip-plan");
+    assert!(!shown(&rt));
+    click(&mut rt, "flip-plan");
+    assert!(shown(&rt));
+    click(&mut rt, "answer-Start");
+    let c = rt.state.conversation().unwrap();
+    assert!(c.model.asks[0].answering);
+}
+
+#[test]
+fn a_plan_put_aside_is_not_the_next_one() {
+    let mut app = demo::plan();
+    let c = app.conversation_mut().unwrap();
+    c.flip_plan();
+    assert!(!c.plan().unwrap().2);
+    c.model.asks[0].id = "next".into();
+    assert!(c.plan().unwrap().2);
+}
+
+#[test]
 fn a_queued_message_offers_its_actions() {
     let mut rt = window(demo::app());
     click(&mut rt, "session---config");
