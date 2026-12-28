@@ -84,6 +84,12 @@ clear its mark, again after each update:
 xattr -dr com.apple.quarantine /Applications/Mandor.app
 ```
 
+For `mandor` in a terminal, link it once from a folder in your `PATH`:
+
+```bash
+sudo ln -s /Applications/Mandor.app/Contents/MacOS/mandor /usr/local/bin/mandor
+```
+
 There is no Windows version.
 
 **Privacy prompts on macOS.** Mandor itself never reads your photos, contacts or folders. But macOS

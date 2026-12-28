@@ -116,7 +116,7 @@ pub fn set_at_boot(on: bool) -> Result<(), String> {
         };
     }
     if !there() {
-        let program = std::env::current_exe().map_err(|e| e.to_string())?;
+        let program = crate::restart::own_program().map_err(|e| e.to_string())?;
         let folder = config_folder().ok_or("there is no home folder")?;
         write(&folder.join("systemd/user").join(UNIT), &unit(&program))?;
         systemctl(&["daemon-reload"])?;
@@ -170,7 +170,7 @@ fn set_login_item(items: &Path, on: bool) -> Result<(), String> {
         _ => Ok(()),
     };
     if on {
-        let program = std::env::current_exe().map_err(|e| e.to_string())?;
+        let program = crate::restart::own_program().map_err(|e| e.to_string())?;
         write(&items.join(LOGIN_ITEM), &plist(&program))?;
     } else {
         remove(LOGIN_ITEM)?;

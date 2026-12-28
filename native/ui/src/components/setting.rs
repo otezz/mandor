@@ -1,11 +1,11 @@
 use qrcodegen::{QrCode, QrCodeEcc};
 use rune::edit::TextEdit;
-use rune::{Color, El, Shape, auto_grow, canvas, col, el, row, text, text_input};
+use rune::{El, Shape, auto_grow, canvas, col, el, row, text, text_input};
 
 use super::composer::button;
 use super::icons::{CHEVRON_RIGHT, small_icon};
 use super::layout::hairline;
-use crate::style::{COLUMN_W, Ui, radius, space};
+use crate::style::{COLUMN_W, QR_DARK, QR_LIGHT, Ui, radius, space};
 
 /// A page of settings in the reading column; it scrolls.
 pub fn settings_page(ui: &Ui, rows: impl IntoIterator<Item = El>) -> El {
@@ -175,8 +175,7 @@ pub fn text_area<S: 'static>(
         .child(auto_grow(input, 5, 10))
 }
 
-/// `words` as a QR code, black on white whatever the theme is, as cameras expect. `None` when they
-/// are too long for one.
+/// `words` as a QR code. `None` when they are too long for one.
 pub fn qr_code(words: &str) -> Option<El> {
     /// The edge of a dot, and the dots of white around the code that a camera needs to find it.
     const DOT: f32 = 5.0;
@@ -189,10 +188,10 @@ pub fn qr_code(words: &str) -> Option<El> {
         .flat_map(|y| across.clone().map(move |x| (x, y)));
     let dark = dots.filter(|(x, y)| code.get_module(*x, *y));
     let shape = dark.fold(Shape::new(), |shape, (x, y)| {
-        shape.rect([at(x), at(y), DOT, DOT], Color::BLACK)
+        shape.rect([at(x), at(y), DOT, DOT], QR_DARK)
     });
     let edge = at(code.size() + MARGIN);
-    let drawn = canvas(shape).size(edge, edge).fill(Color::WHITE);
+    let drawn = canvas(shape).size(edge, edge).fill(QR_LIGHT);
     Some(
         row()
             .w_full()

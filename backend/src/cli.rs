@@ -240,7 +240,7 @@ fn start() -> Result<(), String> {
     if service::start()? {
         return Ok(());
     }
-    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    let program = crate::restart::own_program().map_err(|e| e.to_string())?;
     detached(Command::new(program).arg("serve"))
 }
 
@@ -307,7 +307,7 @@ fn open() -> Result<(), String> {
 
 /// The window's program, beside this one.
 fn window() -> Option<PathBuf> {
-    let own = std::env::current_exe().ok()?;
+    let own = crate::restart::own_program().ok()?;
     beside(&own)
 }
 

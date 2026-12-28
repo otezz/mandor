@@ -15,6 +15,13 @@ const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// Between two turns, as when one session answers another, nothing works for a moment.
 const QUIET_FOR: Duration = Duration::from_secs(10);
 
+/// This program's file, not a link that it was started by: its window lies beside the file.
+/// Linux tells the file anyway.
+pub fn own_program() -> std::io::Result<PathBuf> {
+    let program = std::env::current_exe()?;
+    Ok(program.canonicalize().unwrap_or(program))
+}
+
 /// The program file and its time when it was started. Installing an update replaces the
 /// file while the old program goes on, so another time means that an update waits.
 pub struct Program {
@@ -24,7 +31,7 @@ pub struct Program {
 
 impl Default for Program {
     fn default() -> Self {
-        let exe = std::env::current_exe().ok();
+        let exe = own_program().ok();
         let modified = exe
             .as_ref()
             .and_then(|p| p.metadata().ok()?.modified().ok());

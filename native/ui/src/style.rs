@@ -33,6 +33,9 @@ pub const NARROW: f32 = 700.0;
 pub const SIDEBAR_W: f32 = 288.0;
 /// The band along the top of the window, with the window's own buttons in it.
 pub const TITLEBAR_H: f32 = 40.0;
+/// A QR code is dark on light whatever the theme is, as cameras expect.
+pub const QR_DARK: Color = Color::BLACK;
+pub const QR_LIGHT: Color = Color::WHITE;
 /// The widest a line of the conversation gets.
 pub const COLUMN_W: f32 = 696.0;
 /// The column of a form.
