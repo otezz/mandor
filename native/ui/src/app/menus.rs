@@ -5,6 +5,7 @@ use rune::{PopupMenuRequest, Tx};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::aside::Aside;
 use super::mcp::Servers;
 use super::naming::Joins;
 use super::settings::{Confirm, GroupEdit};
@@ -78,6 +79,8 @@ pub enum Dialog {
     },
     /// The MCP servers of the session on screen.
     Servers(Servers),
+    /// Questions on the side.
+    Aside(Aside),
     Confirm(Confirm),
     /// Which earlier session to go on with, from `App::start`.
     Earlier,

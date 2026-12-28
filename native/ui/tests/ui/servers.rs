@@ -116,3 +116,17 @@ fn what_is_known_never_covers_the_computers_name() {
         assert!(w > 60.0, "no room for the name at {width}: {w}");
     }
 }
+
+#[test]
+fn a_question_on_the_side_has_a_dialog_of_its_own() {
+    let app = demo::aside();
+    let entries = app.conversation().unwrap().model.entries.len();
+    let mut rt = window(app);
+    for key in ["asked-0", "answer-0", "asked-1", "answer-1", "aside-ask"] {
+        assert!(has(&rt, key), "no {key}");
+    }
+    click(&mut rt, "aside-close");
+    assert!(rt.state.dialog.is_none());
+    let now = rt.state.conversation().unwrap().model.entries.len();
+    assert_eq!(now, entries, "nothing of it is in the conversation");
+}

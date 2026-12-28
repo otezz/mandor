@@ -2,6 +2,7 @@
 
 mod approvals;
 mod arrange;
+mod aside;
 mod bell;
 mod chats;
 mod compose;
@@ -55,6 +56,7 @@ use crate::theme::{DEFAULT_THEME, Theme, builtin};
 
 pub use approvals::Approval;
 pub use arrange::Dragged;
+pub use aside::{ASIDE, Aside, Asked};
 pub use bell::FILE as BELL_FILE;
 pub use chats::{COMPOSER, Menu, short_path};
 use chats::{ChatMsg, Chats};

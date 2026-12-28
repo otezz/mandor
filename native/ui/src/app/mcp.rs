@@ -33,7 +33,10 @@ pub enum Act {
 
 /// Whether the window answers this command itself.
 pub(super) fn is_own_command(text: &str) -> bool {
-    matches!(text.split_whitespace().next(), Some("/mcp" | "/usage"))
+    matches!(
+        text.split_whitespace().next(),
+        Some("/btw" | "/mcp" | "/usage")
+    )
 }
 
 impl App {
@@ -41,13 +44,15 @@ impl App {
     pub fn typed_own_command(&self) -> bool {
         matches!(
             crate::typing::typed(&self.chats.draft.text).trim(),
-            "/mcp" | "/usage"
+            "/btw" | "/mcp" | "/usage"
         )
     }
 
     /// Commands the window answers itself. Whether `text` was one.
     pub(super) fn own_command(&mut self, text: &str) -> bool {
-        match text.split_whitespace().next().unwrap_or("") {
+        let (name, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+        match name {
+            "/btw" => self.open_aside(rest),
             "/mcp" => self.open_servers(),
             "/usage" => self.open_usage(),
             _ => return false,

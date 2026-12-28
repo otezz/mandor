@@ -99,6 +99,7 @@ Its API is listed in `docs/api-index.md` in its own repository.
 - [x] Sidebar: other machines, other profiles
 - [x] Title bar drawn by the app, with the window's buttons in it
 - [x] A color for the title bar, kept for each window
+- [x] `/btw`: a question on the side, which stays out of the conversation
 - [x] Header and conversation
 - [x] Message box, permission requests, questions, plan approval
 - [x] New session (also incognito) on a page of its own in place of the session; resuming an earlier one in a dialog

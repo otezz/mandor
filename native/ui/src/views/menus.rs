@@ -12,7 +12,7 @@ use crate::components::*;
 use crate::sessions::{Place, Section, SessionRef};
 use crate::settings::{Line, Program};
 use crate::style::Ui;
-use crate::views::chat::servers_dialog;
+use crate::views::chat::{aside_dialog, servers_dialog};
 use crate::views::settings::{confirm_dialog, group_dialog};
 use crate::views::start;
 
@@ -414,6 +414,7 @@ fn open_dialog(app: &App, ui: &Ui, open: &Dialog) -> El {
         Dialog::Confirm(what) => confirm_dialog(app, ui, what),
         Dialog::Group(g) => group_dialog(app, ui, g),
         Dialog::Servers(s) => servers_dialog(app, ui, s),
+        Dialog::Aside(aside) => aside_dialog(app, ui, aside),
     }
 }
 

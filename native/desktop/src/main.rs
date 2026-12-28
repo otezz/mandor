@@ -140,6 +140,9 @@ const SCENES: &[Scene] = &[
         replace(a, demo::servers());
         a.menu = Some(Menu::Tasks);
     }),
+    ("aside", |a| {
+        replace(a, demo::aside());
+    }),
     ("servers", |a| {
         replace(a, demo::servers());
         a.open_servers();

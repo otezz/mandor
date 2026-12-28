@@ -66,6 +66,17 @@ pub fn servers() -> App {
     app
 }
 
+/// Two questions on the side, the second one just asked.
+pub fn aside() -> App {
+    let mut app = app();
+    let answer = "Because a **half-open socket** reports nothing. The browser only notices once it \
+        writes, and `EventSource` never writes.\n\n- 25 seconds is just over two heartbeats\n\
+        - a shorter limit would drop slow phones";
+    app.put_aside("why 25 seconds and not 10?", Some(answer));
+    app.put_aside("where is the heartbeat sent from?", None);
+    app
+}
+
 /// Closing a session that has a worktree.
 pub fn close() -> Dialog {
     Dialog::Close {

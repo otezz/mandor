@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::compose::Suggest;
 use super::mcp::is_own_command;
 use super::menus::profiled;
-use super::{App, Link, Msg, transcript_key};
+use super::{ASIDE, App, Dialog, Link, Msg, transcript_key};
 use crate::api::Api;
 use crate::chat::text::shell_words;
 use crate::chat::{AskKind, ChatModel, Signal};
@@ -37,6 +37,8 @@ pub struct Chats {
     /// What is still being made ready to add, by number, and the session it is for.
     pub(super) adding: Vec<(u64, SessionRef)>,
     pub(super) adds: u64,
+    /// How many dialogs for questions on the side there were.
+    pub(super) asides: u64,
     pub(super) waiting: Vec<Waiting>,
     /// A queued message being taken back to edit, with its pictures.
     editing: Option<(String, Vec<Attachment>)>,
@@ -147,6 +149,8 @@ pub enum ChatMsg {
     NotSent(u64, Draft, String),
     /// A call to an MCP server went out under this name, or didn't.
     ServerCall(String, Result<String>),
+    /// The question of that dialog went out under this name, or didn't.
+    Aside(u64, Result<String, String>),
     /// A queued message's pictures, before it is taken back.
     Editing(String, Vec<Attachment>),
 }
@@ -439,6 +443,7 @@ impl App {
                     let login = c.servers.login.is_some();
                     let over = c.servers.answered(&request, &response);
                     self.after_servers(at, over, login);
+                    self.aside_answered(at, &request, &response);
                 }
             }
         }
@@ -556,6 +561,7 @@ impl App {
                 c.model.say(&why, true);
                 self.draft_for(at).put_before(draft);
             }
+            ChatMsg::Aside(number, sent) => self.aside_sent(number, sent),
             ChatMsg::Editing(uuid, images) => {
                 self.chats.editing = Some((uuid.clone(), images));
                 let request = json!({ "subtype": "cancel_async_message", "message_uuid": uuid });
@@ -654,6 +660,12 @@ impl App {
         if self.send_draft(&at, ask) {
             tx.scroll_to_bottom(transcript_key(&at));
         }
+        // With the question already asked, a phone's keyboard would only cover the answer.
+        if let Some(Dialog::Aside(aside)) = &self.dialog
+            && !(self.phone && aside.waits())
+        {
+            tx.focus_when_shown(ASIDE, false);
+        }
         self.keep_drafts();
     }
 
@@ -734,16 +746,16 @@ impl App {
         if !self.chats.open.contains_key(at) {
             return false;
         }
+        if self.own_command(&text) {
+            self.take_draft(at);
+            return false;
+        }
         if ask.is_some() && !pictures {
             self.take_draft(at);
             self.answer_instead(at, text);
             return false;
         }
         if command.as_deref() == Some("") {
-            return false;
-        }
-        if self.own_command(&text) {
-            self.take_draft(at);
             return false;
         }
         let Some(c) = self.chats.open.get_mut(at) else {

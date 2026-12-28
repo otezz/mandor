@@ -134,6 +134,29 @@ pub fn dialog_list(ui: &Ui, key: &'static str, rows: impl IntoIterator<Item = El
         .scroll(rune::ScrollSpec::default())
 }
 
+/// What the user asked in a `dialog_talk`.
+pub fn talk_question(ui: &Ui, words: &str) -> El {
+    text(words)
+        .font(ui.body_strong())
+        .color(ui.c.text)
+        .w_full()
+        .wrap_anywhere()
+        .selectable(true)
+}
+
+/// A short talk in a dialog, which stays at its end.
+pub fn dialog_talk(key: &'static str, rows: impl IntoIterator<Item = El>) -> El {
+    let rows = col().w_full().gap(space::S3).children(rows);
+    col()
+        .key(key)
+        .w_full()
+        .max_h(420.0)
+        .min_h(0.0)
+        .shrink()
+        .scroll(rune::ScrollSpec::stick_bottom())
+        .child(rows)
+}
+
 /// A list as high as its rows, in a frame of its own.
 pub fn framed_list(ui: &Ui, key: &'static str, rows: impl IntoIterator<Item = El>) -> El {
     col()

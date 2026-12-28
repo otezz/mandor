@@ -881,6 +881,10 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         "Choose a folder",
         [
             dialog_text(ui, "~/code"),
+            dialog_talk(
+                "gallery-talk",
+                [talk_question(ui, "Why 25?"), live_line(ui, "Thinking")],
+            ),
             dialog_list(
                 ui,
                 "gallery-list",

@@ -1,10 +1,12 @@
 //! A chat session: the conversation, and the message box under it.
 
+mod aside;
 mod composer;
 mod entry;
 mod find;
 mod servers;
 
+pub use aside::aside_dialog;
 pub use composer::{open_menu, suggestions};
 pub(crate) use find::hits;
 pub use servers::servers_dialog;

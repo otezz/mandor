@@ -38,9 +38,9 @@ pub use composer::{
     waiting_button, wide_menu,
 };
 pub use dialog::{
-    address_field, asking_dialog, check_row, dialog, dialog_list, dialog_text, end_buttons,
-    field_pair, file_row, folder_row, form_page, framed_list, prefixed_field, secret_field,
-    select_field, text_field,
+    address_field, asking_dialog, check_row, dialog, dialog_list, dialog_talk, dialog_text,
+    end_buttons, field_pair, file_row, folder_row, form_page, framed_list, prefixed_field,
+    secret_field, select_field, talk_question, text_field,
 };
 pub use field::{field_end, find_bar, name_field, search_field};
 pub use layout::{

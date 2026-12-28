@@ -44,13 +44,17 @@ pub struct Server {
 }
 
 /// Commands the window answers itself, whether or not claude lists them.
-static OWN: LazyLock<[Command; 2]> = LazyLock::new(|| {
+static OWN: LazyLock<[Command; 3]> = LazyLock::new(|| {
     let own = |name: &str, description: &str| Command {
         name: name.into(),
         description: description.into(),
         ..Command::default()
     };
     [
+        own(
+            "btw",
+            "Ask something on the side, without adding it to the conversation",
+        ),
         own("mcp", "Manage the MCP servers"),
         own("usage", "What is used of the context and the limits"),
     ]
