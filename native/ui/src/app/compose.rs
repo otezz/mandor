@@ -63,7 +63,7 @@ impl Held {
     }
 }
 
-enum Source {
+pub(super) enum Source {
     File(Held),
     Picture(std::sync::Arc<[u8]>),
     Photo(FileHandle),
@@ -220,11 +220,14 @@ impl App {
         self.add(files.into_iter().map(Source::File).collect());
     }
 
-    /// Makes these ready off the window's thread: `Msg::Added` brings them back.
     fn add(&mut self, sources: Vec<Source>) {
-        let Some(at) = self.current.clone() else {
-            return;
-        };
+        if let Some(at) = self.current.clone() {
+            self.add_to(at, sources);
+        }
+    }
+
+    /// Makes these ready off the window's thread: `Msg::Added` brings them back.
+    pub(super) fn add_to(&mut self, at: SessionRef, sources: Vec<Source>) {
         let number = self.begin_adding(&at);
         let (link, api) = (self.link.clone(), self.link.api.clone());
         crate::task::run(async move || {

@@ -19,6 +19,7 @@ mod page;
 mod scan;
 mod settings;
 mod share;
+mod shoot;
 mod split;
 mod start;
 mod terminals;
@@ -72,6 +73,7 @@ pub use scan::{Found, Scanner, is_mandors};
 use settings::SettingsMsg;
 pub use settings::{Confirm, GroupEdit};
 pub use share::Shared;
+pub use shoot::{Camera, Taken};
 pub use split::{pane_key, transcript_key};
 use start::StartMsg;
 pub use start::{EARLIER, START_NAME};
@@ -145,6 +147,7 @@ pub enum Msg {
     Device,
     /// The link of a QR code, or why there is none.
     Scanned(Result<String, String>),
+    Shot(SessionRef, Result<Vec<u8>, String>),
     Push(Result<Push>),
     /// To close a session, once it is known whether it has a worktree.
     AskClose(SessionRef, Option<Worktree>),
@@ -339,6 +342,7 @@ pub struct App {
     device: Option<&'static dyn Device>,
     /// Reads QR codes, where there is a camera for it.
     scanner: Option<&'static dyn Scanner>,
+    camera: Option<&'static dyn Camera>,
     registered: Option<Registration>,
     /// The sessions on screen that `device` was told last.
     on_device: Vec<String>,
@@ -446,6 +450,7 @@ impl App {
             sharing: None,
             device: None,
             scanner: None,
+            camera: None,
             registered: None,
             on_device: Vec::new(),
             connecting: None,
@@ -674,6 +679,10 @@ impl App {
             }
             Msg::Device => self.device_changed(),
             Msg::Scanned(found) => self.scanned(found),
+            Msg::Shot(at, taken) => {
+                self.shot(at, taken);
+                true
+            }
             Msg::Push(push) => {
                 self.push_changed(push);
                 true

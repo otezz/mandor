@@ -1144,9 +1144,38 @@ mod tests {
         rt.click(Menu::Add.key());
         rt.frame(0.02);
         assert!(rt.find("add-Files").is_some());
+        assert!(rt.find("add-Camera").is_none(), "without one");
         rt.click("add-Photos");
         rt.frame(0.02);
         assert!(rt.state.menu.is_none());
+    }
+
+    #[test]
+    fn a_phones_camera_adds_a_picture_to_the_session_it_was_opened_for() {
+        struct Fake;
+        impl crate::app::Camera for Fake {
+            fn shoot(&self, taken: crate::app::Taken) {
+                taken(Err("No camera today".into()));
+            }
+        }
+        let mut app = demo::app();
+        app.on_phone();
+        app.on_camera(&Fake);
+        app.shown = crate::app::Shown::Session;
+        let at = app.current.clone().unwrap();
+        let env = rune::Env::new(true, 1.0);
+        let mut rt = rune::Runtime::new(app, crate::views::root, (393.0, 800.0), env);
+        rt.frame(0.0);
+        rt.click(Menu::Add.key());
+        rt.frame(0.02);
+        rt.click("add-Camera");
+        assert!(rt.state.menu.is_none());
+        let app = &mut rt.state;
+        app.shot(at.clone(), Err("No camera today".into()));
+        assert_eq!(app.said().unwrap().words, "No camera today");
+        app.current = None;
+        app.shot(at.clone(), Ok(vec![0; 4]));
+        assert_eq!(app.chats.adding.last().unwrap().1, at);
     }
 
     #[test]

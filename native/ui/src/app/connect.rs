@@ -268,6 +268,9 @@ impl App {
             fresh.on_device(device);
         }
         fresh.scanner = self.scanner;
+        fresh.camera = self.camera;
+        fresh.colors = self.colors.take();
+        fresh.color = self.color;
         fresh.told = self.told.take();
         fresh.sharing = self.sharing.take();
         fresh.pictures = self.pictures.take();

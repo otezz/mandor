@@ -8,6 +8,9 @@
 typedef bool (*Seen)(const char *code);
 typedef void (*Ended)(const char *why);
 
+// What is in front in the app, also for `shoot.m`.
+UIViewController *mandor_front(void);
+
 static NSString *const HINT = @"Point the camera at the code that mandor status shows";
 static NSString *const OTHER =
     @"This isn't Mandor's code. Run mandor status on the computer to see it";
@@ -198,7 +201,7 @@ static UILabel *label(NSString *text) {
 
 @end
 
-static UIViewController *front(void) {
+UIViewController *mandor_front(void) {
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
         for (UIWindow *window in ((UIWindowScene *)scene).windows) {
@@ -212,7 +215,7 @@ static UIViewController *front(void) {
 }
 
 static void show(Seen seen, Ended ended) {
-    UIViewController *under = front();
+    UIViewController *under = mandor_front();
     if ([under isKindOfClass:MandorScan.class]) return;
     if (!under) return ended(BUSY.UTF8String);
 

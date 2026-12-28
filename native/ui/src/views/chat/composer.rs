@@ -436,11 +436,13 @@ pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
                         pick(a, tx);
                     })
             };
+            let camera = app.can_shoot();
+            let camera = camera.then(|| from("Camera", |a, _| a.shoot()));
             let places = [
                 from("Photos", App::pick_photos),
                 from("Files", App::pick_files),
             ];
-            ("", places.into())
+            ("", camera.into_iter().chain(places).collect())
         }
         _ => return None,
     };

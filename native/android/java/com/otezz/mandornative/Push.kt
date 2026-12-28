@@ -89,6 +89,7 @@ object Push {
             // The activity has loaded the library by now.
             attach()
             Scan.attach()
+            Shoot.attach()
             attached = true
         }
         asking?.let {
@@ -292,6 +293,7 @@ class MandorApplication : Application() {
         super.onCreate()
         Push.start(this)
         Scan.start(this)
+        Shoot.start(this)
     }
 }
 

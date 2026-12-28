@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use rune::{AppSpec, ColorScheme, Tx};
 
 use crate::api::Api;
-use crate::app::{App, Device, Scanner, Shared};
+use crate::app::{App, Camera, Device, Scanner, Shared};
 use crate::{demo, style, views};
 
 /// The Mandor that a test names, instead of asking for it.
@@ -22,12 +22,11 @@ fn given() -> Option<Api> {
 /// in a terminal with `MANDOR_DEMO=terminal`.
 fn made_up() -> Option<App> {
     let demo = std::env::var("MANDOR_DEMO").ok();
-    let mut app = match demo.filter(|_| cfg!(debug_assertions))?.as_str() {
+    let app = match demo.filter(|_| cfg!(debug_assertions))?.as_str() {
         "long" => demo::long(100),
         "terminal" => demo::terminal(),
         _ => demo::app(),
     };
-    app.on_phone();
     Some(app)
 }
 
@@ -48,19 +47,26 @@ pub struct Phone {
     /// Notifications while the app is closed.
     pub device: Option<&'static dyn Device>,
     pub scanner: Option<&'static dyn Scanner>,
+    /// Takes pictures for a message.
+    pub camera: Option<&'static dyn Camera>,
     /// The folder where the app's part in the share sheet leaves things, if it has one.
     pub shared: Option<fn() -> Option<PathBuf>>,
 }
 
-thread_local!(static PHONE: Cell<Phone> = const { Cell::new(Phone { device: None, scanner: None, shared: None }) });
+thread_local!(static PHONE: Cell<Phone> = const { Cell::new(Phone { device: None, scanner: None, camera: None, shared: None }) });
 
 fn load() -> App {
-    if let Some(app) = made_up() {
+    let phone = PHONE.get();
+    let made_up = made_up();
+    let demo = made_up.is_some();
+    let mut app = made_up.unwrap_or_else(|| App::new(given()));
+    app.on_phone();
+    if let Some(camera) = phone.camera {
+        app.on_camera(camera);
+    }
+    if demo {
         return app;
     }
-    let mut app = App::new(given());
-    app.on_phone();
-    let phone = PHONE.get();
     if let Some(device) = phone.device {
         app.on_device(device);
     }

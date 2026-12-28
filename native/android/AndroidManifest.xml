@@ -58,6 +58,12 @@
             android:configChanges="uiMode|keyboard|keyboardHidden|navigation"
             android:exported="false"
             android:screenOrientation="portrait" />
+        <!-- Only asks the phone's own camera app for a picture. -->
+        <activity
+            android:name="com.otezz.mandornative.ShootActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboard|keyboardHidden|navigation"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- Open to other apps, as the one that brings notifications is one. -->
         <receiver
             android:name="com.otezz.mandornative.PushReceiver"
@@ -76,6 +82,11 @@
                 <action android:name="org.unifiedpush.android.connector.RAISE_TO_FOREGROUND" />
             </intent-filter>
         </service>
+        <provider
+            android:name="com.otezz.mandornative.ShotProvider"
+            android:authorities="com.otezz.mandornative.trial.shot"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <provider
             android:name="dev.rune.RuneClipboardProvider"
             android:authorities="com.otezz.mandornative.trial.rune.clipboard"

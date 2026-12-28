@@ -22,7 +22,7 @@ plist=$out/Mandor.app/Info.plist
 plutil -insert NSLocalNetworkUsageDescription \
     -string "To reach Mandor on a computer in the same network." "$plist"
 plutil -insert NSCameraUsageDescription \
-    -string "To scan the code that mandor status shows, instead of typing an address." "$plist"
+    -string "To take pictures for a message, and to scan the code that mandor status shows." "$plist"
 plutil -insert CFBundleURLTypes -json \
     '[{"CFBundleURLName": "com.otezz.mandor-native.trial", "CFBundleURLSchemes": ["mandor"]}]' "$plist"
 

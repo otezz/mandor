@@ -1,9 +1,11 @@
 //! Mandor's sessions on an Android phone: the interface of `mandor-ui` in its narrow layout, with
-//! notifications by `java/com/otezz/mandornative/Push.kt` and a QR scanner by `Scan.kt`.
+//! notifications by `java/com/otezz/mandornative/Push.kt` and a QR scanner by `Scan.kt`, and
+//! pictures by `Shoot.kt`.
 #![cfg(target_os = "android")]
 
 mod bridge;
 mod scan;
+mod shoot;
 
 use std::sync::Mutex;
 
@@ -20,6 +22,7 @@ fn start() {
     mandor_ui::phone::run_with(Phone {
         device: Some(&PUSH),
         scanner: Some(&scan::Camera),
+        camera: Some(&shoot::Shoot),
         ..Default::default()
     });
 }
