@@ -772,6 +772,7 @@ pub(crate) async fn suspend_now(
     id: String,
 ) -> Result<(), String> {
     stop_and_wait(app, std::slice::from_ref(&id)).await;
+    app.state::<crate::client_api::CarriedOn>().forget(&id);
     let app = app.clone();
     blocking(move || {
         crate::store::update(&app, profile.as_deref().unwrap_or(""), |view| {

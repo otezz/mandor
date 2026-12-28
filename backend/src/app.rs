@@ -50,6 +50,7 @@ parts! {
     store: crate::store::StoreState,
     approvals: crate::session_tools::Approvals,
     viewing: crate::client_api::Viewing,
+    carried_on: crate::client_api::CarriedOn,
     published: crate::runtime::Published,
     links: crate::machine_link::Links,
     program: crate::restart::Program,

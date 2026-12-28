@@ -45,9 +45,7 @@ fn list(app: &App, profile: Option<&str>) -> Value {
         .collect();
     let ids: Vec<String> = snap.entries.iter().map(|e| e.id.clone()).collect();
     let said = crate::sessions::last_said(&ids, profile);
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64);
+    let now_ms = now_ms();
     let sessions: Vec<Value> = snap
         .entries
         .iter()
@@ -98,6 +96,19 @@ fn list(app: &App, profile: Option<&str>) -> Value {
         "rev": store.get("rev").cloned().unwrap_or(json!(0)),
         "groups": snap.groups,
         "sessions": sessions,
+    })
+}
+
+fn now_ms() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |d| d.as_millis() as u64)
+}
+
+/// How long a session is idle: since something was last `said` in one that Mandor's own start
+/// brought back, whose claude has not been there for as long.
+fn idle_since(now_ms: u64, idle: Duration, said: Option<u64>) -> Duration {
+    said.map_or(idle, |said| {
+        Duration::from_millis(now_ms.saturating_sub(said))
     })
 }
 
@@ -398,6 +409,30 @@ pub fn set_viewing(state: &Viewing, client_id: String, ids: Vec<String>, focused
     state.set(client_id, ids, focused == Some(true), Instant::now());
 }
 
+/// The sessions that Mandor's own start brought back. Nobody used them for that, so they stay as
+/// idle as they were.
+#[derive(Default)]
+pub struct CarriedOn(Mutex<HashSet<String>>);
+
+impl CarriedOn {
+    fn add(&self, id: String) {
+        if let Ok(mut ids) = self.0.lock() {
+            ids.insert(id);
+        }
+    }
+
+    /// The next start of this session is the user's.
+    pub fn forget(&self, id: &str) {
+        if let Ok(mut ids) = self.0.lock() {
+            ids.remove(id);
+        }
+    }
+
+    fn has(&self, id: &str) -> bool {
+        self.0.lock().is_ok_and(|ids| ids.contains(id))
+    }
+}
+
 /// "Resume sessions on start", which each profile sets for itself: starts each saved session
 /// that isn't running or suspended, in sidebar order and spaced out.
 pub async fn resume_on_start(app: App) {
@@ -420,8 +455,9 @@ async fn resume_profile(app: &App, profile: Option<String>) {
     let records: Vec<SessionRecord> = snap.entries.into_iter().filter_map(|e| e.record).collect();
     for record in to_resume(records, |id| running(app, id)) {
         let id = record.id.clone();
-        if let Err(e) = start_saved(app, profile.clone(), record).await {
-            eprintln!("[mandor] couldn't resume {id} on start: {e}");
+        match start_saved(app, profile.clone(), record).await {
+            Ok(()) => app.state::<CarriedOn>().add(id),
+            Err(e) => eprintln!("[mandor] couldn't resume {id} on start: {e}"),
         }
         tokio::time::sleep(RESUME_GAP).await;
     }
@@ -481,12 +517,24 @@ fn idle_due(app: &App, profile: Option<&str>) -> Vec<String> {
         return Vec::new();
     };
     let shown = app.state::<Viewing>().shown(Instant::now());
+    let carried_on = app.state::<CarriedOn>();
+    let ids = snap.entries.iter().map(|e| e.id.clone());
+    let ids: Vec<String> = ids.filter(|id| carried_on.has(id)).collect();
+    let said = crate::sessions::last_said(&ids, profile);
+    let now_ms = now_ms();
+    let idle = |id: &str| {
+        Some(idle_since(
+            now_ms,
+            idle_for(app, id)?,
+            said.get(id).copied(),
+        ))
+    };
     snap.entries
         .iter()
         .filter(|e| e.live.is_some() && e.record.is_some())
         .filter(|e| !shown.contains(&e.id) && !record_flag(e, "noSuspend"))
         .filter(|e| !has_background_tasks(e))
-        .filter(|e| idle_for(app, &e.id).is_some_and(|idle| idle >= limit))
+        .filter(|e| idle(&e.id).is_some_and(|idle| idle >= limit))
         .filter(|e| refusal_of(app, e).is_none())
         .map(|e| e.id.clone())
         .collect()
@@ -523,6 +571,22 @@ mod tests {
         assert_eq!(last_active_at(now, idle, None), Some(now - 61_000));
         assert_eq!(last_active_at(now, None, None), None);
         assert_eq!(last_active_at(10, idle, None), Some(0));
+    }
+
+    #[test]
+    fn a_session_that_mandor_brought_back_stays_as_idle_as_it_was() {
+        let (now, day) = (1_800_000_000_000, Duration::from_secs(86_400));
+        let idle = Duration::from_secs(60);
+        let said = now - day.as_millis() as u64;
+        assert_eq!(idle_since(now, idle, Some(said)), day);
+        assert_eq!(idle_since(now, idle, None), idle);
+        assert_eq!(idle_since(now, idle, Some(now + 5)), Duration::ZERO);
+
+        let carried_on = CarriedOn::default();
+        carried_on.add("a".into());
+        assert!(carried_on.has("a") && !carried_on.has("b"));
+        carried_on.forget("a");
+        assert!(!carried_on.has("a"));
     }
 
     #[test]
