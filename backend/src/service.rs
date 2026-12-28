@@ -238,11 +238,17 @@ fn missing(known: &str, has: impl Fn(&str) -> bool) -> Vec<(String, String)> {
 /// A command for a program with a window. It isn't to end with this service, and gets the
 /// desktop's environment from systemd.
 pub fn apart(program: &str) -> Command {
-    if !is_this() {
-        return Command::new(program);
+    match is_this() {
+        true => as_a_unit(program),
+        false => Command::new(program),
     }
+}
+
+fn as_a_unit(program: &str) -> Command {
     let mut command = Command::new("systemd-run");
     command.args(["--user", "--quiet", "--collect", "--same-dir"]);
+    // Zed's command, for one, starts the editor and ends, which would take the editor along.
+    command.arg("--property=KillMode=process");
     if let Some(path) = std::env::var_os("PATH") {
         let mut set = std::ffi::OsString::from("--setenv=PATH=");
         set.push(path);
@@ -308,5 +314,13 @@ mod tests {
     fn programs_start_directly_without_the_service() {
         assert_eq!(apart("code").get_program(), "code");
         assert!(desktop_env().is_empty());
+    }
+
+    #[test]
+    fn what_a_launcher_started_outlives_it() {
+        let command = as_a_unit("zed");
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.contains(&"--property=KillMode=process".as_ref()));
+        assert_eq!(args[args.len() - 2..], ["--", "zed"]);
     }
 }
