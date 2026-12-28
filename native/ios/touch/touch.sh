@@ -13,7 +13,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cat > "$work/steps"
-export TEST_RUNNER_STEPS=$work/steps TEST_RUNNER_APP=com.otezz.mandor-native.trial
+export TEST_RUNNER_STEPS=$work/steps TEST_RUNNER_APP=com.otezz.mandor
 device=$(xcrun simctl list devices | grep "mandor-trial (" | grep -oE "[0-9A-F-]{36}" | head -1)
 
 build=${TOUCH_BUILD:-${TMPDIR:-/tmp}/mandor-touch}

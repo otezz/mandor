@@ -65,7 +65,7 @@ else
     kotlin=(java -cp "$classes" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect)
 fi
 "${kotlin[@]}" -nowarn -cp "$android:$stdlib" -jvm-target 11 -d "$out/rune.jar" \
-    "$rune"/crates/rune/android/src/main/java/dev/rune/*.kt android/java/com/otezz/mandornative/*.kt 2> "$out/kotlin.log" ||
+    "$rune"/crates/rune/android/src/main/java/dev/rune/*.kt android/java/com/otezz/mandor/*.kt 2> "$out/kotlin.log" ||
     { cat "$out/kotlin.log" >&2; exit 1; }
 "$tools/d8" --lib "$android" --min-api $min --output "$out/apk" "$out/rune.jar" "$stdlib"
 

@@ -2,7 +2,7 @@
 
 #import <Foundation/Foundation.h>
 
-static NSString *const GROUP = @"group.com.otezz.mandor-native.trial";
+static NSString *const GROUP = @"group.com.otezz.mandor";
 
 bool mandor_shared_folder(char *path, size_t size) {
     @autoreleasepool {

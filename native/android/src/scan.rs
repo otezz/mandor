@@ -46,14 +46,14 @@ fn link_in(luma: &[u8], width: usize, height: usize, stride: usize) -> Option<St
 // SAFETY: nothing else has this name.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_otezz_mandornative_Scan_attach(env: JNIEnv, scan: JObject) {
+extern "system" fn Java_com_otezz_mandor_Scan_attach(env: JNIEnv, scan: JObject) {
     KOTLIN.attach(&env, &scan);
 }
 
 // SAFETY: nothing else has this name.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_otezz_mandornative_Scan_read(
+extern "system" fn Java_com_otezz_mandor_Scan_read(
     env: JNIEnv,
     _: JObject,
     luma: JByteArray,
@@ -73,11 +73,7 @@ extern "system" fn Java_com_otezz_mandornative_Scan_read(
 // SAFETY: nothing else has this name.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_otezz_mandornative_Scan_found(
-    mut env: JNIEnv,
-    _: JObject,
-    link: JString,
-) {
+extern "system" fn Java_com_otezz_mandor_Scan_found(mut env: JNIEnv, _: JObject, link: JString) {
     if let Ok(link) = env.get_string(&link) {
         tell(Ok(link.into()));
     }
@@ -86,11 +82,7 @@ extern "system" fn Java_com_otezz_mandornative_Scan_found(
 // SAFETY: nothing else has this name.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_otezz_mandornative_Scan_failed(
-    mut env: JNIEnv,
-    _: JObject,
-    why: JString,
-) {
+extern "system" fn Java_com_otezz_mandor_Scan_failed(mut env: JNIEnv, _: JObject, why: JString) {
     if let Ok(why) = env.get_string(&why) {
         tell(Err(why.into()));
     }

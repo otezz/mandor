@@ -14,12 +14,10 @@ is the one agreed in `design/README.md` and `design/mockup.html`.
   for a message comes from its photos. `ios/touch/touch.sh`
   taps, types and swipes in it, and takes pictures. `ios/phone.sh` signs it
   and installs it on a paired iPhone, and `ios/renew.sh on` has this Mac do that again every
-  fifth night, with the version installed last. Its id ends in "trial" too, for the same reason as
-  Android's. `ios/share` is Mandor in the share sheet: it leaves what it gets in a folder that
-  both can read, and opens the app.
-- `android/` (`mandor-android`): the same on an Android phone (`android/build.sh`). Its id still
-  ends in "trial": with another one, phones would lose what the app keeps. Both phone programs
-  only call `mandor_ui::phone`.
+  fifth night, with the version installed last. `ios/share` is Mandor in the share
+  sheet: it leaves what it gets in a folder that both can read, and opens the app.
+- `android/` (`mandor-android`): the same on an Android phone (`android/build.sh`). Both
+  phone programs only call `mandor_ui::phone`.
 
 ## Run
 

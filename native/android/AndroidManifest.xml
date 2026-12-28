@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.otezz.mandornative.trial">
+    package="com.otezz.mandor">
 
     <uses-sdk
         android:minSdkVersion="26"
@@ -23,7 +23,7 @@
 
     <!-- No backup: the token can't be read on another device, and unsent text stays on this one. -->
     <application
-        android:name="com.otezz.mandornative.MandorApplication"
+        android:name="com.otezz.mandor.MandorApplication"
         android:allowBackup="false"
         android:hasCode="true"
         android:icon="@mipmap/icon"
@@ -54,19 +54,19 @@
             </intent-filter>
         </activity>
         <activity
-            android:name="com.otezz.mandornative.ScanActivity"
+            android:name="com.otezz.mandor.ScanActivity"
             android:configChanges="uiMode|keyboard|keyboardHidden|navigation"
             android:exported="false"
             android:screenOrientation="portrait" />
         <!-- Only asks the phone's own camera app for a picture. -->
         <activity
-            android:name="com.otezz.mandornative.ShootActivity"
+            android:name="com.otezz.mandor.ShootActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboard|keyboardHidden|navigation"
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- Open to other apps, as the one that brings notifications is one. -->
         <receiver
-            android:name="com.otezz.mandornative.PushReceiver"
+            android:name="com.otezz.mandor.PushReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="org.unifiedpush.android.connector.NEW_ENDPOINT" />
@@ -76,25 +76,25 @@
             </intent-filter>
         </receiver>
         <service
-            android:name="com.otezz.mandornative.PushRaiseService"
+            android:name="com.otezz.mandor.PushRaiseService"
             android:exported="true">
             <intent-filter>
                 <action android:name="org.unifiedpush.android.connector.RAISE_TO_FOREGROUND" />
             </intent-filter>
         </service>
         <provider
-            android:name="com.otezz.mandornative.ShotProvider"
-            android:authorities="com.otezz.mandornative.trial.shot"
+            android:name="com.otezz.mandor.ShotProvider"
+            android:authorities="com.otezz.mandor.shot"
             android:exported="false"
             android:grantUriPermissions="true" />
         <provider
             android:name="dev.rune.RuneClipboardProvider"
-            android:authorities="com.otezz.mandornative.trial.rune.clipboard"
+            android:authorities="com.otezz.mandor.rune.clipboard"
             android:exported="false"
             android:grantUriPermissions="true" />
         <provider
             android:name="dev.rune.RuneShareProvider"
-            android:authorities="com.otezz.mandornative.trial.rune.share"
+            android:authorities="com.otezz.mandor.rune.share"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

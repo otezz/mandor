@@ -12,9 +12,9 @@ rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]\{7\}\).*/\1/p' Cargo.toml)
 rune=$(ls -d ~/.cargo/git/checkouts/rune-*/"$rev" | head -1)
 number=$(git rev-list --count HEAD)
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../backend/Cargo.toml | head -1)
-# The id is older than the name: with another one, phones would lose what the app keeps.
+# With another id, phones would take it for another app and lose what this one keeps.
 "$rune/scripts/ios-app" --manifest-path "$PWD/Cargo.toml" -p mandor-ios --name Mandor \
-    --bundle-id com.otezz.mandor-native.trial --version "$version" \
+    --bundle-id com.otezz.mandor --version "$version" \
     --build-number "$number" --icon ios/icon.png --no-sign \
     --binary "$program" --out "$out" "$@"
 
@@ -24,7 +24,7 @@ plutil -insert NSLocalNetworkUsageDescription \
 plutil -insert NSCameraUsageDescription \
     -string "To take pictures for a message, and to scan the code that mandor status shows." "$plist"
 plutil -insert CFBundleURLTypes -json \
-    '[{"CFBundleURLName": "com.otezz.mandor-native.trial", "CFBundleURLSchemes": ["mandor"]}]' "$plist"
+    '[{"CFBundleURLName": "com.otezz.mandor", "CFBundleURLSchemes": ["mandor"]}]' "$plist"
 
 case " $* " in
 *" --target device "*) sdk=(iphoneos clang -target arm64-apple-ios15.0) ;;

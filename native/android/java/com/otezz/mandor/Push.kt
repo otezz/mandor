@@ -1,4 +1,4 @@
-package com.otezz.mandornative
+package com.otezz.mandor
 
 import android.Manifest
 import android.app.Activity

@@ -30,18 +30,14 @@ fn tell(taken: Result<Vec<u8>, String>) {
 // SAFETY: nothing else has this name.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_otezz_mandornative_Shoot_attach(env: JNIEnv, shoot: JObject) {
+extern "system" fn Java_com_otezz_mandor_Shoot_attach(env: JNIEnv, shoot: JObject) {
     KOTLIN.attach(&env, &shoot);
 }
 
 // SAFETY: nothing else has this name.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_otezz_mandornative_Shoot_taken(
-    env: JNIEnv,
-    _: JObject,
-    picture: JByteArray,
-) {
+extern "system" fn Java_com_otezz_mandor_Shoot_taken(env: JNIEnv, _: JObject, picture: JByteArray) {
     if let Ok(picture) = env.convert_byte_array(&picture) {
         tell(Ok(picture));
     }
@@ -50,11 +46,7 @@ extern "system" fn Java_com_otezz_mandornative_Shoot_taken(
 // SAFETY: nothing else has this name.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_otezz_mandornative_Shoot_failed(
-    mut env: JNIEnv,
-    _: JObject,
-    why: JString,
-) {
+extern "system" fn Java_com_otezz_mandor_Shoot_failed(mut env: JNIEnv, _: JObject, why: JString) {
     if let Ok(why) = env.get_string(&why) {
         tell(Err(why.into()));
     }

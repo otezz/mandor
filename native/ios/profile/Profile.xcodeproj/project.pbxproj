@@ -44,7 +44,7 @@
 				CODE_SIGN_ENTITLEMENTS = Shared.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.otezz.mandor-native.trial.share";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.otezz.mandor.share";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
 				SWIFT_VERSION = 6.0;
@@ -61,7 +61,7 @@
 				CODE_SIGN_ENTITLEMENTS = Shared.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.otezz.mandor-native.trial";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.otezz.mandor";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
 				SWIFT_VERSION = 6.0;

@@ -6,7 +6,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 target=${CARGO_TARGET_DIR:-$here/target}
 out=${OUT:-$target/ios-trial}
-id=com.otezz.mandor-native.trial
+id=com.otezz.mandor
 cd "$here"
 
 # As phone.sh has it.

@@ -1,4 +1,4 @@
-package com.otezz.mandornative
+package com.otezz.mandor
 
 import java.math.BigInteger
 import java.security.GeneralSecurityException

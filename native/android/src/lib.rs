@@ -1,5 +1,5 @@
 //! Mandor's sessions on an Android phone: the interface of `mandor-ui` in its narrow layout, with
-//! notifications by `java/com/otezz/mandornative/Push.kt` and a QR scanner by `Scan.kt`, and
+//! notifications by `java/com/otezz/mandor/Push.kt` and a QR scanner by `Scan.kt`, and
 //! pictures by `Shoot.kt`.
 #![cfg(target_os = "android")]
 
@@ -75,14 +75,14 @@ impl Device for Push {
 // SAFETY: nothing else has this name.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_otezz_mandornative_Push_attach(env: JNIEnv, push: JObject) {
+extern "system" fn Java_com_otezz_mandor_Push_attach(env: JNIEnv, push: JObject) {
     THERE.attach(&env, &push);
 }
 
 // SAFETY: nothing else has this name.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_otezz_mandornative_Push_changed(_: JNIEnv, _: JObject) {
+extern "system" fn Java_com_otezz_mandor_Push_changed(_: JNIEnv, _: JObject) {
     if let Some(told) = &*TOLD.lock().unwrap_or_else(|e| e.into_inner()) {
         told();
     }

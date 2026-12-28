@@ -5,7 +5,7 @@
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-static NSString *const GROUP = @"group.com.otezz.mandor-native.trial";
+static NSString *const GROUP = @"group.com.otezz.mandor";
 static NSString *const FAILED = @"Mandor can't take this";
 static NSString *const OPEN_IT = @"Open Mandor to choose a session for it";
 // More than Mandor sends of a picture.

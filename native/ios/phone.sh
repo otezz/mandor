@@ -10,7 +10,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 target=${CARGO_TARGET_DIR:-$here/target}
 out=$target/ios-phone
 app=$out/Mandor.app
-id=com.otezz.mandor-native.trial
+id=com.otezz.mandor
 kept=~/Library/"Application Support"/mandor-iphone-trial
 again=${1:-}
 cd "$here"
