@@ -449,11 +449,9 @@ impl App {
     }
 
     pub(super) fn look_for_update(&self) {
-        if !self.update {
-            self.link.call("update_available", json!({}), |answer| {
-                Some(Msg::Update(answer.is_ok_and(|a| a == true)))
-            });
-        }
+        self.link.call("update_available", json!({}), |answer| {
+            Some(Msg::Update(answer.ok()? == true))
+        });
     }
 
     pub(super) fn look_for_when_idle(&self) {
@@ -609,6 +607,26 @@ mod tests {
         assert_eq!(next.current, app.current);
         next.restore_current();
         std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_update_no_longer_waits_after_the_restart() {
+        const YES: &str = "200 OK\r\nContent-Length: 4\r\n\r\ntrue";
+        const DOWN: &str = "502 Down\r\nContent-Length: 2\r\n\r\n{}";
+        const NO: &str = "200 OK\r\nContent-Length: 5\r\n\r\nfalse";
+        let (base, _asked) = crate::api::tests::answering(&[YES, DOWN, NO]);
+        let mut app = App::new(Some(crate::api::Api::new(base, "t".into(), false)));
+        for (waits, answered) in [(true, true), (true, false), (false, true)] {
+            app.look_for_update();
+            let msg = app
+                .inbox
+                .recv_timeout(Duration::from_secs(if answered { 5 } else { 1 }));
+            assert_eq!(msg.is_ok(), answered);
+            if let Ok(msg) = msg {
+                app.receive(msg);
+            }
+            assert_eq!(app.update, waits);
+        }
     }
 
     #[test]
