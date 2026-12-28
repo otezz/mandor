@@ -293,6 +293,9 @@ pub struct App {
     pub zoom: f32,
     /// Where the look of the window is kept, and as what.
     kept: Option<(PathBuf, Look)>,
+    /// The file with the colours of all windows, and the one of this window's title bar.
+    colors: Option<PathBuf>,
+    pub color: Option<usize>,
     /// Where what is dragged would land.
     pub landing: Option<(Target, Edge)>,
     /// Files are held over this session.
@@ -416,6 +419,8 @@ impl App {
             focused: true,
             zoom: 1.0,
             kept: None,
+            colors: None,
+            color: None,
             landing: None,
             dropping: None,
             pictures: None,

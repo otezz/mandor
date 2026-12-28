@@ -54,8 +54,8 @@ pub use row::{
     place_header, row_actions, session_row, shared_line,
 };
 pub use setting::{
-    setting_buttons, setting_head, setting_link, setting_part, setting_row, settings_page,
-    settings_tabs, step_button, stepper, switch, text_area, theme_sample,
+    color_sample, setting_buttons, setting_head, setting_link, setting_part, setting_row,
+    settings_page, settings_tabs, step_button, stepper, switch, text_area, theme_sample,
 };
 pub use status::{
     attention_bell, attention_line, fact, meter, muted_mark, pin_mark, pr_mark, server_row,

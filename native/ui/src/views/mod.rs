@@ -11,16 +11,16 @@ mod terminal;
 
 pub(crate) use chat::hits;
 
-use rune::{Cx, Drag, El, Phase, SwipeEdge, Tx};
+use rune::{Cx, Drag, El, Phase, Side, SwipeEdge, Tx};
 
 use crate::app::{App, Menu, UNREACHABLE};
-use crate::components::icons::{PANEL, PEN};
+use crate::components::icons::{PALETTE, PANEL, PEN};
 use crate::components::{
-    attention_bell, banner, icon_button, keyboard, link_button, panes, screen, surfaced, title_bar,
-    toast,
+    attention_bell, banner, color_sample, icon_button, keyboard, link_button, menu, menu_item_with,
+    panes, screen, surfaced, title_bar, toast,
 };
 use crate::sessions::{Place, attention, needs_you};
-use crate::style::Ui;
+use crate::style::{TILE_NAMES, Ui};
 
 /// Where a swipe back begins, from the edge, and how far it goes at least.
 const EDGE: f32 = 24.0;
@@ -47,7 +47,8 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
     cx.zoom(app.zoom * scale);
     let mut ui = app.ui(cx.window_size().0);
     keyboard(&ui, cx);
-    cx.caption_color(ui.c.quiet);
+    let bar = app.color.map_or(ui, |color| ui.on_tile(color));
+    cx.caption_color(bar.c.quiet);
     ui.clear = {
         let [top, right, bottom, left] = cx.safe_area();
         // Told as if there were no zoom.
@@ -75,7 +76,10 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
     let screen = goes_back(app, screen);
     // A phone has no window to move, and its screen is small, also in a browser.
     let small = app.phone || (cfg!(target_arch = "wasm32") && ui.narrow);
-    let title_bar = (!small).then(|| title_bar(&ui, cx.chrome_insets(), window_buttons(app, &ui)));
+    let title_bar = (!small).then(|| {
+        let buttons = window_buttons(app, &bar);
+        title_bar(&bar, cx.chrome_insets(), buttons, color_button(&bar))
+    });
     let root = screen
         .children(title_bar)
         .children(lost.map(|why| {
@@ -104,6 +108,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         .children(settings::open_menu(app, &ui))
         .children(chat::viewer(app, &ui))
         .children(sidebar::attention_menu(app, &ui))
+        .children(color_menu(app, &ui))
         .children(menus::overlays(app, &ui))
         .children(settings::group_menu(app, &ui))
         .children(start::folders(app, &ui))
@@ -160,6 +165,33 @@ fn sidebar_button(app: &App, ui: &Ui) -> El {
 fn brings_sidebar(app: &App, ui: &Ui) -> Option<El> {
     let hidden = !ui.narrow && !app.sidebar_open && !app.only_session();
     (app.phone && hidden).then(|| sidebar_button(app, ui))
+}
+
+/// Gives this window's title bar a colour, to tell windows apart.
+fn color_button(ui: &Ui) -> El {
+    icon_button(ui, &PALETTE, "Window color")
+        .key(Menu::Tint.key())
+        .on_press(|a: &mut App| a.menu = Some(Menu::Tint))
+}
+
+fn color_menu(app: &App, ui: &Ui) -> Option<El> {
+    app.menu.filter(|m| *m == Menu::Tint)?;
+    let item = |color: Option<usize>, name: &str| {
+        menu_item_with(ui, color_sample(ui, color), name, app.color == color)
+            .key(format!("color-{name}"))
+            .on_press(move |a: &mut App| {
+                a.menu = None;
+                a.choose_color(color);
+            })
+    };
+    let colors = TILE_NAMES.iter().enumerate();
+    let items: Vec<El> = [item(None, "None")]
+        .into_iter()
+        .chain(colors.map(|(i, name)| item(Some(i), name)))
+        .collect();
+    let close = |a: &mut App| a.menu = None;
+    let head = "This window's color";
+    Some(menu(ui, Menu::Tint.key(), Side::Bottom, head, items, close))
 }
 
 fn window_buttons(app: &App, ui: &Ui) -> Vec<El> {

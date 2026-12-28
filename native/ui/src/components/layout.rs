@@ -43,8 +43,13 @@ pub fn panes(panes: impl IntoIterator<Item = El>) -> El {
 }
 
 /// The band that stands in for the system's title bar: it moves the window, and its content
-/// stays clear of the window's own buttons, which are `insets` wide.
-pub fn title_bar(ui: &Ui, insets: ChromeInsets, content: impl IntoIterator<Item = El>) -> El {
+/// stays clear of the window's own buttons, which are `insets` wide. `end` is at its other end.
+pub fn title_bar(
+    ui: &Ui,
+    insets: ChromeInsets,
+    content: impl IntoIterator<Item = El>,
+    end: El,
+) -> El {
     row()
         .key("title-bar")
         .w_full()
@@ -53,9 +58,12 @@ pub fn title_bar(ui: &Ui, insets: ChromeInsets, content: impl IntoIterator<Item 
         .pr(insets.trailing + space::S3)
         .gap(space::S2)
         .center_y()
+        .fill(ui.c.canvas)
         .window_drag()
         .children(content)
         .child(text("Mandor").font(ui.body_strong()).color(ui.c.quiet))
+        .child(el().grow(1.0))
+        .child(end)
 }
 
 pub fn sidebar_panel(ui: &Ui) -> El {

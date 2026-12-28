@@ -1,6 +1,6 @@
 //! The window itself: its focus, its size of things, its shortcuts, and what it remembers.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -18,6 +18,9 @@ use crate::keep;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::own;
 use crate::sessions::{Filter, Place, SessionRef, find};
+
+/// Next to the look of the main window: the colour of each window's title bar.
+const COLORS: &str = "window-colors.json";
 
 const ZOOMS: [f32; 11] = [0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5];
 
@@ -157,6 +160,8 @@ impl App {
         self.copy_on_select = kept.copy_on_select;
         self.host = kept.host;
         self.tray = kept.tray;
+        self.colors = Some(file.with_file_name(COLORS));
+        self.find_color();
         let frame = kept.frame;
         self.kept = Some((
             file,
@@ -165,6 +170,40 @@ impl App {
                 ..self.look()
             },
         ));
+    }
+
+    /// All windows share the file, so it is read anew each time.
+    fn kept_colors(&self) -> BTreeMap<String, usize> {
+        let kept = self.colors.as_deref().and_then(keep::read);
+        kept.and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    /// What this window's colour is kept under: what it is about.
+    fn color_key(&self) -> String {
+        let only = self.only.as_ref();
+        only.map_or("all".into(), |only| {
+            serde_json::to_string(only).unwrap_or_default()
+        })
+    }
+
+    pub(super) fn find_color(&mut self) {
+        self.color = self.kept_colors().get(&self.color_key()).copied();
+    }
+
+    /// Gives the title bar one of the tiles' colours, or none.
+    pub fn choose_color(&mut self, color: Option<usize>) {
+        self.color = color;
+        let Some(file) = &self.colors else { return };
+        let mut all = self.kept_colors();
+        match color {
+            Some(color) => all.insert(self.color_key(), color),
+            None => all.remove(&self.color_key()),
+        };
+        let bytes = serde_json::to_vec(&all).unwrap_or_default();
+        if let Err(e) = keep::write(file, &bytes) {
+            log::warn!("{}: {e}", file.display());
+        }
     }
 
     /// The window was moved or changed its size.
@@ -508,6 +547,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::Only;
 
     #[test]
     fn zoom_steps_and_stops_at_the_ends() {
@@ -569,5 +609,34 @@ mod tests {
         assert_eq!(next.current, app.current);
         next.restore_current();
         std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn each_window_keeps_a_colour_of_its_own() {
+        let folder = std::env::temp_dir().join(format!("mandor-colors-{}", std::process::id()));
+        let open = |only: Option<Only>| {
+            let mut app = App::new(None);
+            app.remember_in(folder.join("window.json"));
+            if let Some(only) = only {
+                app.limit_to(only);
+            }
+            app
+        };
+        let studio = Only::Place(Place {
+            machine: Some("studio".into()),
+            profile: None,
+        });
+        let session = Only::Session(crate::demo::here("titles"));
+        let (mut main, mut other) = (open(None), open(Some(studio.clone())));
+        assert_eq!((main.color, other.color), (None, None));
+        main.choose_color(Some(2));
+        other.choose_color(Some(5));
+        assert_eq!(open(None).color, Some(2));
+        assert_eq!(open(Some(studio.clone())).color, Some(5));
+        assert_eq!(open(Some(session)).color, None);
+        main.choose_color(None);
+        assert_eq!(open(None).color, None);
+        assert_eq!(open(Some(studio)).color, Some(5));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

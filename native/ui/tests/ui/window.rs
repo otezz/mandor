@@ -189,6 +189,28 @@ fn a_window_for_one_session_has_nothing_around_it() {
 }
 
 #[test]
+fn every_window_can_have_a_colour() {
+    let mut one = demo::app();
+    one.limit_to(Only::Session(demo::here("titles")));
+    for app in [demo::app(), one] {
+        let mut rt = window(app);
+        assert_eq!(rt.state.color, None);
+        rt.click("window-color");
+        rt.frame(0.02);
+        rt.frame(0.02);
+        rt.click("color-Blue");
+        assert_eq!((rt.state.color, rt.state.menu), (Some(6), None));
+        rt.frame(0.02);
+        rt.frame(0.02);
+        rt.click("window-color");
+        rt.frame(0.02);
+        rt.frame(0.02);
+        rt.click("color-None");
+        assert_eq!(rt.state.color, None);
+    }
+}
+
+#[test]
 fn sessions_and_machines_open_in_a_window_of_their_own() {
     let offers = |target: Target, key: &str| {
         let mut app = demo::app();

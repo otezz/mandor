@@ -179,6 +179,15 @@ const SCENES: &[Scene] = &[
     ("long", |a| replace(a, demo::long(1000))),
     ("terminal", |a| replace(a, demo::terminal())),
     ("split", |a| replace(a, demo::split(2))),
+    ("colored", |a| {
+        replace(a, demo::app());
+        a.choose_color(Some(6));
+    }),
+    ("coloring", |a| {
+        replace(a, demo::app());
+        a.choose_color(Some(2));
+        a.menu = Some(mandor_ui::app::Menu::Tint);
+    }),
     ("tiled", |a| replace(a, demo::split(4))),
     ("gallery", |a| {
         replace(a, demo::app());

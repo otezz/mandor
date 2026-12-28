@@ -46,6 +46,11 @@ const TILES: [u32; TILE_COLORS] = [
     0xa3296f, 0xa8322b, 0x12707f, 0x6a4bb5, 0x2f6b35, 0x8a5510, 0x2c5fae, 0x5a6472,
 ];
 
+/// What they are called.
+pub const TILE_NAMES: [&str; TILE_COLORS] = [
+    "Pink", "Red", "Teal", "Purple", "Green", "Brown", "Blue", "Grey",
+];
+
 fn color(c: Rgba) -> Color {
     let [r, g, b, a] = c.0;
     Color::srgba_u8(r, g, b, a)
@@ -137,6 +142,21 @@ impl Ui {
             narrow: width <= NARROW,
             clear: [0.0; 4],
         }
+    }
+
+    /// For what is drawn on a tile's colour instead of the window's own.
+    pub fn on_tile(mut self, i: usize) -> Self {
+        let (fill, _, white) = self.c.tile(i);
+        self.c = Palette {
+            canvas: fill,
+            raised: fill.mix(white, 0.16),
+            text: white,
+            quiet: white,
+            needs: white,
+            done: white,
+            ..self.c
+        };
+        self
     }
 
     /// `wide` normally, `narrow` in the narrow layout.

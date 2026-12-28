@@ -101,6 +101,8 @@ pub enum Menu {
     Tasks,
     /// The sessions that want a look.
     Attention,
+    /// The colours for the title bar.
+    Tint,
     /// Those of the settings page.
     Theme,
     Editor,
@@ -123,6 +125,7 @@ impl Menu {
             Self::Usage => "usage",
             Self::Tasks => "pick-tasks",
             Self::Attention => "attention",
+            Self::Tint => "window-color",
             Self::Theme => "pick-theme",
             Self::Editor => "pick-editor",
             Self::Terminal => "pick-terminal",

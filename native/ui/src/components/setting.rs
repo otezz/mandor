@@ -189,3 +189,19 @@ pub fn theme_sample(ui: &Ui, theme: &Ui) -> El {
         .child(dot(theme.c.done))
         .child(dot(theme.c.needs))
 }
+
+/// One of the tiles' colours to choose, or none.
+pub fn color_sample(ui: &Ui, color: Option<usize>) -> El {
+    let (fill, edge) = match color {
+        Some(i) => {
+            let (fill, edge, _) = ui.c.tile(i);
+            (fill, edge)
+        }
+        None => (ui.c.canvas, ui.c.line),
+    };
+    el().size(16.0, 16.0)
+        .radius(8.0)
+        .fill(fill)
+        .border(1.0, edge)
+        .a11y_hidden()
+}

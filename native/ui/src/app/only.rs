@@ -75,6 +75,7 @@ impl App {
         };
         self.sidebar_open = true;
         self.only = Some(only);
+        self.find_color();
         self.leave_out();
     }
 

@@ -6,8 +6,8 @@ use rune::{Cx, El, Tx, col, row, text};
 use crate::app::App;
 use crate::chat::diff::diff;
 use crate::components::icons::{
-    ALL, CODE, EYE, GEAR, KEYBOARD, LAPTOP, MOON, PANEL, PEN, PICTURE, RESTART, TERMINAL, UP, icon,
-    quiet_icon,
+    ALL, CODE, EYE, GEAR, KEYBOARD, LAPTOP, MOON, PALETTE, PANEL, PEN, PICTURE, RESTART, TERMINAL,
+    UP, icon, quiet_icon,
 };
 use crate::components::terminal::Rows;
 use crate::components::*;
@@ -130,7 +130,21 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                 ui,
                 cx.chrome_insets(),
                 [icon_button(ui, &PANEL, "Hide sidebar")],
+                icon_button(ui, &PALETTE, "Window color"),
             )),
+        ))
+        .child(part(
+            ui,
+            "Title bar with a color",
+            list().child({
+                let ui = &ui.on_tile(6);
+                title_bar(
+                    ui,
+                    cx.chrome_insets(),
+                    [icon_button(ui, &PANEL, "Hide sidebar")],
+                    icon_button(ui, &PALETTE, "Window color"),
+                )
+            }),
         ))
         .child(part(
             ui,
@@ -648,6 +662,8 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 menu_item(ui, "Opus 5.6", "For complex work", true),
                 menu_item(ui, "Plan", "", false),
                 menu_item_with(ui, theme_sample(ui, ui), "Neutral dark", true),
+                menu_item_with(ui, color_sample(ui, None), "None", true),
+                menu_item_with(ui, color_sample(ui, Some(6)), "Blue", false),
                 menu_link(ui, "Effort", "High"),
                 menu_switch(ui, "Ultracode", "Many agents for big tasks", true),
             ]),
