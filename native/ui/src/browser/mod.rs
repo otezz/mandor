@@ -30,6 +30,9 @@ pub fn run() {
     rune::App::new(AppSpec::<App> {
         families: (style::SANS, style::MONO),
         setup: Some(|app, waker| {
+            // The highlighter is a file of its own here: code gets its colours once that is there.
+            let wake = waker.clone();
+            rune_kit::syntax::set_web_waker(move || wake());
             app.start(waker);
             app.hear_notifications();
         }),

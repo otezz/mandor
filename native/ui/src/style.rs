@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use rune::{Color, Family, TextStyle};
+use rune_kit::syntax::Syntax;
 use rune_kit::{Kit, MarkdownStyle, PaletteSeed};
 
 use crate::sessions::TILE_COLORS;
@@ -280,6 +281,8 @@ impl Ui {
             .code_block(c.raised, Color::TRANSPARENT)
             .code_block_text(c.text)
             .code_block_font(self.code())
+            .syntax(Syntax::Variable, c.text)
+            .syntax(Syntax::Parameter, c.text)
             .code_block_padding(space::S4, space::S3)
             .code_block_radius(radius::CARD)
             .code_margin(0.0, space::S4)

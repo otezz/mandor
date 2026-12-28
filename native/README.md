@@ -71,7 +71,7 @@ build needs the `wasm32-unknown-unknown` target and `wasm-bindgen` in the versio
 - "Open in a new window" opens a tab. Drafts and the look are kept in the browser's own storage.
 - Drawn with WebGPU over https or on localhost, where there is a graphics card for it, and on the
   processor otherwise.
-- 25 MB to load, 6.7 MB when served with brotli.
+- 25 MB to load, 6.9 MB when served with brotli. The first colored code loads another 0.2 MB.
 
 ## How the interface is built
 

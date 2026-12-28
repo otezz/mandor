@@ -780,7 +780,7 @@ pub fn nothing() -> El {
 
 #[cfg(test)]
 mod tests {
-    use rune::{Cx, Env, Runtime, WheelEvent};
+    use rune::{Color, Cx, Env, Runtime, WheelEvent};
 
     use super::*;
     use crate::theme::{DEFAULT_THEME, builtin};
@@ -828,5 +828,37 @@ mod tests {
         }
         let now = rt.find("lines").unwrap().1;
         assert!(now < before - 100.0, "{before} {now}");
+    }
+
+    fn colors(el: &El, found: &mut Vec<Color>) {
+        if let Some(spans) = el.text.as_ref().and_then(|t| t.spans.as_color_spans()) {
+            found.extend(spans.iter().map(|s| s.color));
+        }
+        el.children.iter().for_each(|child| colors(child, found));
+    }
+
+    fn colors_of(ui: &Ui, fence: &str) -> Vec<Color> {
+        let source = format!("```{fence}\n// Why\nlet name = say(\"hi\", 25);\n```").into();
+        let code = CodeActions::<()>::copy(|_, _, _| {});
+        let shown = markdown(ui, &source, false, code, |_, _| {}).render(&ui.prose());
+        let mut found = Vec::new();
+        colors(&shown, &mut found);
+        found
+    }
+
+    #[test]
+    fn code_is_colored_when_it_says_its_language() {
+        for (id, theme) in &builtin() {
+            let ui = Ui::new(theme, 800.0);
+            let mut found = colors_of(&ui, "rust");
+            found.dedup();
+            assert!(found.len() > 4, "{id}: {found:?}");
+            assert_eq!(colors_of(&ui, "text"), []);
+            for color in found {
+                let (a, b) = (color.luminance(), ui.code_fill().luminance());
+                let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(contrast >= 4.0, "{id}: {color:?} {contrast}");
+            }
+        }
     }
 }
