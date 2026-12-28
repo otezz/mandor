@@ -1,7 +1,6 @@
 //! What `mandor` does by its arguments.
 
 use std::io::IsTerminal;
-use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
@@ -387,7 +386,7 @@ fn status() -> Result<(), String> {
 }
 
 fn tell_phone(config: &RemoteConfig) -> Result<(), String> {
-    let Some(address) = for_phones(config, own_ip) else {
+    let Some(address) = config.for_phones() else {
         println!(
             "\nA phone can't reach it yet. Allow the local network in the settings, or name the \
              address of your tunnel with `mandor address <url>`."
@@ -399,23 +398,6 @@ fn tell_phone(config: &RemoteConfig) -> Result<(), String> {
     print!("{}", crate::qr::in_terminal(&link)?);
     println!("\nThe token is in it: don't share a picture of it.");
     Ok(())
-}
-
-/// The address that was named, or the one in the local network when that is let in.
-fn for_phones(config: &RemoteConfig, ip: impl FnOnce() -> Option<IpAddr>) -> Option<String> {
-    if !config.address.is_empty() {
-        return Some(config.address.clone());
-    }
-    let ip = config.lets_network_in().then(ip).flatten()?;
-    Some(format!("http://{}", SocketAddr::new(ip, config.port)))
-}
-
-/// This computer's address in the network that leads out. Nothing is sent to find it.
-fn own_ip() -> Option<IpAddr> {
-    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.connect("192.0.2.1:9").ok()?;
-    let ip = socket.local_addr().ok()?.ip();
-    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
 }
 
 fn set_address(url: Option<String>) -> Result<(), String> {
@@ -527,19 +509,6 @@ mod tests {
         std::fs::write(dir.join(WINDOW), "").unwrap();
         assert_eq!(beside(&own), Some(dir.join(WINDOW)));
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn a_phone_gets_an_address_that_it_can_reach() {
-        let ip = || Some(IpAddr::from([192, 168, 1, 5]));
-        let mut config = RemoteConfig::default();
-        assert_eq!(for_phones(&config, ip), None);
-        (config.enabled, config.bind_lan) = (true, true);
-        let in_network = Some("http://192.168.1.5:7420".to_owned());
-        assert_eq!(for_phones(&config, ip), in_network);
-        assert_eq!(for_phones(&config, || None), None);
-        config.address = "https://mandor.example.com".into();
-        assert_eq!(for_phones(&config, ip), Some(config.address.clone()));
     }
 
     #[test]

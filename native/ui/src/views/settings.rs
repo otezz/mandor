@@ -11,7 +11,7 @@ use crate::app::{
 use crate::components::icons::{BACK, CLOSE, CODE, TERMINAL};
 use crate::components::*;
 use crate::sessions::Place;
-use crate::settings::{Line, Page, Program, SECTIONS, Section};
+use crate::settings::{Line, Page, Program, Remote, SECTIONS, Section};
 use crate::start::{MODELS, folder_name};
 use crate::style::Ui;
 
@@ -795,6 +795,7 @@ fn remote(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
             copy("copy-token", "Copy token", token),
         )
     }));
+    rows.extend(phone_code(app, ui, page, r));
     let port = text_field(
         ui,
         "remote-port",
@@ -823,6 +824,47 @@ fn remote(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
     rows.push(setting_part(ui, parts).key("remote-lines"));
     rows.extend(changed);
     rows
+}
+
+/// What a phone scans to connect.
+fn phone_code(app: &App, ui: &Ui, page: &Page, r: &Remote) -> Vec<El> {
+    let (Some(address), token) = (&r.phone_address, app.own_token()) else {
+        return Vec::new();
+    };
+    if token.is_empty() {
+        return Vec::new();
+    }
+    let not_yet = match (page.remote_changed, address.is_empty()) {
+        (true, _) => "Restart Mandor first: what was changed here counts after that.",
+        (_, true) => {
+            "It can't reach this computer yet. Allow the local network, or name the address of your tunnel with: mandor address <url>"
+        }
+        _ => "",
+    };
+    let name = "Connect a phone";
+    if !not_yet.is_empty() {
+        return vec![setting_row(ui, name, not_yet, nothing())];
+    }
+    let shown = page.code_shown;
+    let label = if shown {
+        "Hide QR code"
+    } else {
+        "Show QR code"
+    };
+    let flip = act(ui, "show-code", label, |a| {
+        if let Some(page) = &mut a.settings {
+            page.code_shown = !page.code_shown;
+        }
+    });
+    let about =
+        "Scan it with Mandor on the phone. The token is in it: don't share a picture of it.";
+    let row = setting_row(ui, name, about, flip);
+    let code = shown.then(|| qr_code(&format!("{address}/?token={token}")));
+    let code = code.flatten().map(|code| {
+        let at = event_line(ui, &format!("For a phone, at {address}"), false);
+        setting_part(ui, [code, at]).key("phone-code")
+    });
+    [row].into_iter().chain(code).collect()
 }
 
 /// The menus of the page.

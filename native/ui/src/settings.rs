@@ -91,6 +91,9 @@ pub struct Remote {
     pub bind_lan: bool,
     /// Where a phone reaches it, when the user named one.
     pub address: String,
+    /// The same, or else this computer's in the local network. Empty when a phone can't reach it,
+    /// `None` when this Mandor can't tell.
+    pub phone_address: Option<String>,
     /// Whether there is one.
     pub token: bool,
 }
@@ -198,6 +201,8 @@ pub struct Page {
     pub token: TextEdit,
     /// It was changed, and Mandor has to restart for it.
     pub remote_changed: bool,
+    /// The QR code for a phone is on screen. It has the token, so only when asked for.
+    pub code_shown: bool,
     /// Whether the system starts this window at login, where it can.
     pub at_login: Option<bool>,
     /// Whether Mandor starts with its computer, where it can.

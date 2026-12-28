@@ -54,7 +54,7 @@ pub use row::{
     place_header, row_actions, session_row, shared_line,
 };
 pub use setting::{
-    color_sample, setting_buttons, setting_head, setting_link, setting_part, setting_row,
+    color_sample, qr_code, setting_buttons, setting_head, setting_link, setting_part, setting_row,
     settings_page, settings_tabs, step_button, stepper, switch, text_area, theme_sample,
 };
 pub use status::{

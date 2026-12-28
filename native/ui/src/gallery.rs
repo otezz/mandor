@@ -949,6 +949,7 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
                     step_button(ui, "+", "More"),
                 ),
             ),
+            setting_part(ui, qr_code("http://192.168.1.5:7420")),
             setting_part(
                 ui,
                 [text_area(

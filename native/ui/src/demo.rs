@@ -594,6 +594,7 @@ pub fn settings(section: settings::Section) -> App {
         port: 7420,
         bind_lan: false,
         address: String::new(),
+        phone_address: Some("http://192.168.1.5:7420".into()),
         token: true,
     }));
     page.profiles = vec![Profile {

@@ -1,7 +1,8 @@
 //! Drives the settings page without a window.
 
+use mandor_ui::api::Api;
 use mandor_ui::app::{App, Confirm, Dialog, Menu};
-use mandor_ui::settings::Section;
+use mandor_ui::settings::{Remote, Section};
 use mandor_ui::{demo, views};
 use rune::{Env, Key, Runtime, WheelEvent};
 
@@ -203,6 +204,41 @@ fn remote_access_is_changed_here() {
     click(&mut rt, "save-remote");
     let page = rt.state.settings.as_ref().unwrap();
     assert!(page.trouble.contains("port"));
+}
+
+#[test]
+fn the_code_for_a_phone_shows_only_when_asked_for() {
+    let remote = |phone_address: Option<&str>| Remote {
+        phone_address: phone_address.map(Into::into),
+        token: true,
+        ..Remote::default()
+    };
+    let shown = |remote: Remote, changed: bool| {
+        let api = Api::new("http://127.0.0.1:9".into(), "t".into(), false);
+        let mut app = App::new(Some(api));
+        app.open_settings();
+        app.show_section(Section::Remote);
+        let page = app.settings.as_mut().unwrap();
+        page.take_remote(Some(remote));
+        page.remote_changed = changed;
+        window(app, (1240.0, 1200.0))
+    };
+    let mut rt = shown(remote(Some("http://192.168.1.5:7420")), false);
+    assert!(rt.find("phone-code").is_none());
+    click(&mut rt, "show-code");
+    assert!(rt.find("phone-code").is_some());
+    click(&mut rt, "section-General");
+    click(&mut rt, "section-Remote access");
+    assert!(rt.find("phone-code").is_none(), "it stayed on screen");
+    for (address, changed) in [
+        (None, false),
+        (Some(""), false),
+        (Some("http://192.168.1.5:7420"), true),
+    ] {
+        let rt = shown(remote(address), changed);
+        assert!(rt.find("copy-token").is_some());
+        assert!(rt.find("show-code").is_none(), "{address:?} {changed}");
+    }
 }
 
 #[test]

@@ -6,6 +6,7 @@
 //! only (the session it shows, whether its sidebar is open) stays with that client.
 
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -246,6 +247,27 @@ impl RemoteConfig {
     pub fn lets_network_in(&self) -> bool {
         self.enabled && self.bind_lan
     }
+
+    /// The address that was named, or the one in the local network when that is let in.
+    pub fn for_phones(&self) -> Option<String> {
+        self.reached_at(own_ip)
+    }
+
+    fn reached_at(&self, ip: impl FnOnce() -> Option<IpAddr>) -> Option<String> {
+        if !self.address.is_empty() {
+            return Some(self.address.clone());
+        }
+        let ip = self.lets_network_in().then(ip).flatten()?;
+        Some(format!("http://{}", SocketAddr::new(ip, self.port)))
+    }
+}
+
+/// This computer's address in the network that leads out. Nothing is sent to find it.
+fn own_ip() -> Option<IpAddr> {
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
 }
 
 impl Default for RemoteConfig {
@@ -354,6 +376,7 @@ pub fn remote_config_view(config: &RemoteConfig) -> Value {
         "port": config.port,
         "bindLan": config.bind_lan,
         "address": config.address,
+        "phoneAddress": config.for_phones().unwrap_or_default(),
         "token": !config.token.is_empty(),
     })
 }
@@ -500,7 +523,8 @@ mod tests {
         let view = remote_config_view(&old);
         assert_eq!(
             view,
-            json!({"enabled": true, "port": 7420, "bindLan": false, "address": "", "token": true})
+            json!({"enabled": true, "port": 7420, "bindLan": false, "address": "",
+                "phoneAddress": "", "token": true})
         );
         let new = patched_remote_config(&old, json!({"port": 8000, "bindLan": true})).unwrap();
         assert_eq!((new.port, new.bind_lan), (8000, true));
@@ -524,6 +548,19 @@ mod tests {
         ] {
             assert!(patched_remote_config(&old, bad.clone()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_phone_gets_an_address_that_it_can_reach() {
+        let ip = || Some(IpAddr::from([192, 168, 1, 5]));
+        let mut config = RemoteConfig::default();
+        assert_eq!(config.reached_at(ip), None);
+        (config.enabled, config.bind_lan) = (true, true);
+        let in_network = Some("http://192.168.1.5:7420".to_owned());
+        assert_eq!(config.reached_at(ip), in_network);
+        assert_eq!(config.reached_at(|| None), None);
+        config.address = "https://mandor.example.com".into();
+        assert_eq!(config.reached_at(ip), Some(config.address.clone()));
     }
 
     #[test]

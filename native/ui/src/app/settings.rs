@@ -174,6 +174,7 @@ impl App {
         self.menu = None;
         if let Some(page) = &mut self.settings {
             page.stop_adding();
+            page.code_shown = false;
             page.section = section;
         }
     }

@@ -1,5 +1,6 @@
+use qrcodegen::{QrCode, QrCodeEcc};
 use rune::edit::TextEdit;
-use rune::{El, auto_grow, col, el, row, text, text_input};
+use rune::{Color, El, Shape, auto_grow, canvas, col, el, row, text, text_input};
 
 use super::composer::button;
 use super::icons::{CHEVRON_RIGHT, small_icon};
@@ -172,6 +173,32 @@ pub fn text_area<S: 'static>(
         .fill(ui.c.surface)
         .border(1.0, ui.c.line)
         .child(auto_grow(input, 5, 10))
+}
+
+/// `words` as a QR code, black on white whatever the theme is, as cameras expect. `None` when they
+/// are too long for one.
+pub fn qr_code(words: &str) -> Option<El> {
+    /// The edge of a dot, and the dots of white around the code that a camera needs to find it.
+    const DOT: f32 = 5.0;
+    const MARGIN: i32 = 4;
+    let code = QrCode::encode_text(words, QrCodeEcc::Low).ok()?;
+    let at = |i: i32| (i + MARGIN) as f32 * DOT;
+    let across = 0..code.size();
+    let dots = across
+        .clone()
+        .flat_map(|y| across.clone().map(move |x| (x, y)));
+    let dark = dots.filter(|(x, y)| code.get_module(*x, *y));
+    let shape = dark.fold(Shape::new(), |shape, (x, y)| {
+        shape.rect([at(x), at(y), DOT, DOT], Color::BLACK)
+    });
+    let edge = at(code.size() + MARGIN);
+    let drawn = canvas(shape).size(edge, edge).fill(Color::WHITE);
+    Some(
+        row()
+            .w_full()
+            .justify_center()
+            .child(drawn.radius(radius::SMALL).label("QR code")),
+    )
 }
 
 /// A theme's own colours, from a `Ui` in that theme.
