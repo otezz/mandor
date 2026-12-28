@@ -21,6 +21,9 @@ pub fn session_row(ui: &Ui, s: &SessionRow, pr: Option<El>) -> El {
         RowState::Working | RowState::Idle => ui.c.quiet,
         RowState::Asleep | RowState::Exited => ui.c.faint,
     };
+    // Its grey alone is too close to that of an idle one.
+    let mut font = ui.body();
+    font.italic = matches!(s.state, RowState::Asleep | RowState::Exited);
     let indent = if s.grouped {
         ui.pick(34.0, 36.0)
     } else {
@@ -59,7 +62,7 @@ pub fn session_row(ui: &Ui, s: &SessionRow, pr: Option<El>) -> El {
         .child(state_mark(ui, s.state, &s.age));
     line.child(
         text(s.title.as_str())
-            .font(ui.body())
+            .font(font)
             .color(color)
             .grow(1.0)
             .truncate_fade(),
