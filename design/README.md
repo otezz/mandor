@@ -65,8 +65,9 @@ Text needs a contrast of at least 4.5 to 1 against what it sits on.
 
 - **Session row:** 28 px (46 px on phones). Title fades. The end slot holds one
   thing: "Needs you" in red words, a blue dot (finished, not seen), the working
-  indicator, or the age when there is no status. Suspended rows are
-  faint and in italics, with a small moon before the age. A pinned session, which isn't
+  indicator, or the age when there is no status. Running ones
+  are in the text colour, and bold when they need you or have something you haven't seen. Suspended
+  ones are dimmed and in italics, with a small moon before the age. A pinned session, which isn't
   suspended for idling, has a small pin before all of that.
 - **Filters:** All, Active with its count, Recent, as plain words with an
   underline on the selected one. All and Active are grouped. Recent has no groups:

@@ -112,6 +112,12 @@ impl Palette {
         }
     }
 
+    /// The name of a session that isn't running: at a glance other than one that is, also in themes
+    /// whose greys are close to their text.
+    pub fn asleep(&self) -> Color {
+        self.faint.alpha(0.75)
+    }
+
     /// A project tile's colour, its lighter edge and its letter.
     pub fn tile(&self, i: usize) -> (Color, Color, Color) {
         let [_, r, g, b] = TILES[i % TILE_COLORS].to_be_bytes();

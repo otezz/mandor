@@ -15,15 +15,17 @@ struct RowParts<'a> {
 
 /// A session: its title, then the one thing worth saying about it. `pr` is its `pr_mark`.
 pub fn session_row(ui: &Ui, s: &SessionRow, pr: Option<El>) -> El {
-    let color = match s.state {
-        _ if s.current => ui.c.text,
-        RowState::Asks | RowState::Unseen => ui.c.text,
-        RowState::Working | RowState::Idle => ui.c.quiet,
-        RowState::Asleep | RowState::Exited => ui.c.faint,
+    let asleep = matches!(s.state, RowState::Asleep | RowState::Exited);
+    let color = if asleep && !s.current {
+        ui.c.asleep()
+    } else {
+        ui.c.text
     };
-    // Its grey alone is too close to that of an idle one.
-    let mut font = ui.body();
-    font.italic = matches!(s.state, RowState::Asleep | RowState::Exited);
+    let mut font = match s.state {
+        RowState::Asks | RowState::Unseen => ui.body_strong(),
+        _ => ui.body(),
+    };
+    font.italic = asleep;
     let indent = if s.grouped {
         ui.pick(34.0, 36.0)
     } else {
