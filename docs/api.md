@@ -48,7 +48,7 @@ One WebSocket per client. Every server message is text:
 | `pty-output` | `{ id, b64 }` | Terminal output, base64 bytes. Feed to a terminal emulator as bytes. |
 | `pty-exit` | `{ id }` | A terminal session's claude exited. |
 | `approval-request` | `{ id, profileId, title, text, items, okLabel, denyLabel }` | A session asks the user to approve something (another session wants to create or close sessions). Answer with `approval_reply`. |
-| `approval-closed` | `{ id }` | That approval was answered (by any client) or timed out. Dismiss it. |
+| `approval-closed` | `{ id }` | That approval was answered (by any client), timed out, or the session that asked is gone. Dismiss it. |
 | `restart-when-idle` | `{ on }` | Mandor now waits to restart until no session is busy, or no longer does. |
 
 A client sends terminal input as `{"input": {"id": "<sessionId>", "data": "<text>"}}`, the same as `write_pty` but ordered and cheaper per keystroke. Add `"machine": "<machineId>"` for a session on another machine (see Other machines). Any other message is ignored, so a ping keeps the socket alive.

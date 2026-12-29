@@ -60,8 +60,10 @@ const STOP_WAIT_MAX: Duration = Duration::from_secs(5);
 // marks it suspended; a client that saw the store first would take the exit
 // for a crash.
 const EXIT_SETTLE: Duration = Duration::from_millis(200);
-// Under the MCP call's own timeout (mcp.rs), so the answer still gets back.
-pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(270);
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(270);
+/// How long claude must wait for a tool: for the user's approval, then for the other machine.
+pub const TOOL_TIMEOUT: Duration =
+    Duration::from_secs(APPROVAL_TIMEOUT.as_secs() + crate::machines::CALL_TIMEOUT.as_secs() + 30);
 
 pub const TOOLS: &[&str] = &[
     "create_session",
@@ -1089,6 +1091,21 @@ struct ApprovalRequest {
     deny_label: String,
 }
 
+/// Takes the question back once it is answered, too old, or the caller is gone.
+struct Asked<'a> {
+    app: &'a App,
+    id: u64,
+}
+
+impl Drop for Asked<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.app.state::<Approvals>().pending.lock() {
+            pending.remove(&self.id);
+        }
+        self.app.emit("approval-closed", json!({ "id": self.id }));
+    }
+}
+
 async fn ask_approval(
     app: &App,
     profile: Option<String>,
@@ -1117,6 +1134,7 @@ async fn ask_approval(
             },
         );
     }
+    let _asked = Asked { app, id };
     app.emit("approval-request", payload);
     crate::notifier::send(
         app,
@@ -1127,15 +1145,10 @@ async fn ask_approval(
         None,
         crate::notifier::Kind::Approval,
     );
-    let approved = matches!(
+    matches!(
         tokio::time::timeout(APPROVAL_TIMEOUT, rx).await,
         Ok(Ok(true))
-    );
-    if let Ok(mut pending) = state.pending.lock() {
-        pending.remove(&id);
-    }
-    app.emit("approval-closed", json!({ "id": id }));
-    approved
+    )
 }
 
 /// A client's answer to an `approval-request`; the first answer wins.

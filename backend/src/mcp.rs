@@ -73,6 +73,8 @@ pub fn mcp_config() -> Option<String> {
                     "type": "http",
                     "url": format!("http://127.0.0.1:{port}/mcp"),
                     "headers": { "Authorization": format!("Bearer ${{{KEY_ENV}}}") },
+                    // Without it claude gives up after a minute.
+                    "timeout": crate::session_tools::TOOL_TIMEOUT.as_millis() as u64,
                 }
             }
         })
@@ -600,6 +602,7 @@ mod tests {
             server["headers"]["Authorization"],
             "Bearer ${MANDOR_MCP_KEY}"
         );
+        assert_eq!(server["timeout"], 360_000, "the user has time to approve");
     }
 
     #[test]
