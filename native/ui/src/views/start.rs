@@ -228,16 +228,16 @@ fn select(app: &App, ui: &Ui, which: Menu, name: &str, value: &str, about: &str)
     )
 }
 
-fn place_name(section: Option<&Section>) -> &str {
+fn place_name(app: &App, section: Option<&Section>) -> String {
     let heading = section.and_then(|s| s.heading.as_ref());
-    heading.map_or("This computer", |h| &h.name)
+    heading.map_or_else(|| app.own_name(), |h| h.name.clone())
 }
 
 /// The computer or profile, when there are several.
 fn where_field(app: &App, ui: &Ui) -> Option<El> {
     let own = app.sections.iter().find(|x| x.place == app.start.place);
     let several = app.sections.len() > 1;
-    several.then(|| select(app, ui, Menu::Place, "Where", place_name(own), ""))
+    several.then(|| select(app, ui, Menu::Place, "Where", &place_name(app, own), ""))
 }
 
 fn folder_field(app: &App, ui: &Ui) -> El {
@@ -381,7 +381,7 @@ pub fn open_menu(app: &App, ui: &Ui) -> Option<El> {
             Menu::Place => {
                 let one = |section: &Section| {
                     let place = section.place.clone();
-                    pick(place_name(Some(section)), "", place == s.place).on_press(
+                    pick(&place_name(app, Some(section)), "", place == s.place).on_press(
                         move |a: &mut App, tx: &mut Tx| match new {
                             true => a.new_session(place.clone(), None, tx),
                             false => a.resume_session(place.clone(), tx),

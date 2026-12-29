@@ -183,7 +183,7 @@ pub fn label_header(ui: &Ui, name: &str, n: usize) -> El {
     )
 }
 
-/// Another machine or profile, under a hairline, and how it is doing. Folds like a group.
+/// A machine or profile, under a hairline unless it is the first, and how it is doing. Folds like a group.
 pub fn place_header(ui: &Ui, i: &'static Icon, p: &PlaceRow) -> El {
     let note = text(p.heading.note.as_str())
         .font(ui.small())
@@ -200,11 +200,11 @@ pub fn place_header(ui: &Ui, i: &'static Icon, p: &PlaceRow) -> El {
     };
     col()
         .w_full()
-        .mt(space::S3)
+        .mt(if p.first { 0.0 } else { space::S3 })
         .role("button")
         .label(p.heading.name.as_str())
         .expanded(!p.collapsed)
-        .child(hairline(ui))
+        .children((!p.first).then(|| hairline(ui)))
         .child(header(ui, parts))
 }
 

@@ -1075,7 +1075,15 @@ impl App {
     pub fn place_name(&self, at: &SessionRef) -> String {
         let section = find(&self.sections, at);
         let heading = section.and_then(|(section, _)| section.heading.as_ref());
-        heading.map_or_else(|| "This computer".into(), |h| h.name.clone())
+        heading.map_or_else(|| self.own_name(), |h| h.name.clone())
+    }
+
+    /// What the computer is called whose Mandor this talks to.
+    pub fn own_name(&self) -> String {
+        match self.phone {
+            true => self.main_name(),
+            false => "This computer".into(),
+        }
     }
 }
 

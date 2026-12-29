@@ -149,7 +149,7 @@ pub struct SessionRef {
     pub id: String,
 }
 
-/// One session list and the heading it goes under; the default list has no heading.
+/// One session list and the heading it goes under; the default list has none of its own.
 #[derive(Clone, Debug, Default)]
 pub struct Section {
     pub place: Place,
@@ -331,13 +331,15 @@ pub struct GroupRow {
     pub dir: Option<String>,
 }
 
-/// Another machine or profile, over its groups.
+/// A machine or profile, over its groups.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaceRow {
     /// As in `GroupRow`.
     pub key: String,
     pub place: Place,
     pub heading: Heading,
+    /// Nothing is above it.
+    pub first: bool,
     pub count: usize,
     pub collapsed: bool,
     pub asks: bool,
@@ -364,6 +366,8 @@ pub struct ListView<'a> {
     pub collapsed: &'a HashSet<String>,
     pub current: Option<&'a SessionRef>,
     pub now_ms: u64,
+    /// Heads the default list when there are others.
+    pub own_name: &'a str,
 }
 
 fn hash(text: &str) -> u32 {
@@ -541,8 +545,13 @@ impl Rows<'_> {
             }
     }
 
-    fn place(&self, section: &Section) -> Option<PlaceRow> {
-        let heading = section.heading.clone()?;
+    fn place(&self, section: &Section, several: bool) -> Option<PlaceRow> {
+        let own = || Heading {
+            name: self.view.own_name.to_owned(),
+            machine: true,
+            ..Heading::default()
+        };
+        let heading = section.heading.clone().or_else(|| several.then(own))?;
         let key = place_key(&section.place);
         let shown = section.list.sessions.iter().filter(|s| self.shows(s));
         let (count, asks) = shown.fold((0, false), |(n, asks), s| (n + 1, asks || s.waiting));
@@ -551,6 +560,7 @@ impl Rows<'_> {
             key,
             place: section.place.clone(),
             heading,
+            first: false,
             count,
             asks,
         })
@@ -658,12 +668,15 @@ pub fn items(sections: &[Section], view: &ListView) -> Vec<Item> {
     };
     let mut out = Vec::new();
     let narrowed = view.filter != Filter::All || !query.is_empty();
-    for section in sections.iter().filter(|s| !s.left_out) {
-        if let Some(place) = rows.place(section) {
+    let sections = || sections.iter().filter(|s| !s.left_out);
+    let several = sections().count() > 1;
+    for section in sections() {
+        if let Some(mut place) = rows.place(section, several) {
             if narrowed && place.count == 0 {
                 continue;
             }
             let collapsed = place.collapsed;
+            place.first = out.is_empty();
             out.push(Item::Place(place));
             if collapsed {
                 continue;
@@ -737,6 +750,7 @@ mod tests {
             collapsed: &collapsed,
             current: None,
             now_ms: NOW,
+            own_name: "Here",
         };
         items(sections, &view)
             .into_iter()
@@ -840,6 +854,7 @@ mod tests {
         assert_eq!(
             shown(&s, Filter::Recent, "", &[]),
             [
+                "== Here ",
                 "- Active 3",
                 "a",
                 "d",
@@ -885,9 +900,15 @@ mod tests {
         s.push(other);
         let rows = |shut: &[&str]| shown(&s, Filter::All, "", shut);
         let (open, folded) = (rows(&[]), rows(&["m/"]));
-        assert_eq!(open.len(), 17);
-        assert_eq!(folded, open[..9]);
-        assert_eq!(folded[8], "== Mac ");
+        assert_eq!(open.len(), 18);
+        assert_eq!(folded, open[..10]);
+        assert_eq!((&*open[0], &*folded[9]), ("== Here ", "== Mac "));
+        let own_folded = rows(&["/"]);
+        assert_eq!(own_folded[0], "== Here ");
+        assert_eq!(own_folded[1..], open[9..]);
+        s[1].left_out = true;
+        assert_eq!(shown(&s, Filter::All, "", &["/"]), open[1..9], "alone");
+        s[1].left_out = false;
         assert_eq!(shown(&s, Filter::All, "zzz", &[]).len(), 1);
     }
 
@@ -907,6 +928,7 @@ mod tests {
             collapsed: &none,
             current: None,
             now_ms: NOW,
+            own_name: "Here",
         };
         let Item::Group(web) = &items(&s, &view)[0] else {
             panic!("a header first")
@@ -982,6 +1004,7 @@ mod tests {
                 collapsed: &none,
                 current,
                 now_ms: NOW,
+                own_name: "Here",
             };
             let Item::Session(row) = &items(&s, &view)[1] else {
                 panic!("a session row")

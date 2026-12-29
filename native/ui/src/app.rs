@@ -967,6 +967,7 @@ impl App {
             collapsed: &self.collapsed,
             current: self.current.as_ref(),
             now_ms: self.now_ms(),
+            own_name: &self.own_name(),
         };
         items(&self.sections, &view)
     }

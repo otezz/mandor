@@ -85,6 +85,7 @@ fn place(collapsed: bool) -> PlaceRow {
             ..Heading::default()
         },
         count: 3,
+        first: false,
         collapsed,
         asks: true,
     }

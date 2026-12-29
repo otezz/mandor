@@ -75,7 +75,7 @@ Text needs a contrast of at least 4.5 to 1 against what it sits on.
 - **Project tile:** one letter on the project's colour, with a lighter edge.
 - **Other machines and profiles:** a section under a hairline, headed by the
   name and a machine's connection state, with the same rows. The same under all
-  three filters.
+  three filters. With any of them there, this computer's own list has a heading too, so it folds.
 - **Your message:** a raised bubble on the right, 80% wide at most. A queued one
   is an outline with Edit and Send now under it.
 - **Claude's reply:** plain text on the surface, no bubble. No copy button:

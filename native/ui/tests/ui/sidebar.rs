@@ -263,6 +263,20 @@ fn a_machine_folds_and_starts_sessions() {
     assert!(has(&rt, "session-studio--tiles"));
 }
 
+#[test]
+fn this_computer_folds_when_there_are_others() {
+    let mut rt = window(1240.0);
+    click(&mut rt, "place-/");
+    assert!(!has(&rt, "session---stream") && !has(&rt, "session---foot"));
+    assert!(has(&rt, "session-studio--tiles"));
+    click(&mut rt, "place-/");
+    assert!(has(&rt, "session---stream"));
+    let mut alone = demo::app();
+    alone.sections.truncate(1);
+    let rt = showing(alone, 1240.0);
+    assert!(!has(&rt, "place-/") && has(&rt, "session---stream"));
+}
+
 fn phone(app: App) -> Runtime<App> {
     let mut app = app;
     app.on_phone();
@@ -277,7 +291,7 @@ fn a_phone_keeps_the_top_of_its_screen_for_the_sessions() {
     assert!(!has(&rt, "title-bar"));
     let y = |rt: &Runtime<App>, key: &str| rt.find(key).unwrap().1;
     assert_eq!(y(&rt, "new-session"), y(&rt, "resume-session"));
-    assert!(y(&rt, "session---stream") < 250.0);
+    assert!(y(&rt, "place-/") < 209.0);
     click(&mut rt, "session---titles");
     assert!(!has(&rt, "title-bar") && has(&rt, "attention"));
     assert!(y(&rt, "back") < 40.0);
