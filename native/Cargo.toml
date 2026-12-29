@@ -13,8 +13,8 @@ publish = false
 # A copy of Rune with a few fixes; the README tells which. Rune moves fast: change this commit on purpose, in its own commit, after
 # running the tests and the README's measurements.
 [workspace.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "a9c8f343ae9ff20d82d5239a4e22b335991b2f5b", default-features = false }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "a9c8f343ae9ff20d82d5239a4e22b335991b2f5b", default-features = false, features = ["markdown", "syntax"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "36b98c2d02782d209774e35ad6b7cc9a9741c94d", default-features = false }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "36b98c2d02782d209774e35ad6b7cc9a9741c94d", default-features = false, features = ["markdown", "syntax"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
