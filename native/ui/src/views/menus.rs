@@ -156,6 +156,10 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
             a.pop_out(&own_window);
         })
     });
+    let on_screen = app.current.as_ref() == Some(at) && app.conversation().is_some();
+    let of_header = app.context.as_ref().map(|open| &open.from);
+    let look = (on_screen && matches!(of_header, Some(From::Key(_))))
+        .then(|| plain("Find in conversation", |a, _, tx| a.open_find(tx)));
     let again = if s.live {
         "Restart session"
     } else {
@@ -188,12 +192,17 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
         .then(|| plain("Enable remote control", |a, at, _| a.enable_remote(at)));
     if s.incognito {
         // Mandor saves nothing of it, so the rest can't be changed or started again.
-        let items = [rename].into_iter().chain(split).chain(own_window);
+        let items = look
+            .into_iter()
+            .chain([rename])
+            .chain(split)
+            .chain(own_window);
         let items = items.chain([menu_divider(ui)]);
         let items = items.chain(folder).chain([copy]).chain(remote).chain(fit);
         return Some(items.chain([menu_divider(ui), close]).collect());
     }
-    let mut items = vec![rename];
+    let mut items = Vec::from_iter(look);
+    items.push(rename);
     let to = at.clone();
     let group = section.list.group_of(s).map_or("Ungrouped", |g| &g.name);
     items.push(

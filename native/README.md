@@ -113,7 +113,7 @@ Its API is listed in `docs/api-index.md` in its own repository.
 - [x] Background tasks: in the sidebar, and listed from the session's header (chat view only)
 - [x] Split view (up to four sessions, from the session menu) and tiled groups; what was side by
       side and still runs is so again the next time
-- [x] Find in a conversation (Ctrl+F), also in what is folded away
+- [x] Find in a conversation (Ctrl+F, or the menu at its top), also in what is folded away
 - [x] Message box: images and files (paste, drop, pick, copy to another machine), slash command
       suggestions, prompt suggestion, send now and withdraw for queued messages
 - [x] Background tasks, `/mcp`, `/usage` and context

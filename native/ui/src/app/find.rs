@@ -21,7 +21,11 @@ impl App {
 
     pub fn close_find(&mut self, tx: &mut Tx) {
         self.find = None;
-        self.focus_main(tx);
+        // The keyboard of a phone would come up again.
+        match self.phone {
+            true => tx.blur(),
+            false => self.focus_main(tx),
+        }
     }
 
     pub fn find_text(&mut self) -> &mut TextEdit {

@@ -58,6 +58,7 @@ const SCENES: &[Scene] = &[
     }),
     ("menu", |a| {
         replace(a, demo::app());
+        a.shown = mandor_ui::app::Shown::Session;
         let target = Target::Session(demo::here("stream"));
         a.open_context(target, From::Key("session-menu"));
     }),
@@ -107,6 +108,7 @@ const SCENES: &[Scene] = &[
     }),
     ("find", |a| {
         replace(a, demo::app());
+        a.shown = mandor_ui::app::Shown::Session;
         a.find = Some(Find {
             text: rune::edit::TextEdit::new("the s"),
             ..Find::default()

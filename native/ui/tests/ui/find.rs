@@ -1,11 +1,16 @@
 //! Looks for words in a conversation without a window.
 
-use mandor_ui::app::{App, FIND};
+use mandor_ui::app::{App, FIND, From, Shown, Target};
 use mandor_ui::{demo, views};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 fn window(app: App) -> Runtime<App> {
-    let mut rt = Runtime::new(app, views::root, (1240.0, 700.0), Env::new(true, 1.0));
+    let size = if app.phone {
+        (390.0, 800.0)
+    } else {
+        (1240.0, 700.0)
+    };
+    let mut rt = Runtime::new(app, views::root, size, Env::new(true, 1.0));
     rt.hooks.on_key_capture = Some(App::shortcut);
     rt.poll = Some(App::poll);
     settle(&mut rt);
@@ -98,4 +103,33 @@ fn looking_for_words_brings_the_conversation_back_from_behind_a_plan() {
     settle(&mut rt);
     assert!(rt.state.find.is_none());
     assert!(rt.find("plan-ask").is_some(), "the plan, not put aside");
+}
+
+#[test]
+fn a_phone_finds_from_the_menu_of_the_conversation() {
+    let mut app = demo::app();
+    app.phone = true;
+    app.shown = Shown::Session;
+    let mut rt = window(app);
+    rt.click("session-menu");
+    settle(&mut rt);
+    rt.click("do-Find in conversation");
+    settle(&mut rt);
+    press(&mut rt, Key::Text("quiet_ms".into()), Mods::NONE);
+    assert!(!rt.state.find.as_ref().unwrap().hits.is_empty());
+    rt.click("close-find");
+    settle(&mut rt);
+    assert!(rt.state.find.is_none());
+    press(&mut rt, Key::Text("typed".into()), Mods::NONE);
+    assert_eq!(rt.state.draft_text().text, "", "nothing has the focus");
+}
+
+#[test]
+fn the_menu_of_a_row_does_not_look_in_another_conversation() {
+    let mut app = demo::app();
+    let point = From::Point(20.0, 20.0);
+    app.open_context(Target::Session(demo::here("titles")), point);
+    let rt = window(app);
+    assert!(rt.find("do-Rename").is_some());
+    assert!(rt.find("do-Find in conversation").is_none());
 }
