@@ -190,6 +190,20 @@ fn the_groups_come_after_the_session_menu() {
 }
 
 #[test]
+fn a_group_offers_a_new_one_beside_it() {
+    let mut rt = window(demo::app());
+    right_click(&mut rt, "group-//harbor");
+    click(&mut rt, "do-New group");
+    match &rt.state.dialog {
+        Some(Dialog::NewGroup(place, _, name)) => {
+            assert_eq!(*place, Place::default());
+            assert_eq!(name.text, "");
+        }
+        _ => panic!("no name is asked for"),
+    }
+}
+
+#[test]
 fn groups_and_the_empty_list_have_menus() {
     let mut rt = window(demo::app());
     right_click(&mut rt, "group-//harbor");

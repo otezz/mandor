@@ -332,10 +332,11 @@ fn group(app: &App, ui: &Ui, place: &Place, id: Option<&str>) -> Option<Vec<El>>
         a.new_session(to.clone(), group.as_deref(), tx);
     });
     let to = place.clone();
+    let new_group = item(ui, "New group", "", false, move |a, tx| {
+        a.ask_new_group(to.clone(), Joins::Nothing, tx);
+    });
+    let to = place.clone();
     let Some(id) = id else {
-        let new_group = item(ui, "New group", "", false, move |a, tx| {
-            a.ask_new_group(to.clone(), Joins::Nothing, tx);
-        });
         let section = app.sections.iter().find(|s| s.place == *place)?;
         let heading = section
             .heading
@@ -379,7 +380,7 @@ fn group(app: &App, ui: &Ui, place: &Place, id: Option<&str>) -> Option<Vec<El>>
             a.tile(panes.clone(), tx);
         })
     });
-    let items = [new].into_iter().chain(tile);
+    let items = [new, new_group].into_iter().chain(tile);
     Some(
         items
             .chain([rename, edit, folder])
