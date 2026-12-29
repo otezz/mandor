@@ -44,6 +44,9 @@ pub fn run(config: RemoteConfig, ready: impl FnOnce()) -> Result<(), String> {
     let _ = notify_rust::set_application("com.otezz.mandor");
 
     let app = App::default();
+    let store = crate::store::read(app.state(), "");
+    let claude = store["settings"]["claudePath"].as_str();
+    crate::pty::set_claude_path(app.state(), claude.map(str::to_owned));
     crate::task::block_on(async {
         let listener = crate::webserver::bind(&config).await?;
         crate::store::set_running(&Running {
