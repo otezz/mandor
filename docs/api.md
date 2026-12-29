@@ -95,6 +95,7 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 - `lastActiveAt`: epoch ms of the last message in the session, by the user or Claude; resuming it changes nothing. Without a message yet, from `idleMs` while live, else `null`.
 - `kind` is what runs now when live, else what the record says.
 - `pr`: `{ prNumber, prUrl }`, the last pull request claude opened in the session; not there without one. Mandor looks for it at start and whenever a turn ends.
+- `limitStop`: `{ resetsAt, continues }`, only there while a usage limit of claude's has stopped a chat session. `resetsAt` is epoch ms, and may have passed. `continues`: Mandor has it go on by itself about a minute after that.
 - `incognito`: only there, and `true`, for a session that is saved nowhere.
 - Records may carry fields not listed here; ignore what you don't know.
 
@@ -125,6 +126,10 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 
 Each change reaches every client through `store-update` and the exit or start events.
 
+### `session_continue`
+
+`{ profileId?, id, when }`, for a session with a `limitStop`: `"now"` has it go on at once (starting it if needed), `"reset"` once the limit has reset, `"never"` not by itself. The last two go over the setting `continueAfterLimit` (off by default), which has all sessions of a profile go on by themselves. Those start a minute apart. One that reaches the limit again goes on at most three times in a row, then Mandor sends a notification. Writing to the session (`chat_send`) calls it off.
+
 ### `open_session_folder`
 
 `{ profileId?, id, with }`: opens the folder the session works in on the computer Mandor runs on, `with` its `"editor"` or `"terminal"` from Settings.
@@ -145,7 +150,7 @@ Mandor works out each live session's status itself and pushes changes as `sessio
 
 Mandor sends desktop notifications and Web Push itself (subscribe with `push_subscribe`). A push payload is `{ title, body, sessionId, kind }`; `sessionId` is null for approvals, and `kind` is `question` (a session asks something or rings its bell), `approval` or `done` (a chat turn finished). Muted sessions send nothing. Two settings (`settings_update`) change when they go out, both off by default:
 
-- `notifyTurnDone`: also notify when a chat turn finishes. The body is the first line of the reply, or `Stopped with an error`. Not sent when the user stopped the turn, or when a question is still open.
+- `notifyTurnDone`: also notify when a chat turn finishes. The body is the first line of the reply, which limit was reached, or `Stopped with an error`. Not sent when the user stopped the turn, or when a question is still open.
 - `pushWhileFocused`: push to devices even while the desktop window is focused. Desktop notifications still wait until it isn't.
 
 With the setting `messageWithoutAsking` (off by default), Mandor itself allows a chat session's request to use `mcp__mandor__send_message`, in every permission mode. Clients never see that request.

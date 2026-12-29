@@ -127,6 +127,8 @@ pub(crate) struct Settings {
     pub notifications: bool,
     pub notify_turn_done: bool,
     pub push_while_focused: bool,
+    /// Sessions that a usage limit stopped go on by themselves once it has reset.
+    pub continue_after_limit: bool,
     /// Auto-suspend a session idle this long; None when the setting is off.
     pub suspend_idle: Option<Duration>,
 }
@@ -143,6 +145,7 @@ impl Settings {
             notifications: s.get("notifications") != Some(&Value::Bool(false)),
             notify_turn_done: get("notifyTurnDone", false),
             push_while_focused: get("pushWhileFocused", false),
+            continue_after_limit: get("continueAfterLimit", false),
             suspend_idle: suspend_idle(s),
         }
     }
@@ -1258,6 +1261,7 @@ mod tests {
                 notifications: true,
                 notify_turn_done: false,
                 push_while_focused: false,
+                continue_after_limit: false,
                 suspend_idle: None,
             }
         );

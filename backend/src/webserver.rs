@@ -498,6 +498,16 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
             .await?;
             Ok(Value::Null)
         }
+        "session_continue" => {
+            crate::limits::session_continue(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_str(&args, "id")?,
+                req_str(&args, "when")?,
+            )
+            .await?;
+            Ok(Value::Null)
+        }
         "session_restart" => {
             crate::client_api::session_restart(
                 app.clone(),

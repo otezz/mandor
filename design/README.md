@@ -68,7 +68,8 @@ Text needs a contrast of at least 4.5 to 1 against what it sits on.
   indicator, or the age when there is no status. Running ones
   are in the text colour, and bold when they need you or have something you haven't seen. Suspended
   ones are dimmed and in italics, with a small moon before the age. A pinned session, which isn't
-  suspended for idling, has a small pin before all of that.
+  suspended for idling, has a small pin before all of that. One that a usage limit stopped says so
+  there: "continues 01:10" or "limit until 01:10".
 - **Filters:** All, Active with its count, Recent, as plain words with an
   underline on the selected one. All and Active are grouped. Recent has no groups:
   it is split into Active and Inactive, each row led by its project tile.
@@ -87,6 +88,8 @@ Text needs a contrast of at least 4.5 to 1 against what it sits on.
 - **Permission request:** joined to the top of the message box with a red
   outline. Question, what it wants to do, the exact command (scrolls when long),
   buttons, and "1 of 2" when more are waiting. You can still type below it.
+- **Usage limit reached:** in the same place, without "1 of 2": when it resets, whether the session
+  goes on by itself, and buttons to change that.
 - **Message box:** the text, then one button for how the session runs ("Opus 5.6
   High", and the permissions when they aren't "Ask"), then a square send button
   that never shrinks. It becomes Stop while Claude works. While the session doesn't

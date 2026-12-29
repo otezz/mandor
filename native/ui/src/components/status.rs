@@ -72,6 +72,12 @@ pub fn state_mark(ui: &Ui, state: RowState, age: &str) -> El {
     }
 }
 
+/// In place of its state, for a session that a usage limit stopped.
+pub fn limit_mark(ui: &Ui, words: &str) -> El {
+    let line = text(words).font(ui.small()).color(ui.c.quiet);
+    line.help("It reached the usage limit")
+}
+
 /// How many sessions want a look, where there is no room for more; a press lists them.
 pub fn attention_bell(ui: &Ui, n: usize, asks: bool, words: &str) -> El {
     let color = if asks { ui.c.needs } else { ui.c.done };

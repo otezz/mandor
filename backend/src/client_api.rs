@@ -71,6 +71,11 @@ fn list(app: &App, profile: Option<&str>) -> Value {
                 None
             };
             let obj = v.as_object_mut().expect("a record serializes to an object");
+            let limit = e.record.as_ref();
+            match limit.and_then(|r| crate::limits::shown(r, &snap.settings)) {
+                Some(limit) => obj.insert("limitStop".into(), limit),
+                None => obj.remove("limitStop"),
+            };
             obj.insert("id".into(), json!(e.id));
             obj.insert("name".into(), json!(e.name));
             if let Some(kind) = kind {
@@ -99,7 +104,7 @@ fn list(app: &App, profile: Option<&str>) -> Value {
     })
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     now.map_or(0, |d| d.as_millis() as u64)
 }
@@ -474,7 +479,7 @@ fn to_resume(records: Vec<SessionRecord>, running: impl Fn(&str) -> bool) -> Vec
 
 /// Suspends sessions idle longer than their profile's auto-suspend setting,
 /// skipping any a client shows, one the user exempted, and one that is
-/// working or waiting on a prompt.
+/// working or waiting on a prompt. Has those go on that a limit stopped, too.
 pub fn spawn_idle_sweep(app: App) {
     crate::task::spawn(async move {
         let mut tick = tokio::time::interval(SWEEP_EVERY);
@@ -482,6 +487,7 @@ pub fn spawn_idle_sweep(app: App) {
         loop {
             tick.tick().await;
             sweep(&app).await;
+            crate::limits::go_on_when_reset(&app).await;
             crate::restart::for_update(&app).await;
         }
     });

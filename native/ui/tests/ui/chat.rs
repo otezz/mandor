@@ -3,6 +3,7 @@
 use mandor_ui::app::{App, COMPOSER, Menu, Shown};
 use mandor_ui::chat::info::Command;
 use mandor_ui::chat::model::Kind;
+use mandor_ui::sessions::LimitStop;
 use mandor_ui::{demo, views};
 use rune::{Env, Ime, Key, Runtime};
 
@@ -520,4 +521,31 @@ fn a_drag_beside_a_link_still_selects() {
     rt.pointer_up(x + 150.0, y);
     rt.frame(0.02);
     assert!(rt.selected_text().is_some_and(|t| !t.is_empty()));
+}
+
+#[test]
+fn a_session_stopped_at_the_limit_says_what_comes_next() {
+    let mut rt = window(demo::limited());
+    let has = |rt: &Runtime<App>, key: &str| rt.find(key).is_some();
+    assert!(has(&rt, "continue-now") && has(&rt, "continue-never"));
+    assert!(!has(&rt, "continue-reset"));
+
+    let stop = |rt: &mut Runtime<App>, change: fn(&mut LimitStop)| {
+        let own = &mut rt.state.sections[0].list.sessions;
+        let s = own.iter_mut().find(|s| s.id == "stream").unwrap();
+        change(s.limit_stop.as_mut().unwrap());
+        rt.invalidate();
+        rt.frame(0.02);
+        rt.frame(0.02);
+    };
+    stop(&mut rt, |s| s.continues = false);
+    assert!(has(&rt, "continue-reset") && has(&rt, "continue-now"));
+    stop(&mut rt, |s| s.resets_at = 1);
+    assert!(has(&rt, "continue-now") && !has(&rt, "continue-reset"));
+
+    rt.state.conversation_mut().unwrap().model.busy = true;
+    rt.invalidate();
+    rt.frame(0.02);
+    rt.frame(0.02);
+    assert!(!has(&rt, "continue-now"), "it went on");
 }

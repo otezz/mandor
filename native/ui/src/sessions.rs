@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::when::clock_text;
+
 const RECENT_MS: u64 = 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -42,6 +44,33 @@ pub struct Session {
     /// Keeps nothing on disk, and is gone once it stops.
     pub incognito: bool,
     pub pr: Option<PullRequest>,
+    pub limit_stop: Option<LimitStop>,
+}
+
+/// A usage limit of claude's stopped a session.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LimitStop {
+    pub resets_at: u64,
+    /// It goes on by itself then.
+    pub continues: bool,
+}
+
+impl LimitStop {
+    pub fn is_over(self, now_ms: u64) -> bool {
+        now_ms >= self.resets_at
+    }
+
+    /// For its row, where there is little room.
+    fn words(self, now_ms: u64) -> String {
+        let at = clock_text(self.resets_at, now_ms);
+        match (self.continues, self.is_over(now_ms)) {
+            (true, false) => format!("continues {at}"),
+            (true, true) => "continues soon".into(),
+            (false, false) => format!("limit until {at}"),
+            (false, true) => "limit has reset".into(),
+        }
+    }
 }
 
 /// The pull request claude opened from a session.
@@ -299,6 +328,8 @@ pub struct SessionRow {
     pub title: String,
     pub state: RowState,
     pub age: String,
+    /// What there is to say about the limit that stopped it.
+    pub limit: Option<String>,
     pub tile: Tile,
     /// Mandor doesn't suspend it for idling.
     pub pinned: bool,
@@ -581,6 +612,10 @@ impl Rows<'_> {
             title: s.title().to_owned(),
             state,
             age: age_text(s.last_active_at, self.view.now_ms),
+            limit: s
+                .limit_stop
+                .filter(|_| !matches!(state, RowState::Asks | RowState::Working))
+                .map(|limit| limit.words(self.view.now_ms)),
             tile,
             pinned: s.no_suspend,
             tasks: if s.live { s.background_tasks } else { 0 },
@@ -1107,5 +1142,55 @@ mod tests {
         assert_eq!(outline(&s), ["-: a", "Work: w", "Mac: b2"]);
         set_lists(&mut s, Some(&two), vec![default(&["late"])]);
         assert_eq!(s.len(), 3);
+    }
+
+    #[test]
+    fn a_row_tells_about_the_limit_only_while_that_stops_it() {
+        let words = |continues, resets_at| {
+            let stop = LimitStop {
+                resets_at,
+                continues,
+            };
+            stop.words(1_800_000_000_000)
+        };
+        let later = 1_800_000_060_000;
+        assert!(words(true, later).starts_with("continues ") && words(true, later).contains(':'));
+        assert!(words(false, later).starts_with("limit until "));
+        assert_eq!(words(true, 5), "continues soon");
+        assert_eq!(words(false, 5), "limit has reset");
+
+        let row = |waiting, status: &str| {
+            let s = Session {
+                id: "a".into(),
+                live: true,
+                waiting,
+                status: status.into(),
+                limit_stop: Some(LimitStop::default()),
+                ..Session::default()
+            };
+            let section = Section {
+                list: SessionList {
+                    sessions: vec![s],
+                    ..SessionList::default()
+                },
+                ..Section::default()
+            };
+            let view = ListView {
+                filter: Filter::All,
+                query: "",
+                collapsed: &HashSet::new(),
+                current: None,
+                now_ms: 0,
+                own_name: "",
+            };
+            let all = items(&[section], &view);
+            all.into_iter().find_map(|i| match i {
+                Item::Session(s) => Some(s.limit.is_some()),
+                _ => None,
+            })
+        };
+        assert_eq!(row(false, "needs-attention"), Some(true));
+        assert_eq!(row(false, "working"), Some(false));
+        assert_eq!(row(true, "idle"), Some(false));
     }
 }

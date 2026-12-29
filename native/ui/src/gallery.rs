@@ -45,6 +45,7 @@ fn session(state: RowState, title: &str, grouped: bool, current: bool) -> Sessio
         title: title.into(),
         state,
         age: "7h".into(),
+        limit: (state == RowState::Exited).then(|| "continues 01:10".into()),
         tile: Tile {
             letter: 'L',
             color: 0,

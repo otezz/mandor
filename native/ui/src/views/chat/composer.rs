@@ -8,10 +8,11 @@ use crate::chat::{Ask, AskKind, Question};
 use crate::components::icons::{CLIP, PICTURE};
 use crate::components::*;
 use crate::conversation::{Conversation, Draft, Reply};
-use crate::sessions::SessionRef;
+use crate::sessions::{LimitStop, SessionRef};
 use crate::style::Ui;
 use crate::views::chat::servers::{limit_facts, servers_fact};
 use crate::views::chat::shown_plan;
+use crate::when::clock_text;
 
 fn box_key(at: &SessionRef) -> String {
     format!("box-{}", at.id)
@@ -40,6 +41,11 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
         inside = inside
             .child(asked(app, ui, c, ask, current))
             .child(divider(ui));
+    }
+    let limit = app.session(at).and_then(|(_, s)| s.limit_stop);
+    if let Some(limit) = limit.filter(|_| ask.is_none() && !c.model.busy) {
+        let stopped = stopped(ui, at, limit, app.now_ms());
+        inside = inside.child(stopped).child(divider(ui));
     }
     inside = inside.children(attached(ui, draft));
     let hint = match ask.map(|a| &a.kind) {
@@ -283,6 +289,35 @@ fn asked(app: &App, ui: &Ui, c: &Conversation, ask: &Ask, current: bool) -> El {
         }
         AskKind::Questions(all) => questions(ui, c, all, answer("Skip", false, Reply::No)),
     }
+}
+
+/// Says that a usage limit stopped the session, and what comes next.
+fn stopped(ui: &Ui, at: &SessionRef, limit: LimitStop, now_ms: u64) -> El {
+    let choose = |label: &str, main: bool, when: &'static str| {
+        let to = at.clone();
+        button(ui, label, main)
+            .key(format!("continue-{when}"))
+            .on_press(move |a: &mut App| a.continue_stopped(&to, when))
+    };
+    let time = clock_text(limit.resets_at, now_ms);
+    let over = limit.is_over(now_ms);
+    let about = match (limit.continues, over) {
+        (true, false) => format!("Claude continues by itself after {time}."),
+        (true, true) => "Claude continues by itself in a moment.".into(),
+        (false, false) => format!("It resets at {time}."),
+        (false, true) => format!("It has reset at {time}."),
+    };
+    let actions = ask_actions();
+    let actions = match (limit.continues, over) {
+        (true, _) => actions
+            .child(choose("Don't continue", false, "never"))
+            .child(choose("Continue now", false, "now")),
+        (false, false) => actions
+            .child(choose("Continue after the reset", true, "reset"))
+            .child(choose("Continue now", false, "now")),
+        (false, true) => actions.child(choose("Continue", true, "now")),
+    };
+    ask_panel(ui, "Usage limit reached", "", &about).child(actions)
 }
 
 fn questions(ui: &Ui, c: &Conversation, all: &[Question], skip: El) -> El {

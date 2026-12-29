@@ -397,6 +397,13 @@ fn sessions(app: &App, ui: &Ui) -> Vec<El> {
         flag(
             app,
             ui,
+            "continueAfterLimit",
+            "Continue when the usage limit resets",
+            "Sessions that stopped at the limit go on by themselves, at most three times in a row. In the chat view only.",
+        ),
+        flag(
+            app,
+            ui,
             "suspendIdle",
             "Suspend idle sessions",
             "Stops their claude to free memory. They stay in the list and continue when opened.",

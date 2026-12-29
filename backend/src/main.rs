@@ -10,6 +10,7 @@ mod cli;
 mod client_api;
 mod client_store;
 mod files;
+mod limits;
 mod machine_link;
 mod machines;
 mod mcp;

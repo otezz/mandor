@@ -154,6 +154,8 @@ struct Shared {
     // those requests, whose replies clients don't need.
     mcp_retried: HashSet<String>,
     mcp_retry_requests: HashSet<String>,
+    // When the usage limit that claude last reported as reached resets.
+    limit_resets_at: Option<u64>,
 }
 
 type Sessions = Arc<Mutex<HashMap<String, ChatSession>>>;
@@ -680,9 +682,10 @@ fn turn_done(sh: &mut Shared, result: &Value) -> Option<String> {
     {
         return None;
     }
-    if result.get("is_error").and_then(Value::as_bool) == Some(true)
-        || result.get("subtype").and_then(Value::as_str) != Some("success")
-    {
+    let failed = result.get("is_error").and_then(Value::as_bool) == Some(true)
+        || result.get("subtype").and_then(Value::as_str) != Some("success");
+    // claude says in the reply which limit it was and when it resets.
+    if failed && !crate::limits::ended_by_limit(result) {
         return Some("Stopped with an error".into());
     }
     let reply = result
@@ -1093,6 +1096,7 @@ fn observe(sh: &mut Shared, ev: &Value) -> bool {
             }
         }
         "result" => sh.busy = false,
+        "rate_limit_event" => sh.limit_resets_at = crate::limits::resets_at(ev),
         "system" => match ev.get("subtype").and_then(Value::as_str) {
             Some("init") => {
                 sh.busy = true;
@@ -1267,6 +1271,7 @@ pub fn open_chat(
                 .rfind(|ev| ev.get("type").and_then(Value::as_str) == Some("result"))
                 .cloned();
             let mut done = None;
+            let mut limit = None;
             let mut mode = None;
             let mut retries = Vec::new();
             let mut refresh_mcp = false;
@@ -1299,7 +1304,12 @@ pub fn open_chat(
                 settle_batch(&mut sh, needs_you);
                 if let Some(result) = &result {
                     done = turn_done(&mut sh, result).filter(|_| question.is_none());
+                    let resets_at = sh.limit_resets_at;
+                    limit = resets_at.filter(|_| crate::limits::ended_by_limit(result));
                 }
+            }
+            if result.is_some() {
+                crate::limits::after_turn(&batch_app, batch_profile.as_deref(), &batch_id, limit);
             }
             batch_app.emit(
                 "chat-event",
@@ -1470,7 +1480,10 @@ pub async fn chat_send(
     images: Option<Vec<ChatImage>>,
 ) -> Result<(), String> {
     crate::session_tools::blocking(move || {
-        chat_send_now(app.state(), &app, id, text, images.unwrap_or_default())
+        let state = app.state::<ChatState>();
+        let profile = with_session(state, &id, |s| Ok(s.profile_id.clone()))?;
+        crate::limits::forget(&app, profile.as_deref(), &id);
+        chat_send_now(state, &app, id, text, images.unwrap_or_default())
     })
     .await
 }
@@ -3076,6 +3089,12 @@ mod tests {
         );
         let bare = json!({"type": "result", "subtype": "success"});
         assert_eq!(turn_done(&mut sh, &bare).as_deref(), Some("from the log"));
+        let limit = json!({"type": "result", "subtype": "success", "is_error": true,
+            "api_error": "usage_limit_reached", "result": "You've hit your 5-hour limit"});
+        assert_eq!(
+            turn_done(&mut sh, &limit).as_deref(),
+            Some("You've hit your 5-hour limit")
+        );
         assert_eq!(
             turn_done(&mut Shared::default(), &bare).as_deref(),
             Some("Finished")

@@ -174,6 +174,7 @@ const SCENES: &[Scene] = &[
     }),
     ("question", |a| replace(a, demo::question())),
     ("plan", |a| replace(a, demo::plan())),
+    ("limited", |a| replace(a, demo::limited())),
     ("unfolded", |a| {
         replace(a, demo::app());
         a.toggle_row("work-6");

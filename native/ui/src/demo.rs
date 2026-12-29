@@ -7,7 +7,8 @@ use crate::app::{App, Approval, Dialog, PickFor, Picking, Shown, Worktree};
 use crate::chat::ChatModel;
 use crate::conversation::{Conversation, Location};
 use crate::sessions::{
-    Group, Heading, Machine, Place, PullRequest, Section, Session, SessionList, SessionRef,
+    Group, Heading, LimitStop, Machine, Place, PullRequest, Section, Session, SessionList,
+    SessionRef,
 };
 use crate::settings::{self, Profile, Program, Programs, Remote};
 use crate::start::{Earlier, Folder};
@@ -63,6 +64,19 @@ pub fn servers() -> App {
           "error": "Connection refused on port 5433" },
         { "name": "design", "status": "disabled", "scope": "user" },
     ]));
+    app
+}
+
+/// The open session and another one stopped at a usage limit; only the first goes on by itself.
+pub fn limited() -> App {
+    let mut app = app();
+    for s in &mut app.sections[0].list.sessions {
+        let continues = s.id == "stream";
+        s.limit_stop = (continues || s.id == "keys").then_some(LimitStop {
+            resets_at: NOW + 47 * MINUTE,
+            continues,
+        });
+    }
     app
 }
 
