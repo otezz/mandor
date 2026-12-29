@@ -46,6 +46,20 @@ fn tools_and_thoughts_unfold() {
 }
 
 #[test]
+fn a_session_that_does_not_run_has_a_resume_button() {
+    assert!(window(demo::app()).find("resume").is_none());
+    let mut app = demo::app();
+    let sessions = app.sections.iter_mut().flat_map(|s| &mut s.list.sessions);
+    let open = sessions.into_iter().find(|s| s.id == "stream").unwrap();
+    (open.live, open.status) = (false, "suspended".into());
+    let at = app.current.clone().unwrap();
+    let mut rt = window(app);
+    assert!(rt.find(Menu::Model.key()).is_none());
+    click(&mut rt, "resume");
+    assert!(rt.state.current == Some(at), "it stays open");
+}
+
+#[test]
 fn a_draft_stays_with_its_session() {
     let mut rt = window(demo::app());
     click(&mut rt, COMPOSER);

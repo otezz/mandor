@@ -174,6 +174,10 @@ fn foot(
     let mut foot = box_foot(ui);
     if what == BoxFor::Shell {
         foot = foot.child(shell_mark(ui));
+    } else if app.session(at).is_some_and(|(_, s)| !s.live) {
+        let to = at.clone();
+        let resume = button(ui, "Resume", false).key("resume");
+        foot = foot.child(resume.on_press(move |a: &mut App| a.restart_session(&to)));
     } else if c.running {
         let open = app.menu.is_some_and(|m| m.key() == Menu::Model.key());
         let (model, rest) = (info.model_label(), info.choices_label());

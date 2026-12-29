@@ -159,7 +159,7 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
     let again = if s.live {
         "Restart session"
     } else {
-        "Start session"
+        "Resume session"
     };
     let close = act(
         menu_danger(ui, "Close session"),

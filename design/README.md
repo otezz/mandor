@@ -89,7 +89,8 @@ Text needs a contrast of at least 4.5 to 1 against what it sits on.
   buttons, and "1 of 2" when more are waiting. You can still type below it.
 - **Message box:** the text, then one button for how the session runs ("Opus 5.6
   High", and the permissions when they aren't "Ask"), then a square send button
-  that never shrinks. It becomes Stop while Claude works. The button's menu has
+  that never shrinks. It becomes Stop while Claude works. While the session doesn't
+  run, Resume takes the first button's place. That button's menu has
   the models (older ones on a page of their own), and lines for Effort,
   Ultracode and Permissions; on a phone it is a
   sheet from the bottom.

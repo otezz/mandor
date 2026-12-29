@@ -51,7 +51,7 @@ fn a_right_click_opens_the_menu_of_that_row() {
     right_click(&mut rt, "session---foot");
     let open = rt.state.context.as_ref().unwrap();
     assert_eq!(open.target, Target::Session(session("foot")));
-    assert!(has(&rt, "do-Start session"), "it sleeps");
+    assert!(has(&rt, "do-Resume session"), "it sleeps");
     assert!(!has(&rt, "do-Suspend"));
     rt.key(Key::Escape.into());
     rt.frame(0.02);
