@@ -189,7 +189,7 @@ pub fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
 
 // --- file uploads: browser paste / drop / picker -> a path claude can read ---
 
-const MAX_UPLOAD_BYTES: usize = 50 * 1024 * 1024;
+pub const MAX_UPLOAD_BYTES: usize = 50 * 1024 * 1024;
 const MAX_INVOKE_BYTES: usize = 32 * 1024 * 1024;
 const UPLOAD_RETENTION: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
@@ -462,6 +462,13 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
             )
             .await
         }
+        "machine_upload" => to_value(
+            crate::machine_link::machine_upload(
+                req_str(&args, "machine")?,
+                req_str(&args, "path")?,
+            )
+            .await?,
+        ),
         "machine_resize" => {
             crate::machine_link::machine_resize(
                 req_str(&args, "machine")?,

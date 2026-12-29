@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 // A forwarded tool call: resuming a session there waits up to 15 s for it to load.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -255,6 +256,33 @@ pub fn call(m: &Machine, command: &str, args: &Value, timeout: Duration) -> Resu
         timeout,
         command,
     )
+}
+
+/// Saves a file on a machine and returns its path there. Blocking, as `call`.
+pub fn upload(m: &Machine, name: &str, bytes: &[u8]) -> Result<String, String> {
+    let saved = post(
+        m,
+        &format!("/api/upload?name={}", query_escape(name)),
+        "application/octet-stream",
+        bytes,
+        UPLOAD_TIMEOUT,
+        "upload",
+    )?;
+    saved["path"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("machine \"{}\" didn't say where it saved the file", m.name))
+}
+
+fn query_escape(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 fn post(

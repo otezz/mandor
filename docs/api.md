@@ -204,6 +204,7 @@ A client of this Mandor can show those machines' sessions too, without knowing t
 - `machine_delete { id }`.
 - `machine_check { id }`: `{ host, version }` if it can be reached, else an error that says why.
 - `machine_invoke { machine, command, args? }`: runs `command` of this API on machine `machine` (its `id`) and returns its result, or its error. Commands starting with `machine` are refused: a call goes one machine far.
+- `machine_upload { machine, path }`: copies the file `path` of the Mandor machine to machine `machine`, up to 50 MB, and returns its path there. Save a client's own file with `/api/upload` first.
 - `machine_resize { machine, id, cols, rows, claim? }`: `resize_pty` for a terminal session on machine `machine`, after `claim_control` when `claim` is true. Use it rather than `machine_invoke` with a `clientId` of your own: the size then goes when the connection to that machine does.
 
 Their events come over the client's own socket, for the machines it names:

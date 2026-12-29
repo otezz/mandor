@@ -322,6 +322,23 @@ fn find(machine: &str) -> Result<Machine, String> {
 }
 
 /// Runs one of a machine's remote API commands and returns its result.
+/// Copies a file of this computer to a machine and returns its path there.
+pub async fn machine_upload(machine: String, path: String) -> Result<String, String> {
+    crate::task::spawn_blocking(move || copy_to(&find(&machine)?, std::path::Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn copy_to(m: &Machine, file: &std::path::Path) -> Result<String, String> {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let failed = |e: std::io::Error| format!("{name}: {e}");
+    let size = std::fs::metadata(file).map_err(failed)?.len();
+    if size > crate::webserver::MAX_UPLOAD_BYTES as u64 {
+        return Err(format!("{name} is over 50 MB"));
+    }
+    machines::upload(m, &name, &std::fs::read(file).map_err(failed)?)
+}
+
 pub async fn machine_invoke(
     machine: String,
     command: String,
@@ -343,6 +360,30 @@ pub async fn machine_invoke(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_file_is_copied_to_a_machine_under_its_name() {
+        use axum::{extract::Query, routing::post, Json, Router};
+        let save = |Query(q): Query<HashMap<String, String>>, body: String| async move {
+            Json(json!({ "path": format!("/there/{}: {body}", q["name"]) }))
+        };
+        let router = Router::new().route("/api/upload", post(save));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let m = machine(&format!("http://{}", listener.local_addr().unwrap()));
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let dir = std::env::temp_dir().join(format!("mandor-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a b&c=é.txt");
+        std::fs::write(&file, "words").unwrap();
+        let copied = tokio::task::spawn_blocking(move || {
+            let copied = (copy_to(&m, &file), copy_to(&m, &dir.join("none.txt")));
+            std::fs::remove_dir_all(&dir).unwrap();
+            copied
+        });
+        let (there, gone) = copied.await.unwrap();
+        assert_eq!(there.unwrap(), "/there/a b&c=é.txt: words");
+        assert!(gone.unwrap_err().starts_with("none.txt: "));
+    }
 
     fn machine(url: &str) -> Machine {
         Machine {
