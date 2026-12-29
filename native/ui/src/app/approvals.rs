@@ -180,6 +180,7 @@ mod tests {
     use super::*;
     use crate::api::Api;
     use crate::api::tests::answering;
+    use crate::sessions::Machine;
 
     fn asked(id: u64) -> Value {
         json!({ "id": id, "title": "Close it?" })
@@ -274,17 +275,19 @@ mod tests {
     }
 
     #[test]
-    fn a_desktop_hears_only_its_own() {
+    fn a_window_hears_the_other_computers_too() {
         let mut app = phone("http://127.0.0.1:9".into());
         app.phone = false;
-        let ask = asked(1);
-        app.on_event(Some("m2".into()), "approval-request", &ask);
-        assert_eq!(waiting(&app), []);
-        app.on_event(None, "approval-request", &ask);
-        assert_eq!(waiting(&app), [(None, 1)]);
-        app.phone = true;
-        app.on_event(Some("m2".into()), "approval-request", &ask);
+        app.machines = Some(vec![Machine {
+            id: "m2".into(),
+            ..Machine::default()
+        }]);
+        let there = |event: &str| json!({ "machine": "m2", "event": event, "payload": asked(1) });
+        app.on_event(None, "approval-request", &asked(1));
+        app.on_event(None, "machine-event", &there("approval-request"));
         assert_eq!(waiting(&app), [(None, 1), (Some("m2"), 1)]);
+        app.on_event(None, "machine-event", &there("approval-closed"));
+        assert_eq!(waiting(&app), [(None, 1)]);
     }
 
     #[test]

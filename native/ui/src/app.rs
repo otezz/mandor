@@ -767,9 +767,7 @@ impl App {
                 }
                 false
             }
-            "approval-request" if machine.is_none() || self.phone => {
-                self.add_approval(machine, p.clone())
-            }
+            "approval-request" => self.add_approval(machine, p.clone()),
             "approval-closed" => self.drop_approval(machine.as_deref(), p["id"].as_u64()),
             "restart-when-idle" if machine.is_none() => {
                 let on = p["on"].as_bool();
@@ -827,9 +825,7 @@ impl App {
         let changed = *h != before;
         if connected {
             self.load(Some(id.to_owned()));
-            if self.phone {
-                self.load_approvals(Some(id.to_owned()));
-            }
+            self.load_approvals(Some(id.to_owned()));
         } else {
             // They couldn't be answered. It tells again once it is back.
             self.approvals.retain(|a| a.machine.as_deref() != Some(id));
