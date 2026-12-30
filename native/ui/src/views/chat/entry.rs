@@ -104,7 +104,9 @@ pub fn unsent(app: &App, ui: &Ui, c: &Conversation, q: &Queued) -> El {
             .on_press(move |a: &mut App| act(a, &uuid))
     };
     let mut foot = bubble_foot(ui, "Not sent, the session stopped");
-    foot = foot.child(action("Send", "send-unsent", |a, uuid| a.send_unsent(uuid)));
+    if !c.model.unsent_here {
+        foot = foot.child(action("Send", "send-unsent", |a, uuid| a.send_unsent(uuid)));
+    }
     // Another session's words aren't the user's to change.
     if matches!(q.kind, Kind::User { .. }) {
         foot = foot.child(action("Edit", "edit-unsent", |a, uuid| a.edit_unsent(uuid)));

@@ -14,7 +14,7 @@ use super::menus::profiled;
 use super::{ASIDE, App, Dialog, Link, Msg, Shown, transcript_key};
 use crate::api::Api;
 use crate::chat::text::shell_words;
-use crate::chat::{AskKind, ChatModel, Signal};
+use crate::chat::{AskKind, ChatModel, Kind, Signal};
 use crate::components::ROW_TOP;
 use crate::conversation::{
     Attachment, Conversation, Draft, Load, Loaded, Location, Reply, reply, sent,
@@ -922,7 +922,11 @@ impl App {
         });
     }
 
-    pub fn remove_unsent(&self, uuid: &str) {
+    pub fn remove_unsent(&mut self, uuid: &str) {
+        let here = self.conversation_mut();
+        if here.is_some_and(|c| c.model.take_unsent_here(uuid).is_some()) {
+            return;
+        }
         if let Some(at) = &self.current {
             let args = with_profile(at, json!({ "uuid": uuid }));
             self.link.on_chat(at, "chat_unsent_remove", args);
@@ -934,6 +938,21 @@ impl App {
         let Some(at) = self.current.clone() else {
             return;
         };
+        let here = self.conversation_mut();
+        if let Some(Kind::User { text, images }) = here.and_then(|c| c.model.take_unsent_here(uuid))
+        {
+            let mut draft = Draft::default();
+            draft.text.replace_text(text);
+            self.chats.draft.put_before(draft);
+            self.keep_drafts();
+            if !images.is_empty() {
+                self.say_failed(
+                    &at,
+                    &["Its pictures were lost when the session stopped".into()],
+                );
+            }
+            return;
+        }
         let words = self.conversation().and_then(|c| c.model.unsent_text(uuid));
         let Some(words) = words.map(str::to_owned) else {
             return;
@@ -1353,6 +1372,35 @@ mod tests {
         app.conversation_mut().unwrap().resending = ["u1".into()].into();
         app.chat_msg(at, ChatMsg::Resent("u1".into(), Err(anyhow::anyhow!("no"))));
         assert!(app.conversation().unwrap().resending.is_empty());
+    }
+
+    #[test]
+    fn what_an_older_mandor_lost_is_taken_back_from_here() {
+        let mut app = crate::demo::app();
+        app.chats.draft = Draft::default();
+        let sent = |n: u64, images: Value| {
+            json!({"type": "mandor_user", "text": format!("m{n}"), "images": images,
+                "queued": n, "uuid": format!("u{n}")})
+        };
+        let c = app.conversation_mut().unwrap();
+        let all = [
+            sent(1, json!([])),
+            sent(2, json!([null])),
+            sent(3, json!([])),
+        ];
+        c.model.apply_events(&all);
+        c.model.ended(&Value::Null);
+        app.edit_unsent("u2");
+        assert_eq!(app.chats.draft.text.text, "m2");
+        app.remove_unsent("u1");
+        let left = &app.conversation().unwrap().model;
+        assert_eq!(left.unsent.len(), 1);
+        assert_eq!(left.unsent_text("u3"), Some("m3"));
+        let last = left.entries.last().and_then(|e| match &e.kind {
+            Kind::Note { text, .. } => Some(text.as_str()),
+            _ => None,
+        });
+        assert!(last.is_some_and(|n| n.contains("pictures were lost")));
     }
 
     #[test]

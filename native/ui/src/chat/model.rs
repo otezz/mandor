@@ -159,6 +159,8 @@ pub struct ChatModel {
     pub queued: Vec<Queued>,
     /// What waited when claude ended, so it was never sent. Those can wait for weeks.
     pub unsent: Vec<Queued>,
+    /// An older Mandor doesn't keep those, so they are only here.
+    pub unsent_here: bool,
     pub asks: Vec<Ask>,
     pub info: Info,
     pub busy: bool,
@@ -346,6 +348,7 @@ impl ChatModel {
         };
         let all = unsent.as_array().into_iter().flatten();
         self.unsent = all.filter_map(one).collect();
+        self.unsent_here = false;
     }
 
     /// Something sent to claude: in the conversation at once, or waiting for the turn to end.
@@ -1048,6 +1051,17 @@ impl ChatModel {
         }
     }
 
+    /// Takes an unsent message off the list, if it is only here.
+    pub fn take_unsent_here(&mut self, uuid: &str) -> Option<Kind> {
+        let is = |q: &Queued| q.uuid.as_deref() == Some(uuid);
+        let i = self
+            .unsent
+            .iter()
+            .position(is)
+            .filter(|_| self.unsent_here)?;
+        Some(self.unsent.remove(i).kind)
+    }
+
     /// The claude process behind it stopped, and `unsent` is what it left. An older Mandor
     /// doesn't say: then all that waited is lost there, and only here to be taken back.
     pub fn ended(&mut self, unsent: &Value) {
@@ -1066,6 +1080,7 @@ impl ChatModel {
             self.deliver(|_| true);
         } else {
             self.unsent.append(&mut self.queued);
+            self.unsent_here = true;
         }
     }
 }
