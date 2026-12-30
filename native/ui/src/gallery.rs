@@ -261,7 +261,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                 .child(chosen_row(
                     ui,
                     session_row(
-                        ui,
+                        &ui.on_control(),
                         &session(RowState::Idle, "Its menu is open", true, false),
                         None,
                     ),

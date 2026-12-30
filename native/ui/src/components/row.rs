@@ -15,11 +15,14 @@ struct RowParts<'a> {
 
 /// A session: its title, then the one thing worth saying about it. `pr` is its `pr_mark`.
 pub fn session_row(ui: &Ui, s: &SessionRow, pr: Option<El>) -> El {
+    // On a narrow screen the list is all there is, so no row is "the open one".
+    let open = s.current && !ui.narrow;
     let asleep = matches!(s.state, RowState::Asleep | RowState::Exited);
-    let color = if asleep && !s.current {
-        ui.c.asleep()
-    } else {
-        ui.c.text
+    let color = match s.state {
+        RowState::Asks | RowState::Unseen => ui.c.text,
+        _ if open => ui.c.text,
+        _ if asleep => ui.c.asleep(),
+        _ => ui.c.quiet,
     };
     let mut font = match s.state {
         RowState::Asks | RowState::Unseen => ui.body_strong(),
@@ -42,8 +45,7 @@ pub fn session_row(ui: &Ui, s: &SessionRow, pr: Option<El>) -> El {
         .radius(radius::SMALL)
         .role("button")
         .label(s.title.as_str());
-    // On a narrow screen the list is all there is, so no row is "the open one".
-    line = if s.current && !ui.narrow {
+    line = if open {
         line.fill(ui.c.selected)
     } else {
         line.hover_fill(ui.c.raised.alpha(0.6))
@@ -87,7 +89,7 @@ pub fn row_actions(ui: &Ui, line: El, buttons: impl IntoIterator<Item = El>) -> 
     line.hover_group().child(buttons)
 }
 
-/// The row whose menu is open.
+/// The row whose menu is open, drawn with `Ui::on_control` if it is a session's.
 pub fn chosen_row(ui: &Ui, row: El) -> El {
     row.fill(ui.c.control).expanded(true)
 }
@@ -267,4 +269,87 @@ pub fn earlier_row(ui: &Ui, title: &str, place: &str, about: &str, age: &str) ->
         .label(title)
         .child(head)
         .children(more.map(|(words, color)| small(words, color).w_full().truncate()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sessions::{Place, SessionRef, Tile};
+    use crate::style::contrast;
+    use crate::theme::{DEFAULT_THEME, builtin};
+    use rune::Color;
+
+    const STATES: [RowState; 6] = [
+        RowState::Asks,
+        RowState::Unseen,
+        RowState::Working,
+        RowState::Idle,
+        RowState::Asleep,
+        RowState::Exited,
+    ];
+
+    fn color_of(el: &El, words: &str) -> Option<Color> {
+        let own = el.text.as_ref().filter(|t| &*t.content == words);
+        own.map(|t| t.color)
+            .or_else(|| el.children.iter().find_map(|child| color_of(child, words)))
+    }
+
+    fn name_color(ui: &Ui, state: RowState, current: bool) -> Color {
+        let s = SessionRow {
+            at: SessionRef {
+                place: Place::default(),
+                id: "a".into(),
+            },
+            title: "Its name".into(),
+            state,
+            age: "7h".into(),
+            stopped: None,
+            tile: Tile {
+                letter: 'L',
+                color: 0,
+            },
+            pinned: false,
+            tasks: 0,
+            live: true,
+            muted: false,
+            yolo: false,
+            pr: None,
+            cwd: String::new(),
+            grouped: true,
+            current,
+        };
+        color_of(&session_row(ui, &s, None), "Its name").unwrap()
+    }
+
+    #[test]
+    fn only_names_with_something_for_the_user_are_bright() {
+        for width in [393.0, 1240.0] {
+            let ui = Ui::new(&builtin()[DEFAULT_THEME], width);
+            let (text, quiet, asleep) = (ui.c.text, ui.c.quiet, ui.c.asleep());
+            let want = [text, text, quiet, quiet, asleep, asleep];
+            for (state, want) in STATES.into_iter().zip(want) {
+                assert_eq!(name_color(&ui, state, false), want, "{state:?} {width}");
+                let open = if ui.narrow { want } else { text };
+                assert_eq!(name_color(&ui, state, true), open, "open {state:?} {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn names_of_running_sessions_read_on_every_background() {
+        for (id, theme) in &builtin() {
+            let ui = Ui::new(theme, 1240.0);
+            let c = ui.c;
+            let pointed = c.canvas.mix(c.raised, 0.6);
+            for on in [c.canvas, c.surface, c.selected, pointed] {
+                let found = contrast(name_color(&ui, RowState::Idle, false), on);
+                assert!(found >= 4.5, "{id}: {found}");
+            }
+            let found = contrast(
+                name_color(&ui.on_control(), RowState::Idle, false),
+                c.control,
+            );
+            assert!(found >= 4.5, "{id}, its menu open: {found}");
+        }
+    }
 }

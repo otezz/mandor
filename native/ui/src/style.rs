@@ -8,7 +8,7 @@ use rune_kit::syntax::Syntax;
 use rune_kit::{Kit, MarkdownStyle, PaletteSeed};
 
 use crate::sessions::TILE_COLORS;
-use crate::theme::{Rgba, Theme};
+use crate::theme::{MIN_CONTRAST, Rgba, Theme};
 
 /// Spacing steps.
 pub mod space {
@@ -63,6 +63,12 @@ fn color(c: Rgba) -> Color {
 /// A colour a terminal's program or theme chose.
 pub fn solid([r, g, b]: [u8; 3]) -> Color {
     Color::srgb_u8(r, g, b)
+}
+
+/// How well one solid colour reads on another.
+pub(crate) fn contrast(a: Color, b: Color) -> f32 {
+    let (a, b) = (a.luminance(), b.luminance());
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 /// The colour roles, ready to draw with.
@@ -169,6 +175,16 @@ impl Ui {
             done: white,
             ..self.c
         };
+        self
+    }
+
+    /// For quiet text on the control colour, which some themes have too close to it.
+    pub fn on_control(mut self) -> Self {
+        let (grey, on) = (self.c.quiet, self.c.control);
+        self.c.quiet = (0..20)
+            .map(|i| grey.mix(self.c.text, i as f32 / 20.0))
+            .find(|shade| contrast(*shade, on) >= MIN_CONTRAST as f32)
+            .unwrap_or(self.c.text);
         self
     }
 

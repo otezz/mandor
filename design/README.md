@@ -72,9 +72,11 @@ Text needs a contrast of at least 4.5 to 1 against what it sits on.
   opens its menu; a quick swipe still scrolls.
 - **Session row:** 28 px (46 px on phones). Title fades. The end slot holds one
   thing: "Needs you" in red words, a blue dot (finished, not seen), the working
-  indicator, or the age when there is no status. Running ones
-  are in the text colour, and bold when they need you or have something you haven't seen. Suspended
-  ones are dimmed and in italics, with a small moon before the age. A pinned session, which isn't
+  indicator, or the age when there is no status. A bright title means there is something for you:
+  those that need you or have something you haven't seen are in the text colour and bold. Running
+  and working ones have the grey of the group names. Suspended ones are dimmer and in italics, with
+  a small moon before the age. The open one is in the text colour too, but not on phones, where the
+  list doesn't mark it. A pinned session, which isn't
   suspended for idling, has a small pin before all of that. One that a usage limit stopped says so
   there: "continues 01:10" or "limit until 01:10".
 - **Filters:** All, Active with its count, Recent, as plain words with an

@@ -175,6 +175,11 @@ fn item(app: &App, ui: &Ui, item: &Item) -> El {
             with_menu(nameable(ui, header, &target), target)
         }
         Item::Session(s) => {
+            let target = Target::Session(s.at.clone());
+            let ui = &match app.menu_is_at(&target) {
+                true => ui.on_control(),
+                false => *ui,
+            };
             let (at, narrow) = (s.at.clone(), ui.narrow);
             let pr = if ui.narrow {
                 pr_button(ui, s)
@@ -192,7 +197,6 @@ fn item(app: &App, ui: &Ui, item: &Item) -> El {
                     }
                 });
             let row = with_actions(ui, row, s);
-            let target = Target::Session(s.at.clone());
             let row = chosen(app, ui, nameable(ui, row, &target), &target);
             with_menu(movable(app, ui, row, &target, true), target)
         }
