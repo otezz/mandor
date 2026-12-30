@@ -427,10 +427,6 @@ impl ChatModel {
             "assistant" => self.apply_assistant(ev, history),
             "stream_event" => self.apply_partial(ev),
             "result" => self.apply_result(ev),
-            "rate_limit_event" => {
-                self.info
-                    .set_limits(&ev["rate_limit_info"]["unifiedWindows"]);
-            }
             "system" => self.apply_system(ev, history),
             "control_request" if ev["request"]["subtype"] == "can_use_tool" => self.ask(ev),
             "control_cancel_request" => self.resolve(ev, Verdict::Cancelled),

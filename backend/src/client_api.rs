@@ -487,13 +487,16 @@ fn to_resume(records: Vec<SessionRecord>, running: impl Fn(&str) -> bool) -> Vec
 
 /// Suspends sessions idle longer than their profile's auto-suspend setting,
 /// skipping any a client shows, one the user exempted, and one that is
-/// working or waiting on a prompt. Has those go on that a limit stopped, too.
+/// working or waiting on a prompt. Has those go on that a limit stopped, too,
+/// and looks at what claude's own files say of the limits.
 pub fn spawn_idle_sweep(app: App) {
     crate::task::spawn(async move {
         let mut tick = tokio::time::interval(SWEEP_EVERY);
         tick.tick().await;
+        crate::limits::look_in_files(&app).await;
         loop {
             tick.tick().await;
+            crate::limits::look_in_files(&app).await;
             sweep(&app).await;
             crate::limits::go_on_when_reset(&app).await;
             crate::restart::for_update(&app).await;

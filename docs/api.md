@@ -86,11 +86,11 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
     "suspended": false, "status": "idle", "live": true, "waiting": false, "backgroundTasks": 0, "idleMs": 61000,
     "lastActiveAt": 1797237825000, "noSuspend": false, "muted": false, "wantRemote": false, "wantYolo": false
   }],
-  "limits": { "fiveHour": { "percent": 51, "resetsAt": 1797240000000 }, "sevenDay": { "percent": 73, "resetsAt": 1797500000000 } }
+  "limits": { "fiveHour": { "percent": 51, "resetsAt": 1797240000000, "readAt": 1797237825000 }, "sevenDay": { "percent": 73, "resetsAt": 1797500000000, "readAt": 1797237825000 } }
 }
 ```
 
-- `limits`: how much of claude's usage limits is used, as last told in any of the profile's chat sessions; `null` or without one of the two while that is not known. `resetsAt` may have passed: nothing is known to be used since. Changes arrive as the event `limits`, `{ profileId, limits }`.
+- `limits`: how much of claude's usage limits is used, by the claude account of the profile and not by one session: show it for all of them. `null` or without one of the two while that is not known. It is the newest of what claude told in any chat session of that account and what it last kept in its own `.claude.json`, which Mandor looks at once a minute. `readAt` is when claude read it, epoch ms (an older Mandor leaves it out): the newest counts where several places tell of one account, and a number may go down. `resetsAt` may have passed: how much is used since is not known, so show a dash and not 0. Changes arrive as the event `limits`, `{ profileId, limits }`.
 - `groups` are in the sidebar's order. `sessions` are in their saved order, which mixes groups: show each group's sessions (by `groupId`) under it, in that order, and sessions with no known group after the groups.
 - `status`: `working`, `idle`, `needs-attention`, `suspended`, `exited`, `not-running`.
 - `live`: claude is running. `waiting`: it is blocked on a prompt only the user can answer.

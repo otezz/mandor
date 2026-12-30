@@ -128,7 +128,7 @@ fn under_box(app: &App, ui: &Ui, c: &Conversation, at: &SessionRef, current: boo
         false => fact,
     };
     let brief = app.panes().len() > 1;
-    let limits = limit_facts(&c.model.info, app.now_ms(), brief).into_iter();
+    let limits = limit_facts(&app.limits_of(at), app.now_ms(), brief).into_iter();
     let limits = limits.enumerate().map(|(i, (words, level))| {
         let fact = limit_fact(ui, &words, level);
         opens(fact, &format!("limit-{i}"), App::open_usage)

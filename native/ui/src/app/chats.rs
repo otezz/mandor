@@ -19,7 +19,7 @@ use crate::components::ROW_TOP;
 use crate::conversation::{
     Attachment, Conversation, Draft, Load, Loaded, Location, Reply, reply, sent,
 };
-use crate::limits::{Account, accounts};
+use crate::limits::{Account, Limits, accounts, known_accounts};
 use crate::sessions::{Place, SessionRef, find};
 
 /// Conversations kept up to date, so going back to one shows it at once.
@@ -1210,21 +1210,32 @@ impl App {
     /// The account to tell the limits of: that of the session on screen, or else the one that
     /// has least left. With its name if there are several.
     pub fn limits(&self) -> Option<(Account, String)> {
-        let mut all = accounts(&self.sections, self.now_ms());
-        let one = all.len() == 1;
+        let now = self.now_ms();
         let other_page = self.settings.is_some() || self.start.page || self.shown == Shown::List;
         let at = self.current.as_ref().filter(|_| !other_page);
-        let own = at.and_then(|at| all.iter().position(|a| a.places.contains(&at.place)));
-        let shown = own.or_else(|| {
-            let least = |a: &usize, b: &usize| all[*a].fullest().total_cmp(&all[*b].fullest());
-            (0..all.len()).max_by(least)
-        })?;
-        let account = all.swap_remove(shown);
-        let name = match one {
+        let own = at.and_then(|at| self.account_of(&at.place));
+        let known = known_accounts(&self.sections, now);
+        let only = known.len() < 2;
+        let least = |a: &Account, b: &Account| a.fullest(now).total_cmp(&b.fullest(now));
+        let is_own = own.is_some() || at.is_none();
+        let account = own.or_else(|| known.into_iter().max_by(least))?;
+        let name = match only && is_own {
             true => String::new(),
             false => self.section_name(&account.places[0]),
         };
         Some((account, name))
+    }
+
+    /// The claude account that the sessions of a place use, once its limits were told.
+    fn account_of(&self, place: &Place) -> Option<Account> {
+        let mut all = accounts(&self.sections, self.now_ms()).into_iter();
+        all.find(|a| a.places.contains(place))
+    }
+
+    /// How much is used of the limits of the account of a session.
+    pub fn limits_of(&self, at: &SessionRef) -> Limits {
+        let account = self.account_of(&at.place);
+        account.map_or_else(Limits::default, |a| a.limits)
     }
 
     /// What a list of sessions is called.
@@ -1283,6 +1294,55 @@ mod tests {
         app.chats.drafts.insert(closed.clone(), draft("newer"));
         app.chat_msg(closed.clone(), not_sent("third"));
         assert_eq!(app.chats.drafts[&closed].text.text, "third\n\nnewer");
+    }
+
+    #[test]
+    fn a_new_number_shows_in_every_session_of_the_account() {
+        let mut app = demo::two_accounts();
+        let five = |app: &App, at: &SessionRef| {
+            let limits = app.limits_of(at);
+            limits.five_hour.map(|w| w.brief(app.now_ms()))
+        };
+        let (own, quiet, other) = (
+            demo::here("stream"),
+            demo::here("keys"),
+            app.split[1].clone(),
+        );
+        assert_eq!(five(&app, &own).as_deref(), Some("51%"));
+        let at = |minutes: u64| app.now_ms() + minutes * 60_000;
+        let news = |percent: u64, read_at: u64| {
+            serde_json::json!({ "profileId": "", "limits": {
+                "fiveHour": { "percent": percent, "resetsAt": at(130), "readAt": read_at } } })
+        };
+        let (more, less) = (news(52, at(0)), news(7, at(1)));
+        assert!(app.on_event(None, "limits", &more));
+        assert!(!app.on_event(None, "limits", &more), "nothing new");
+        for at in [&own, &quiet] {
+            assert_eq!(five(&app, at).as_deref(), Some("52%"));
+        }
+        assert_eq!(five(&app, &other).as_deref(), Some("–"));
+        app.on_event(None, "limits", &less);
+        assert_eq!(five(&app, &quiet).as_deref(), Some("7%"), "it can go down");
+        let gone = serde_json::json!({ "profileId": "", "limits": null });
+        assert!(app.on_event(None, "limits", &gone));
+        assert_eq!(app.limits_of(&own), Limits::default());
+    }
+
+    #[test]
+    fn a_phone_names_the_account_unless_it_is_the_only_one() {
+        let mut app = demo::with_limits(demo::app(), 73.0);
+        app.shown = Shown::Session;
+        assert_eq!(app.limits().unwrap().1, "");
+        app.current = Some(demo::two_accounts().split[1].clone());
+        assert_ne!(app.limits().unwrap().1, "", "not those of this session");
+        let mut two = demo::two_accounts();
+        two.shown = Shown::Session;
+        two.current = Some(two.split[1].clone());
+        let (account, name) = two.limits().unwrap();
+        assert_eq!(
+            (account.fullest(two.now_ms()), &*name),
+            (34.0, "Studio Mac")
+        );
     }
 
     #[test]

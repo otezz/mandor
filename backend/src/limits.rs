@@ -1,11 +1,14 @@
 //! Sessions that a usage limit of claude's stopped: noticed when the turn ends, kept with their
 //! record, and told to go on once the limit has reset. Also how much of the limits is used.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 use std::sync::Mutex;
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::app::App;
 use crate::chat::ChatState;
@@ -72,9 +75,20 @@ struct Window {
     percent: f64,
     /// Epoch ms.
     resets_at: Option<u64>,
+    /// When claude was told this, in epoch ms. An older Mandor didn't save it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_at: Option<u64>,
 }
 
-/// The limits of the account that a profile uses, as claude last told them in any session.
+impl Window {
+    /// Whether a `later` reading that is one lower says the same: claude's file has 85.1 as 86,
+    /// and an event has it as 85.
+    fn rounded_up(&self, later: &Self) -> bool {
+        self.resets_at == later.resets_at && self.percent - later.percent == 1.0
+    }
+}
+
+/// The limits of the account that a profile uses, as claude last told them anywhere.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Used {
@@ -85,52 +99,215 @@ pub struct Used {
 }
 
 impl Used {
-    fn take(&mut self, event: &Value) {
+    fn of_event(event: &Value, now_ms: u64) -> Self {
         let window = |name: &str| {
             let told = &event["rate_limit_info"]["unifiedWindows"][name];
             Some(Window {
                 percent: (told["utilization"].as_f64()? * 100.0).round(),
                 resets_at: told["resetsAt"].as_u64().map(|secs| secs * 1000),
+                read_at: Some(now_ms),
             })
         };
-        self.five_hour = window("five_hour").or(self.five_hour);
-        self.seven_day = window("seven_day").or(self.seven_day);
+        Self {
+            five_hour: window("five_hour"),
+            seven_day: window("seven_day"),
+        }
+    }
+
+    /// Of `cachedUsageUtilization` in claude's own file. That is undocumented, so what doesn't
+    /// look as expected is left out.
+    fn of_cache(cache: &Value, now_ms: u64) -> Option<Self> {
+        let read_at = Some(cache["fetchedAtMs"].as_u64()?.min(now_ms));
+        let told = &cache["utilization"];
+        let window = |percent: &Value, resets_at: &Value| {
+            Some(Window {
+                percent: percent.as_f64()?.round(),
+                resets_at: match resets_at {
+                    Value::Null => None,
+                    at => Some(epoch_ms(at.as_str()?)?),
+                },
+                read_at,
+            })
+        };
+        let either = |kind: &str, name: &str| {
+            let mut listed = told["limits"].as_array().into_iter().flatten();
+            let listed = listed.find(|l| l["kind"] == kind);
+            let listed = listed.and_then(|l| window(&l["percent"], &l["resets_at"]));
+            let named = &told[name];
+            listed.or_else(|| window(&named["utilization"], &named["resets_at"]))
+        };
+        Some(Self {
+            five_hour: either("session", "five_hour"),
+            seven_day: either("weekly_all", "seven_day"),
+        })
+    }
+
+    /// The newest reading counts, not the highest one.
+    fn take(&mut self, other: Self) {
+        let newest = |own: Option<Window>, other: Option<Window>| match (own, other) {
+            (Some(own), Some(other)) if own.read_at > other.read_at => Some(own),
+            (Some(own), Some(other)) => Some(Window {
+                percent: other.percent + f64::from(own.rounded_up(&other)),
+                ..other
+            }),
+            _ => other.or(own),
+        };
+        self.five_hour = newest(self.five_hour, other.five_hour);
+        self.seven_day = newest(self.seven_day, other.seven_day);
+    }
+}
+
+/// To the second: claude writes a moment such as 04:59:59.94 for what an event calls 05:00.
+fn epoch_ms(at: &str) -> Option<u64> {
+    let at = OffsetDateTime::parse(at, &Rfc3339).ok()?;
+    let ms = u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()?;
+    Some((ms + 500) / 1000 * 1000)
+}
+
+/// What Mandor looks at in claude's `.claude.json`.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ClaudeFile {
+    oauth_account: Value,
+    cached_usage_utilization: Value,
+}
+
+impl ClaudeFile {
+    /// Which account is logged in. It stays in here: no client and no log gets it.
+    fn account(&self) -> Option<&str> {
+        self.oauth_account["accountUuid"].as_str()
+    }
+
+    /// Nothing if the numbers are of an account used before.
+    fn used(&self, now_ms: u64) -> Option<Used> {
+        let cache = &self.cached_usage_utilization;
+        let own = self.account()? == cache["accountUuid"].as_str()?;
+        Used::of_cache(cache, now_ms).filter(|_| own)
     }
 }
 
 type ByProfile = HashMap<String, Used>;
 
-/// What is known for each profile, read from the disk when first asked for.
+/// What is known for each profile.
 #[derive(Default)]
-pub struct Known(Mutex<Option<ByProfile>>);
+struct All {
+    used: ByProfile,
+    accounts: HashMap<String, String>,
+    /// When claude's file of a profile had last changed as it was read.
+    files: HashMap<String, SystemTime>,
+}
 
-impl Known {
-    fn with<T>(&self, work: impl FnOnce(&mut ByProfile) -> T) -> Option<T> {
-        let mut known = self.0.lock().ok()?;
-        Some(work(known.get_or_insert_with(crate::store::saved_limits)))
+impl All {
+    /// Takes in a reading, for every profile of the same account. Returns those with news.
+    fn take(&mut self, profile: &str, reading: Used) -> Vec<String> {
+        let account = self.accounts.get(profile);
+        let same = self.accounts.iter().filter(|(_, a)| Some(*a) == account);
+        let mut same: Vec<String> = same.map(|(p, _)| p.clone()).collect();
+        if same.is_empty() {
+            same.push(profile.to_owned());
+        }
+        same.retain(|p| {
+            let used = self.used.entry(p.clone()).or_default();
+            let before = *used;
+            used.take(reading);
+            *used != before
+        });
+        same
     }
 
-    pub fn of(&self, profile: Option<&str>) -> Option<Used> {
-        self.with(|all| all.get(profile.unwrap_or("")).copied())?
+    /// Takes in claude's files. What was known of a profile goes with its account.
+    fn take_files(&mut self, files: Vec<(String, ClaudeFile)>, now_ms: u64) -> BTreeSet<String> {
+        let mut news = BTreeSet::new();
+        for (profile, file) in &files {
+            let before = self.accounts.remove(profile);
+            let now = file.account().map(str::to_owned);
+            if before.is_some() && before != now && self.used.remove(profile).is_some() {
+                news.insert(profile.clone());
+            }
+            self.accounts.extend(now.map(|a| (profile.clone(), a)));
+        }
+        for (profile, file) in &files {
+            if let Some(used) = file.used(now_ms) {
+                news.extend(self.take(profile, used));
+            }
+        }
+        news
     }
 }
 
-/// Takes in a `rate_limit_event`, and tells every client and the disk when it says something new.
-pub fn heard(app: &App, profile: Option<&str>, event: &Value) {
-    let profile = profile.unwrap_or("");
-    let news = app.state::<Known>().with(|all| {
-        let used = all.entry(profile.to_owned()).or_default();
-        let before = *used;
-        used.take(event);
-        let now = *used;
-        (now != before).then(|| {
-            crate::store::save_limits(all);
-            now
-        })
-    });
-    if let Some(Some(now)) = news {
-        app.emit("limits", json!({ "profileId": profile, "limits": now }));
+/// Read from the disk when first asked for.
+#[derive(Default)]
+pub struct Known(Mutex<Option<All>>);
+
+impl Known {
+    fn with<T>(&self, work: impl FnOnce(&mut All) -> T) -> Option<T> {
+        let mut known = self.0.lock().ok()?;
+        Some(work(known.get_or_insert_with(|| All {
+            used: crate::store::saved_limits(),
+            ..All::default()
+        })))
     }
+
+    pub fn of(&self, profile: Option<&str>) -> Option<Used> {
+        self.with(|all| all.used.get(profile.unwrap_or("")).copied())?
+    }
+}
+
+/// Tells every client and the disk what `work` found news of.
+fn tell<T: IntoIterator<Item = String>>(app: &App, work: impl FnOnce(&mut All) -> T) {
+    let news = app.state::<Known>().with(|all| {
+        let news = work(all).into_iter();
+        let news: Vec<_> = news.map(|p| (all.used.get(&p).copied(), p)).collect();
+        if !news.is_empty() {
+            crate::store::save_limits(&all.used);
+        }
+        news
+    });
+    for (limits, profile) in news.into_iter().flatten() {
+        app.emit("limits", json!({ "profileId": profile, "limits": limits }));
+    }
+}
+
+/// Takes in a `rate_limit_event` of a session.
+pub fn heard(app: &App, profile: Option<&str>, event: &Value) {
+    let reading = Used::of_event(event, now_ms());
+    tell(app, |all| all.take(profile.unwrap_or(""), reading));
+}
+
+/// Takes in what claude itself last read, for `/usage` or its status line, from its files that
+/// have changed.
+pub async fn look_in_files(app: &App) {
+    let app = app.clone();
+    let _ = blocking(move || {
+        let read = app.state::<Known>().with(|all| all.files.clone());
+        let mut read = read.unwrap_or_default();
+        let mut files = Vec::new();
+        for profile in crate::pull_requests::profiles() {
+            let path = crate::pty::claude_json(&profile);
+            let file = path.and_then(|path| changed_file(&path, read.get(&profile).copied()));
+            if let Some((changed, file)) = file {
+                read.insert(profile.clone(), changed);
+                files.extend(file.map(|file| (profile, file)));
+            }
+        }
+        tell(&app, |all| {
+            all.files = read;
+            all.take_files(files, now_ms())
+        });
+        Ok(())
+    })
+    .await;
+}
+
+/// The file if it changed since it was `read`, and when. Without its contents if they are
+/// damaged: they count again once it changes.
+fn changed_file(path: &Path, read: Option<SystemTime>) -> Option<(SystemTime, Option<ClaudeFile>)> {
+    let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    if read == Some(changed) {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    Some((changed, serde_json::from_slice(&bytes).ok()))
 }
 
 /// Whether a turn's `result` says that a limit ended it, not that a server was busy.
@@ -340,22 +517,165 @@ mod tests {
         assert_eq!(resets_at(&model), Some(7000), "without windows");
     }
 
+    fn heard_at(now_ms: u64, five: f64, week: f64) -> Used {
+        let event = json!({"rate_limit_info": {"unifiedWindows": {
+            "five_hour": {"utilization": five, "resetsAt": 1_798_658_400},
+            "seven_day": {"utilization": week, "resetsAt": 1_798_668_000}}}});
+        Used::of_event(&event, now_ms)
+    }
+
+    /// claude's file, with the numbers of `of` while `account` is logged in.
+    fn file(account: &str, of: &str, fetched: u64, five: f64) -> ClaudeFile {
+        let limit = |kind: &str, percent: f64, at: &str| json!({"kind": kind, "percent": percent, "resets_at": at});
+        serde_json::from_value(json!({
+        "oauthAccount": {"accountUuid": account},
+        "projects": {"/tmp": {}},
+        "cachedUsageUtilization": {"accountUuid": of, "fetchedAtMs": fetched, "utilization": {
+            "five_hour": {"utilization": 1, "resets_at": null},
+            "limits": [
+                limit("weekly_scoped", 99.0, "2026-12-30T22:00:00+00:00"),
+                limit("session", five, "2026-12-30T19:19:59.943648+00:00"),
+                limit("weekly_all", 85.0, "2026-12-30T22:00:00+00:00"),
+            ]}}}))
+        .unwrap()
+    }
+
+    fn five(all: &All, profile: &str) -> Option<f64> {
+        Some(all.used.get(profile)?.five_hour?.percent)
+    }
+
     #[test]
     fn what_is_used_is_kept_until_claude_tells_again() {
-        let mut used = Used::default();
-        used.take(&json!({"rate_limit_info": {"unifiedWindows": {
-            "five_hour": {"utilization": 0.512, "resetsAt": 7},
-            "seven_day": {"utilization": 0.73, "resetsAt": 9}}}}));
-        used.take(&json!({"rate_limit_info": {"status": "allowed"}}));
-        used.take(&json!({"rate_limit_info": {"unifiedWindows": {
-            "five_hour": {"utilization": 0, "resetsAt": 8}}}}));
+        let mut used = heard_at(5, 0.512, 0.73);
+        used.take(Used::of_event(
+            &json!({"rate_limit_info": {"status": "allowed"}}),
+            6,
+        ));
+        let event = json!({"rate_limit_info": {"unifiedWindows": {
+            "five_hour": {"utilization": 0, "resetsAt": 8}}}});
+        used.take(Used::of_event(&event, 7));
         assert_eq!(
             json!(used),
-            json!({"fiveHour": {"percent": 0.0, "resetsAt": 8000},
-                "sevenDay": {"percent": 73.0, "resetsAt": 9000}})
+            json!({"fiveHour": {"percent": 0.0, "resetsAt": 8000, "readAt": 7},
+                "sevenDay": {"percent": 73.0, "resetsAt": 1_798_668_000_000_u64, "readAt": 5}})
         );
         let read: Used = serde_json::from_value(json!(used)).unwrap();
         assert_eq!(read, used);
+    }
+
+    #[test]
+    fn claudes_own_file_says_the_same_as_an_event() {
+        assert_eq!(
+            file("a", "a", 5, 8.0).used(9),
+            Some(heard_at(5, 0.08, 0.85))
+        );
+        let ahead = file("a", "a", 50, 8.0).used(9).unwrap();
+        assert_eq!(ahead, heard_at(9, 0.08, 0.85), "never from the future");
+        let older = json!({"fetchedAtMs": 5, "utilization": {
+            "five_hour": {"utilization": 7.8, "resets_at": "2026-12-30T19:20:00Z"},
+            "seven_day": {"utilization": 85, "resets_at": "2026-12-30T22:00:00Z"}}});
+        assert_eq!(
+            Used::of_cache(&older, 9),
+            Some(heard_at(5, 0.08, 0.85)),
+            "without a list"
+        );
+        let unused = json!({"fetchedAtMs": 5, "utilization": {
+            "five_hour": {"utilization": 0, "resets_at": null}}});
+        let unused = Used::of_cache(&unused, 9).unwrap();
+        assert_eq!(unused.five_hour.unwrap().resets_at, None);
+        assert_eq!(unused.seven_day, None);
+    }
+
+    #[test]
+    fn what_is_strange_in_claudes_file_is_left_out() {
+        assert_eq!(file("a", "b", 5, 8.0).used(9), None, "another account's");
+        let used = |v: Value| serde_json::from_value::<ClaudeFile>(v).unwrap().used(9);
+        assert_eq!(used(json!({})), None);
+        assert_eq!(used(json!({"cachedUsageUtilization": 3})), None);
+        let nobody = json!({"cachedUsageUtilization": {"fetchedAtMs": 5, "utilization": {}}});
+        assert_eq!(used(nobody), None, "nobody is logged in");
+        let odd = json!({"fetchedAtMs": 5, "utilization": {
+            "limits": [{"kind": "session", "percent": "8"}],
+            "five_hour": {"utilization": 8, "resets_at": "soon"},
+            "seven_day": 85}});
+        assert_eq!(Used::of_cache(&odd, 9), Some(Used::default()));
+    }
+
+    #[test]
+    fn the_newest_reading_counts_whichever_comes_first() {
+        let from_file = |at, five| file("a", "a", at, five).used(100).unwrap();
+        let after = |readings: &[Used]| {
+            let mut used = Used::default();
+            readings.iter().for_each(|r| used.take(*r));
+            used.five_hour.unwrap().percent
+        };
+        assert_eq!(after(&[heard_at(5, 0.09, 0.85), from_file(4, 8.0)]), 9.0);
+        assert_eq!(after(&[from_file(4, 8.0), heard_at(5, 0.09, 0.85)]), 9.0);
+        assert_eq!(after(&[heard_at(5, 0.09, 0.85), from_file(6, 10.0)]), 10.0);
+        assert_eq!(after(&[heard_at(5, 0.09, 0.85), from_file(6, 2.0)]), 2.0);
+        let rounded = [from_file(4, 9.0), heard_at(5, 0.08, 0.85)];
+        assert_eq!(after(&rounded), 9.0, "8.1 in claude's file and in an event");
+        let mut reset = heard_at(6, 0.08, 0.85);
+        reset.five_hour.as_mut().unwrap().resets_at = Some(9_000_000_000_000);
+        assert_eq!(after(&[rounded[0], reset]), 8.0, "another window");
+    }
+
+    #[test]
+    fn limits_saved_without_a_time_give_way_to_any_reading() {
+        let saved = json!({"": {"fiveHour": {"percent": 40.0, "resetsAt": 1_798_658_400_000_u64}}});
+        let mut saved: ByProfile = serde_json::from_value(saved).unwrap();
+        let used = saved.get_mut("").unwrap();
+        assert_eq!(used.five_hour.unwrap().read_at, None);
+        used.take(heard_at(1, 0.08, 0.85));
+        assert_eq!(*used, heard_at(1, 0.08, 0.85));
+    }
+
+    #[test]
+    fn profiles_of_one_account_know_the_same() {
+        let mut all = All::default();
+        let files = vec![
+            ("".into(), file("a", "a", 5, 8.0)),
+            ("work".into(), file("b", "b", 5, 30.0)),
+            ("same".into(), file("a", "other", 6, 99.0)),
+        ];
+        let news = all.take_files(files, 9);
+        assert_eq!(news.into_iter().collect::<Vec<_>>(), ["", "same", "work"]);
+        let mut news = all.take("same", heard_at(7, 0.09, 0.85));
+        news.sort();
+        assert_eq!(news, ["", "same"]);
+        assert_eq!(all.take("", heard_at(7, 0.09, 0.85)), [""; 0], "no news");
+        let of = |p| five(&all, p);
+        assert_eq!(
+            (of(""), of("same"), of("work")),
+            (Some(9.0), Some(9.0), Some(30.0))
+        );
+        assert_eq!(all.take("unread", heard_at(8, 0.5, 0.5)), ["unread"]);
+        assert_eq!(five(&all, ""), Some(9.0), "its account isn't known");
+    }
+
+    #[test]
+    fn another_login_takes_the_numbers_away() {
+        let mut all = All::default();
+        all.take("", heard_at(7, 0.09, 0.85));
+        all.take_files(vec![("".into(), file("a", "a", 5, 8.0))], 9);
+        assert_eq!(five(&all, ""), Some(9.0), "first seen, so nothing changed");
+        let news = all.take_files(vec![("".into(), file("b", "a", 5, 8.0))], 9);
+        assert_eq!((news.len(), five(&all, "")), (1, None));
+    }
+
+    #[test]
+    fn claudes_file_is_read_only_when_it_has_changed() {
+        let path = std::env::temp_dir().join(format!("mandor-limits-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        assert!(changed_file(&path, None).is_none(), "missing");
+        std::fs::write(&path, r#"{"oauthAccount": {"accou"#).unwrap();
+        let (damaged, contents) = changed_file(&path, None).unwrap();
+        assert!(contents.is_none());
+        assert!(changed_file(&path, Some(damaged)).is_none(), "not again");
+        std::fs::write(&path, "{}").unwrap();
+        let before = Some(damaged - std::time::Duration::from_secs(1));
+        assert!(changed_file(&path, before).unwrap().1.is_some());
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

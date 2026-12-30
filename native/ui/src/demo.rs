@@ -51,12 +51,8 @@ fn groups(names: &[&str]) -> Vec<Group> {
 
 /// The first session with its limits, tasks and MCP servers known.
 pub fn servers() -> App {
-    let mut app = app();
+    let mut app = with_limits(app(), 91.0);
     let info = &mut app.conversation_mut().expect("it is open").model.info;
-    info.set_limits(&json!({
-        "five_hour": { "utilization": 0.37, "resetsAt": NOW / 1000 + 7800 },
-        "seven_day": { "utilization": 0.91, "resetsAt": NOW / 1000 + 183_600 },
-    }));
     info.set_tasks(&json!([{ "description": "bun run dev" }]));
     info.set_servers(&json!([
         { "name": "browser", "status": "connected", "scope": "user", "toolCount": 24 },
@@ -115,12 +111,43 @@ pub fn with_limits(mut app: App, week: f64) -> App {
         Some(Window {
             percent,
             resets_at: Some(NOW + minutes * MINUTE),
+            read_at: Some(NOW - MINUTE),
         })
     };
     app.sections[0].list.limits = Some(Limits {
         five_hour: window(51.0, 130),
         seven_day: window(week, 27 * 60),
     });
+    app
+}
+
+/// The same for sessions of two claude accounts side by side. The 5-hour limit of the second one
+/// was reset since anybody looked.
+pub fn two_accounts() -> App {
+    let mut app = with_limits(app(), 80.0);
+    let other = with_limits(self::app(), 34.0).sections[0].list.limits;
+    let other = other.map(|l| Limits {
+        five_hour: l.five_hour.map(|w| Window {
+            resets_at: Some(NOW - MINUTE),
+            ..w
+        }),
+        seven_day: l.seven_day.map(|w| Window {
+            resets_at: w.resets_at.map(|at| at + 60 * MINUTE),
+            ..w
+        }),
+    });
+    let studio = Place {
+        machine: Some("studio".into()),
+        profile: None,
+    };
+    let section = app.sections.iter_mut().find(|s| s.place == studio);
+    section.expect("it is there").list.limits = other;
+    let at = SessionRef {
+        place: studio,
+        id: "tiles".into(),
+    };
+    app.put_conversation(at.clone(), conversation("tiles", &stream()));
+    app.split = vec![here("stream"), at];
     app
 }
 

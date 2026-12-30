@@ -64,13 +64,6 @@ static OWN: LazyLock<[Command; 4]> = LazyLock::new(|| {
     ]
 });
 
-/// How much of a limit is used, and when it starts again (seconds since 1970).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Window {
-    pub used: f64,
-    pub resets_at: Option<u64>,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Info {
     pub mode: String,
@@ -87,8 +80,6 @@ pub struct Info {
     /// Of the context, from 0 to 100.
     pub context: Option<f64>,
     pub tokens: Option<u64>,
-    pub five_hour: Option<Window>,
-    pub seven_day: Option<Window>,
 }
 
 fn s(v: &Value) -> String {
@@ -276,17 +267,6 @@ impl Info {
             Some(m) if !m.efforts.is_empty() => m.efforts.iter().map(|v| label(v)).collect(),
             _ => EFFORTS.map(label).into(),
         }
-    }
-
-    pub fn set_limits(&mut self, windows: &Value) {
-        let window = |v: &Value| {
-            Some(Window {
-                used: v["utilization"].as_f64()? * 100.0,
-                resets_at: v["resetsAt"].as_u64(),
-            })
-        };
-        self.five_hour = window(&windows["five_hour"]).or(self.five_hour);
-        self.seven_day = window(&windows["seven_day"]).or(self.seven_day);
     }
 
     /// Watchers and the like aren't activity.
@@ -485,20 +465,5 @@ mod tests {
             [("a", "connected"), ("b", "connected"), ("c", "pending")]
         );
         assert_eq!(i.servers[0].tools, 3);
-    }
-
-    #[test]
-    fn limits_keep_the_window_an_event_leaves_out() {
-        let mut i = info();
-        i.set_limits(&json!({"five_hour": {"utilization": 0.25, "resetsAt": 5}}));
-        i.set_limits(&json!({"seven_day": {"utilization": 0.5}}));
-        assert_eq!(
-            i.five_hour,
-            Some(Window {
-                used: 25.0,
-                resets_at: Some(5)
-            })
-        );
-        assert_eq!(i.seven_day.unwrap().used, 50.0);
     }
 }

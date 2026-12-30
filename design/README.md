@@ -64,7 +64,10 @@ Text needs a contrast of at least 4.5 to 1 against what it sits on.
 ## Components
 
 - **Usage limits on phones:** one slim line above every page, numbers only: "5h 51% · 2h 10m" and
-  "Week 73% · 1d 3h". Yellow above 80%, red above 90%. A tap lists the exact reset times.
+  "Week 73% · 1d 3h". A tap lists the exact reset times.
+- **Usage limits everywhere:** of the claude account that the session uses, so the same in all its
+  sessions. Yellow from 80%, red from 90%. "–" once a limit was reset and nobody has looked since:
+  0% would say that somebody had.
 - **Moving rows on phones:** hold a row until it lifts, then drag it. Letting go without moving
   opens its menu; a quick swipe still scrolls.
 - **Session row:** 28 px (46 px on phones). Title fades. The end slot holds one

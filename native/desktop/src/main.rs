@@ -204,6 +204,11 @@ const SCENES: &[Scene] = &[
     ("long", |a| replace(a, demo::long(1000))),
     ("terminal", |a| replace(a, demo::terminal())),
     ("split", |a| replace(a, demo::split(2))),
+    ("accounts", |a| replace(a, demo::two_accounts())),
+    ("accounts-usage", |a| {
+        replace(a, demo::two_accounts());
+        a.menu = Some(Menu::Usage);
+    }),
     ("colored", |a| {
         replace(a, demo::app());
         a.choose_color(Some(6));

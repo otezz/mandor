@@ -4,16 +4,16 @@ use rune::{El, Tx};
 
 use crate::app::{Act, App, Menu, Servers};
 use crate::chat::Info;
-use crate::chat::info::{Server, Window};
+use crate::chat::info::Server;
 use crate::chat::mcp::{CONNECTORS, by_status, summary};
 use crate::components::*;
 use crate::conversation::Conversation;
-use crate::limits::Level;
+use crate::limits::{Level, Limits, Window};
 use crate::style::Ui;
-use crate::when::{clock_text, left_text};
 
 pub fn usage_menu(app: &App, ui: &Ui) -> Option<El> {
     let info = &app.conversation()?.model.info;
+    let (limits, now) = (app.limits_of(app.current.as_ref()?), app.now_ms());
     let mut parts = Vec::new();
     if let Some(used) = info.context {
         let words = match info.tokens {
@@ -23,12 +23,12 @@ pub fn usage_menu(app: &App, ui: &Ui) -> Option<El> {
         parts.push(meter(ui, "Context", &words, used));
     }
     let limits = [
-        ("5-hour limit", info.five_hour),
-        ("Weekly limit", info.seven_day),
+        ("5-hour limit", limits.five_hour),
+        ("Weekly limit", limits.seven_day),
     ];
     let limit = |(name, window): (&str, Option<Window>)| {
         let w = window?;
-        Some(meter(ui, name, &limit_words(&w, app.now_ms()), w.used))
+        Some(meter(ui, name, &w.left(now), w.used(now).unwrap_or(0.0)))
     };
     parts.extend(limits.into_iter().filter_map(limit));
     if parts.is_empty() {
@@ -71,27 +71,19 @@ fn servers_words(info: &Info) -> String {
     summary(&info.servers)
 }
 
-/// "42%, starts again in 2h 10m".
-fn limit_words(w: &Window, now_ms: u64) -> String {
-    match w.resets_at.and_then(|at| left_text(at * 1000, now_ms)) {
-        Some(left) => format!("{:.0}%, starts again in {left}", w.used),
-        None => format!("{:.0}%", w.used),
-    }
-}
-
 /// The limits in a few words each, and how far they are used up. Without when they start again
 /// if `brief`.
-pub fn limit_facts(info: &Info, now_ms: u64, brief: bool) -> Vec<(String, Level)> {
+pub fn limit_facts(limits: &Limits, now_ms: u64, brief: bool) -> Vec<(String, Level)> {
     let fact = |name: &str, window: Option<Window>| {
         let w = window?;
-        let again = w.resets_at.map(|at| at * 1000);
-        let again = again.filter(|at| !brief && *at > now_ms);
-        let again = again.map_or(String::new(), |at| {
-            format!(", resets {}", clock_text(at, now_ms))
-        });
-        Some((format!("{name} {:.0}%{again}", w.used), Level::of(w.used)))
+        let words = if brief {
+            w.brief(now_ms)
+        } else {
+            w.long(now_ms)
+        };
+        Some((format!("{name} {words}"), w.level(now_ms)))
     };
-    let all = [fact("5h", info.five_hour), fact("Week", info.seven_day)];
+    let all = [fact("5h", limits.five_hour), fact("Week", limits.seven_day)];
     all.into_iter().flatten().collect()
 }
 
@@ -225,47 +217,27 @@ mod tests {
     #[test]
     fn what_is_always_shown_is_short() {
         let mut info = Info::default();
-        assert!(limit_facts(&info, 0, false).is_empty() && servers_fact(&info).is_none());
-        info.five_hour = Some(Window {
-            used: 42.4,
-            resets_at: Some(3600),
-        });
-        info.seven_day = Some(Window {
-            used: 93.0,
-            resets_at: None,
-        });
-        let brief = limit_facts(&info, 0, true);
-        assert_eq!(
-            brief,
-            [
-                ("5h 42%".into(), Level::Fine),
-                ("Week 93%".into(), Level::Nearly)
-            ]
-        );
-        assert!(
-            limit_facts(&info, 0, false)[0]
-                .0
-                .starts_with("5h 42%, resets ")
-        );
+        let mut limits = Limits::default();
+        assert!(limit_facts(&limits, 0, false).is_empty() && servers_fact(&info).is_none());
+        let window = |percent, resets_at| {
+            Some(Window {
+                percent,
+                resets_at,
+                read_at: None,
+            })
+        };
+        limits.five_hour = window(42.4, Some(3_600_000));
+        limits.seven_day = window(93.0, None);
+        let (five, week) = ("5h 42%".into(), ("Week 93%".into(), Level::Nearly));
+        let brief = limit_facts(&limits, 0, true);
+        assert_eq!(brief, [(five, Level::Fine), week.clone()]);
+        let full = limit_facts(&limits, 0, false);
+        assert!(full[0].0.starts_with("5h 42%, resets "));
+        let over = limit_facts(&limits, 3_600_000, false);
+        assert_eq!(over, [("5h –".into(), Level::Fine), week]);
         info.set_servers(&serde_json::json!([
             { "name": "a", "status": "connected" }, { "name": "b", "status": "failed" },
         ]));
         assert_eq!(servers_fact(&info), Some(("MCP 1/2".into(), true)));
-    }
-
-    #[test]
-    fn a_limit_says_when_it_starts_again() {
-        let words = |seconds: Option<u64>| {
-            let w = Window {
-                used: 42.4,
-                resets_at: seconds.map(|s| 1000 + s),
-            };
-            limit_words(&w, 1_000_000)
-        };
-        assert_eq!(words(None), "42%");
-        assert_eq!(words(Some(0)), "42%");
-        assert_eq!(words(Some(61)), "42%, starts again in 2m");
-        assert_eq!(words(Some(7800)), "42%, starts again in 2h 10m");
-        assert_eq!(words(Some(183_600)), "42%, starts again in 2d 3h");
     }
 }

@@ -101,6 +101,23 @@ fn the_keyboard_reaches_another_pane_too() {
     assert_eq!(rt.state.current, Some(demo::here("titles")));
 }
 
+/// What is said of the limits, from left to right.
+fn limits(rt: &Runtime<App>) -> Vec<String> {
+    let names = rt.elements().into_iter().filter_map(|e| e.text);
+    let of_limits = |n: &String| n.starts_with("5h ") || n.starts_with("Week ");
+    names.filter(of_limits).collect()
+}
+
+#[test]
+fn each_pane_shows_the_limits_of_its_own_account() {
+    let mut rt = window(demo::two_accounts());
+    assert_eq!(limits(&rt), ["5h 51%", "Week 80%", "5h –", "Week 34%"]);
+    let mut same = demo::with_limits(demo::split(2), 80.0);
+    same.open(demo::here("titles"));
+    rt = window(same);
+    assert_eq!(limits(&rt), ["5h 51%", "Week 80%", "5h 51%", "Week 80%"]);
+}
+
 #[test]
 fn a_terminal_among_them_gets_the_keyboard() {
     let mut rt = window(demo::split(4));

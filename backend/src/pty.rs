@@ -153,6 +153,17 @@ pub(crate) fn default_config_dir() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude")))
 }
 
+/// The `.claude.json` that claude keeps for a profile, `""` being the default one.
+pub fn claude_json(profile: &str) -> Option<PathBuf> {
+    let dir = match profile {
+        "" => std::env::var_os("CLAUDE_CONFIG_DIR")
+            .or_else(|| std::env::var_os("HOME"))?
+            .into(),
+        id => profile_dir(id)?,
+    };
+    Some(dir.join(".claude.json"))
+}
+
 /// Create a persistent profile config dir, seeding it from the default config so
 /// it isn't a blank setup. Everything is COPIED (not symlinked) so the profile is
 /// independent and never writes back to `~/.claude`. Credentials are copied only
@@ -243,10 +254,7 @@ fn setup_incognito_config_dir(session_id: &str) -> Option<PathBuf> {
     // from $CLAUDE_CONFIG_DIR/.claude.json — without it the session looks brand new
     // (re-onboarding, no account). COPY it, don't symlink: the session gets the full
     // config, but its writes (incl. typed-prompt history) stay in the throwaway copy.
-    let claude_json = std::env::var_os("CLAUDE_CONFIG_DIR")
-        .map(|d| PathBuf::from(d).join(".claude.json"))
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude.json")));
-    if let Some(src) = claude_json {
+    if let Some(src) = claude_json("") {
         if src.exists() {
             let _ = std::fs::copy(&src, dir.join(".claude.json"));
         }

@@ -931,6 +931,14 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
             ],
             "Studio Mac",
         ),
+        limits_line(
+            ui,
+            [
+                ("5h –".into(), Level::Fine),
+                ("Week 80% · 1d 3h".into(), Level::High),
+            ],
+            "",
+        ),
         fact(ui, "Tokens", "64.6K"),
         tasks_button(ui, 2),
         tasks_mark(ui, 1),
