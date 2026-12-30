@@ -137,6 +137,10 @@ Each change reaches every client through `store-update` and the exit or start ev
 
 For a `cutOff` there are only `"now"` and `"never"`; the latter also takes the `cutOff` away. Sessions that go on by themselves do so when Mandor starts, a few seconds apart, and at most three times in a row without getting to an end.
 
+### `session_add_dir`
+
+`{ profileId?, id, path }`: lets a chat session work in one more folder, as claude's own `/add-dir` does, now and whenever it starts again. `path` may start with `~`, or be relative to the folder the session works in. Returns the full path.
+
 ### `open_session_folder`
 
 `{ profileId?, id, with }`: opens the folder the session works in on the computer Mandor runs on, `with` its `"editor"` or `"terminal"` from Settings.

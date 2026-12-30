@@ -44,13 +44,17 @@ pub struct Server {
 }
 
 /// Commands the window answers itself, whether or not claude lists them.
-static OWN: LazyLock<[Command; 3]> = LazyLock::new(|| {
+static OWN: LazyLock<[Command; 4]> = LazyLock::new(|| {
     let own = |name: &str, description: &str| Command {
         name: name.into(),
         description: description.into(),
         ..Command::default()
     };
     [
+        Command {
+            hint: "<folder>".into(),
+            ..own("add-dir", "Let Claude work in another folder too")
+        },
         own(
             "btw",
             "Ask something on the side, without adding it to the conversation",

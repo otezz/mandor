@@ -15,7 +15,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::ops::ControlFlow;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -281,6 +281,7 @@ struct SpawnOptions<'a> {
     yolo: bool,
     mcp_config: Option<&'a str>,
     permission_mode: Option<&'a str>,
+    add_dirs: &'a [String],
 }
 
 /// The permission modes the chat view offers; claude doesn't restore a
@@ -344,6 +345,10 @@ fn build_args<'a>(o: &SpawnOptions<'a>) -> Vec<String> {
     } else if let Some(mode) = o.permission_mode.and_then(offered_mode) {
         args.push("--permission-mode".to_string());
         args.push(mode.to_string());
+    }
+    for dir in o.add_dirs {
+        args.push("--add-dir".to_string());
+        args.push(dir.clone());
     }
     args
 }
@@ -1053,16 +1058,83 @@ fn mcp_retry_reply(sh: &mut Shared, ev: &Value) -> bool {
 }
 
 /// The mode saved with a session, if any.
-fn saved_mode(app: &App, profile: Option<&str>, id: &str) -> Option<String> {
+/// What a session's record keeps under `key`.
+fn saved(app: &App, profile: Option<&str>, id: &str, key: &str) -> Option<Value> {
     let store = crate::store::read(app.state(), profile.unwrap_or(""));
-    store
-        .get("sessions")?
-        .as_array()?
-        .iter()
-        .find(|r| r.get("id").and_then(Value::as_str) == Some(id))?
-        .get("permissionMode")?
-        .as_str()
-        .map(str::to_string)
+    let records = store.get("sessions")?.as_array()?;
+    let own = |r: &&Value| r.get("id").and_then(Value::as_str) == Some(id);
+    records.iter().find(own)?.get(key).cloned()
+}
+
+fn saved_mode(app: &App, profile: Option<&str>, id: &str) -> Option<String> {
+    let mode = saved(app, profile, id, "permissionMode")?;
+    mode.as_str().map(str::to_string)
+}
+
+/// In a record: the folders besides its own that the user let the session work in.
+const ADDED_DIRS: &str = "addedDirs";
+
+fn added_dirs(list: Option<&Value>) -> Vec<String> {
+    let list = list.and_then(Value::as_array).into_iter().flatten();
+    list.filter_map(|d| d.as_str().map(str::to_string))
+        .collect()
+}
+
+/// `/add-dir`, which claude has only in a terminal: lets the session work in one more folder, from
+/// now on and whenever it starts again. Returns the folder's full path.
+pub async fn session_add_dir(
+    app: App,
+    profile: Option<String>,
+    id: String,
+    path: String,
+) -> Result<String, String> {
+    crate::session_tools::blocking(move || {
+        let cwd = saved(&app, profile.as_deref(), &id, "cwd").ok_or("that session isn't saved")?;
+        let state: &ChatState = app.state();
+        let cwd = state.folder(&id).or(cwd.as_str().map(str::to_string));
+        let dir = folder_at(Path::new(&cwd.unwrap_or_default()), &path)?;
+        let dirs = crate::store::update(&app, profile.as_deref().unwrap_or(""), |view| {
+            let record = view.sessions.iter_mut().find(|r| r.id == id);
+            let record = record.ok_or("that session isn't saved")?;
+            let mut dirs = added_dirs(record.extra.get(ADDED_DIRS));
+            if !dirs.contains(&dir) {
+                dirs.push(dir.clone());
+            }
+            record.extra.insert(ADDED_DIRS.into(), json!(dirs));
+            Ok(dirs)
+        })?;
+        if state.is_running(&id) {
+            let settings = json!({ "permissions": { "additionalDirectories": dirs } });
+            let request = json!({ "subtype": "apply_flag_settings", "settings": settings });
+            chat_control_now(state, &id, request)?;
+        }
+        Ok(dir)
+    })
+    .await
+}
+
+/// The folder that `typed` names, from `cwd`.
+fn folder_at(cwd: &Path, typed: &str) -> Result<String, String> {
+    let typed = typed.trim();
+    let quoted = |q: char| typed.strip_prefix(q)?.strip_suffix(q);
+    let typed = quoted('"').or_else(|| quoted('\'')).unwrap_or(typed);
+    if typed.is_empty() {
+        return Err("which folder?".into());
+    }
+    let home = std::env::home_dir().unwrap_or_default();
+    let path = cwd.join(crate::webserver::from_home(typed, home));
+    let real = path.canonicalize().map_err(|e| format!("{typed}: {e}"))?;
+    if !real.is_dir() {
+        return Err(format!("{typed} is not a folder"));
+    }
+    // A link stays one: claude would still ask for what is reached through it.
+    let climbs = path.components().any(|c| c == Component::ParentDir);
+    let path: PathBuf = if climbs {
+        real
+    } else {
+        path.components().collect()
+    };
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// Saves a session's mode with its record when it changed. "default" is saved
@@ -1166,7 +1238,9 @@ pub fn open_chat(
     let mcp_config = crate::mcp::mcp_config();
     let mcp_key = crate::mcp::new_key();
     let permission_mode = saved_mode(&app, profile_id.as_deref(), &id);
+    let dirs = saved(&app, profile_id.as_deref(), &id, ADDED_DIRS);
     let args = build_args(&SpawnOptions {
+        add_dirs: &added_dirs(dirs.as_ref()),
         resume: resume.as_deref(),
         session_id: session_id.as_deref(),
         name: name.as_deref(),
@@ -2266,7 +2340,41 @@ mod tests {
             yolo: false,
             mcp_config: None,
             permission_mode: None,
+            add_dirs: &[],
         }
+    }
+
+    #[test]
+    fn added_folders_are_found_from_the_sessions_own_and_passed_on() {
+        let root = std::env::temp_dir().join(format!("mandor-add-dir-{}", std::process::id()));
+        let own = root.join("own");
+        let other = root.join("other place");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(root.join("file"), "").unwrap();
+        let full = other.canonicalize().unwrap().to_string_lossy().into_owned();
+        for typed in ["../other place", " \"../other place\" ", &full] {
+            assert_eq!(folder_at(&own, typed).as_ref(), Ok(&full));
+        }
+        #[cfg(unix)]
+        {
+            let link = root.join("link");
+            std::os::unix::fs::symlink(&other, &link).unwrap();
+            let link = link.to_string_lossy().into_owned();
+            assert_eq!(folder_at(&own, &format!("{link}/")), Ok(link));
+        }
+        for typed in ["", "../nothing", "../file"] {
+            assert!(folder_at(&own, typed).is_err(), "{typed}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+
+        let args = build_args(&SpawnOptions {
+            resume: Some("s1"),
+            add_dirs: &[full.clone(), "/b".into()],
+            ..opts()
+        });
+        assert!(has_pair(&args, "--add-dir", &full) && has_pair(&args, "--add-dir", "/b"));
+        assert_eq!(added_dirs(Some(&json!(["/a", 1]))), ["/a"]);
     }
 
     #[test]

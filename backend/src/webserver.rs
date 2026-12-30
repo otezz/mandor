@@ -649,6 +649,15 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
             req_str(&args, "id")?,
             req_str(&args, "uuid")?,
         )?),
+        "session_add_dir" => to_value(
+            chat::session_add_dir(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_str(&args, "id")?,
+                req_str(&args, "path")?,
+            )
+            .await?,
+        ),
         "chat_control" => to_value(
             chat::chat_control(
                 app.clone(),
@@ -846,7 +855,7 @@ pub fn browse_dir(path: Option<String>, files: Option<Vec<String>>) -> Value {
 }
 
 /// `~` in front stands for the home folder, as in a shell.
-fn from_home(path: &str, home: PathBuf) -> PathBuf {
+pub(crate) fn from_home(path: &str, home: PathBuf) -> PathBuf {
     match path.strip_prefix('~') {
         Some("") => home,
         Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),

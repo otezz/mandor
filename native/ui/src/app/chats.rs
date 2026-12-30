@@ -147,6 +147,8 @@ pub enum ChatMsg {
     Image(String, Value),
     /// A call failed: worth a line in the conversation.
     Failed(String),
+    /// What came of something the user asked Mandor to do.
+    Said(String),
     /// Mandor has the message shown as being sent under this number.
     Sent(u64),
     /// A message that didn't go out goes back into the box.
@@ -552,6 +554,10 @@ impl App {
                 }
                 let over = c.servers.sent(&server, sent.ok());
                 self.after_servers(&at, over, login);
+            }
+            ChatMsg::Said(words) => {
+                c.model.now_ms = now;
+                c.model.say(&words, false);
             }
             ChatMsg::Failed(why) => {
                 c.retry();

@@ -4,7 +4,7 @@ use rune::Tx;
 use rune::edit::TextEdit;
 use serde_json::{Value, json};
 
-use super::chats::ChatMsg;
+use super::chats::{ChatMsg, with_profile};
 use super::{App, Dialog, Menu};
 use crate::chat::mcp::{CONNECTORS, Work};
 use crate::sessions::SessionRef;
@@ -35,7 +35,7 @@ pub enum Act {
 pub(super) fn is_own_command(text: &str) -> bool {
     matches!(
         text.split_whitespace().next(),
-        Some("/btw" | "/mcp" | "/usage")
+        Some("/add-dir" | "/btw" | "/mcp" | "/usage")
     )
 }
 
@@ -52,12 +52,38 @@ impl App {
     pub(super) fn own_command(&mut self, text: &str) -> bool {
         let (name, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
         match name {
+            "/add-dir" => self.add_dir(rest),
             "/btw" => self.open_aside(rest),
             "/mcp" => self.open_servers(),
             "/usage" => self.open_usage(),
             _ => return false,
         }
         true
+    }
+
+    /// claude itself knows this command only in a terminal.
+    fn add_dir(&mut self, path: &str) {
+        let Some(at) = self.current.clone() else {
+            return;
+        };
+        let path = path.trim().to_owned();
+        if path.is_empty() {
+            let msg = "Write the folder after it, as in /add-dir ~/code/other";
+            self.link.chat(&at, ChatMsg::Said(msg.into()));
+            return;
+        }
+        self.link.work(async move |link, api| {
+            let args = with_profile(&at, json!({ "id": at.id, "path": path }));
+            let machine = at.place.machine.as_ref();
+            let msg = match api.invoke_on(machine, "session_add_dir", args).await {
+                Ok(dir) => {
+                    let dir = dir.as_str().unwrap_or(&path);
+                    ChatMsg::Said(format!("Claude can now work in {dir} too."))
+                }
+                Err(e) => ChatMsg::Failed(format!("Couldn't add that folder: {e:#}")),
+            };
+            link.chat(&at, msg);
+        });
     }
 
     pub fn open_usage(&mut self) {
@@ -187,5 +213,17 @@ impl App {
         {
             self.say_trouble("The page can't be opened".into());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adding_a_folder_is_not_left_to_claude() {
+        let mut app = crate::demo::app();
+        assert!(app.own_command("/add-dir ~/code/other") && app.own_command("/add-dir"));
+        assert!(is_own_command("/add-dir ~/code/other") && !app.own_command("/add-dirs x"));
     }
 }
