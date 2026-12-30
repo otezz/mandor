@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::chat::mcp::Work;
 use crate::chat::text::shell_words;
-use crate::chat::{Ask, AskKind, ChatModel, Kind, Question};
+use crate::chat::{Ask, AskKind, ChatModel, Entry, Kind, Question};
 use crate::pictures::quote_paths;
 use crate::typing::typed;
 
@@ -151,6 +151,18 @@ impl Conversation {
         };
         c.keep_answer();
         c
+    }
+
+    /// The user's own message before (`back`) or after the top of the view.
+    pub fn own_message(&self, back: bool) -> Option<u64> {
+        let own = |e: &&Entry| matches!(e.kind, Kind::User { .. });
+        let entries = &self.model.entries;
+        let top = self.first_row.min(entries.len());
+        let found = match back {
+            true => entries[..top].iter().rev().find(own),
+            false => entries[top..].iter().skip(1).find(own),
+        };
+        found.map(|e| e.id)
     }
 
     pub fn is_empty(&self) -> bool {

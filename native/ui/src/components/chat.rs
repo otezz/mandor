@@ -40,8 +40,9 @@ pub fn transcript<S: 'static>(
         .pb(ui.pick(space::S6, space::S5) - space::S4)
         .growth(GrowthSpec::default())
         .virtual_rows(rows, 96.0, row_key, build)
-        .on_visible_rows(move |s: &mut S, rows| {
-            seen(s, rows.start);
+        .visible_rows_inset(ROW_TOP + 1.0, 0.0)
+        .on_visible_rows_detail(move |s: &mut S, rows| {
+            seen(s, rows.overlapping.start);
             false
         });
     col()
@@ -50,11 +51,14 @@ pub fn transcript<S: 'static>(
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::stick_bottom())
-        .scroll_edge_fade(space::S4)
+        .scroll_edge_fade(ROW_TOP)
         .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
         .selection_group(true)
         .child(list)
 }
+
+/// How far below the top a row is clear of the fade there.
+pub const ROW_TOP: f32 = space::S4;
 
 /// Names the words that were found and are shown.
 pub const FOUND: &str = "found";
@@ -103,7 +107,7 @@ pub fn reading_page(ui: &Ui, key: String, content: El) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
-        .scroll_edge_fade(space::S4)
+        .scroll_edge_fade(ROW_TOP)
         .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
         .selection_group(true)
         .child(content.pt(ui.pick(space::S4, space::S3)))

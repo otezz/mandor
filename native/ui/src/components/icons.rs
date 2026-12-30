@@ -24,6 +24,7 @@ icons! {
     SEARCH = r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#;
     PEN = r#"<path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M18.4 3.6a1.8 1.8 0 0 1 2.5 2.5L12.5 14.5l-3.5 1 1-3.5z"/>"#;
     CHEVRON_RIGHT = r#"<path d="m9 6 6 6-6 6"/>"#;
+    CHEVRON_UP = r#"<path d="m6 15 6-6 6 6"/>"#;
     CHEVRON_DOWN = r#"<path d="m6 9 6 6 6-6"/>"#;
     BACK = r#"<path d="m15 5-7 7 7 7"/>"#;
     CLOSE = r#"<path d="m7 7 10 10M17 7 7 17"/>"#;

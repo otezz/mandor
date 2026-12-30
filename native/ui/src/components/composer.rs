@@ -2,7 +2,7 @@ use rune::edit::TextEdit;
 use rune::{Align, Color, El, Icon, Side, Tx, auto_grow, col, el, row, text, text_input};
 
 use super::icons::{
-    CHECK, CHEVRON_DOWN, CLOSE, DOWN, FILE, HOURGLASS, STOP, TERMINAL, UP, icon, small_icon,
+    CHECK, CHEVRON_DOWN, CLOSE, FILE, HOURGLASS, STOP, TERMINAL, UP, icon, small_icon,
 };
 use super::layout::hairline;
 use super::status::level_color;
@@ -479,8 +479,8 @@ pub fn file_chip(ui: &Ui, path: &str, remove: El) -> El {
         .child(remove)
 }
 
-/// Goes back to the end of the conversation; it floats above the message box.
-pub fn jump_button(ui: &Ui) -> El {
+/// Goes to another place in what is scrolled; it floats over it.
+pub fn jump_button(ui: &Ui, shape: &'static Icon, words: &str) -> El {
     let side = ui.pick(32.0, 40.0);
     row()
         .size(side, side)
@@ -491,19 +491,20 @@ pub fn jump_button(ui: &Ui) -> El {
         .shadow(2.0, 8.0, ui.c.shadow)
         .hover_brightness(1.1)
         .role("button")
-        .label("Jump to the latest")
-        .help("Jump to the latest")
-        .child(icon(&DOWN, ui.c.text))
+        .label(words)
+        .help(words)
+        .child(icon(shape, ui.c.text))
 }
 
 /// Places what floats above the message box, in the middle.
-pub fn above_box(ui: &Ui, floating: El) -> El {
+pub fn above_box(ui: &Ui, floating: impl IntoIterator<Item = El>) -> El {
     let up = ui.pick(32.0, 40.0) + space::S3;
     row()
         .key("above")
         .pin(Some(0.0), Some(-up), Some(0.0), None)
         .justify_center()
-        .child(floating)
+        .gap(space::S2)
+        .children(floating)
 }
 
 /// Commands for what is typed, on top of the box keyed `anchor` and no further than what is

@@ -6,8 +6,8 @@ use rune::{Cx, El, Tx, col, row, text};
 use crate::app::App;
 use crate::chat::diff::diff;
 use crate::components::icons::{
-    ALL, CODE, EYE, GEAR, KEYBOARD, LAPTOP, MOON, PALETTE, PANEL, PEN, PICTURE, RESTART, TERMINAL,
-    UP, icon, quiet_icon,
+    ALL, CHEVRON_DOWN, CHEVRON_UP, CODE, DOWN, EYE, GEAR, KEYBOARD, LAPTOP, MOON, PALETTE, PANEL,
+    PEN, PICTURE, RESTART, TERMINAL, UP, icon, quiet_icon,
 };
 use crate::components::terminal::Rows;
 use crate::components::*;
@@ -370,7 +370,7 @@ pub fn terminal(app: &App, cx: &mut Cx<App>) -> El {
     };
     let mut rows = Rows::default();
     let start = button(ui, "Start", true);
-    let over = main_panel(ui, true).child(floating(jump_button(ui)));
+    let over = main_panel(ui, true).child(floating(jump_button(ui, &DOWN, "Jump to the latest")));
     let notes = col()
         .w(400.0)
         .gap(space::S5)
@@ -636,13 +636,21 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                         .child(waiting_button(ui)),
                 ),
         ))
-        .child(one("Jump to the latest, and files held over", {
-            let floating = dock(ui).child(above_box(ui, jump_button(ui)));
-            stack([
-                floating.pt(space::S6),
-                nothing().child(drop_note(ui)).h(60.0),
-            ])
-        }))
+        .child(one(
+            "Jump to your messages or the latest, and files held over",
+            {
+                let jumps = [
+                    jump_button(ui, &CHEVRON_UP, "Your previous message"),
+                    jump_button(ui, &CHEVRON_DOWN, "Your next message"),
+                    jump_button(ui, &DOWN, "Jump to the latest"),
+                ];
+                let floating = dock(ui).child(above_box(ui, jumps));
+                stack([
+                    floating.pt(space::S6),
+                    nothing().child(drop_note(ui)).h(60.0),
+                ])
+            },
+        ))
         .child(one("Suggestions", {
             let items = [
                 suggestion(ui, "review", "[branch]", "Look at the changes", true),

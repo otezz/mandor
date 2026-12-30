@@ -15,6 +15,7 @@ use super::{ASIDE, App, Dialog, Link, Msg, Shown, transcript_key};
 use crate::api::Api;
 use crate::chat::text::shell_words;
 use crate::chat::{AskKind, ChatModel, Signal};
+use crate::components::ROW_TOP;
 use crate::conversation::{
     Attachment, Conversation, Draft, Load, Loaded, Location, Reply, reply, sent,
 };
@@ -611,6 +612,21 @@ impl App {
     pub fn set_at_bottom(&mut self, at: &SessionRef, at_bottom: bool) {
         if let Some(c) = self.conversation_of_mut(at) {
             c.at_bottom = at_bottom;
+        }
+    }
+
+    /// Brings the user's own message before or after this place to the top of the view, or the
+    /// conversation's start or end where there is none.
+    pub fn go_to_own(&self, at: &SessionRef, back: bool, tx: &mut Tx) {
+        let Some(c) = self.conversation_of(at) else {
+            return;
+        };
+        let start = || c.model.entries.first().filter(|_| back).map(|e| e.id);
+        match c.own_message(back).or_else(start) {
+            Some(id) => {
+                tx.scroll_key_to(format!("{}/rows/entry-{id}", transcript_key(at)), ROW_TOP)
+            }
+            None => tx.scroll_to_bottom(transcript_key(at)),
         }
     }
 

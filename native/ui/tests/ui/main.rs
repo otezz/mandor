@@ -5,6 +5,7 @@ mod chat;
 mod consistency;
 mod find;
 mod menus;
+mod own;
 mod page;
 mod pictures;
 mod servers;

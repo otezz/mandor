@@ -6,7 +6,7 @@ use std::time::Duration;
 
 #[cfg(not(target_arch = "wasm32"))]
 use rune::login_item::{self, LoginItemOptions, LoginItemStatus};
-use rune::{CloseResponse, Key, KeyEvent, SelectionChange, Tx, WindowPlacement};
+use rune::{CloseResponse, Key, KeyEvent, Mods, SelectionChange, Tx, WindowPlacement};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -515,6 +515,13 @@ impl App {
             }
             Key::Command('f') if self.dialog.is_none() && !self.on_page() => {
                 self.open_find(tx);
+            }
+            Key::Up | Key::Down if ev.mods == Mods::ALT && self.nothing_over() => {
+                let at = self.current.as_ref().filter(|_| !self.on_page());
+                let Some(at) = at.filter(|at| self.conversation_of(at).is_some()) else {
+                    return false;
+                };
+                self.go_to_own(at, ev.key == Key::Up, tx);
             }
             Key::Command('b') => self.sidebar_open = !self.sidebar_open,
             _ => return false,

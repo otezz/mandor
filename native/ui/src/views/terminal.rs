@@ -46,7 +46,7 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> Vec<El> {
         false => screen.focus_on_press().on_drag(App::terminal_drag),
     };
     let jump = t.emulator().scrolled_back().then(|| {
-        let jump = jump_button(ui)
+        let jump = jump_button(ui, &DOWN, "Jump to the latest")
             .key("jump")
             .on_press(|a: &mut App| a.terminal_to_bottom());
         floating(jump)

@@ -139,8 +139,9 @@ Its API is listed in `docs/api-index.md` in its own repository.
 - [x] Folder picker: typed and pasted paths, new folders, recent ones, on other machines too
 - [x] Take over a terminal's size ("Fit to this window" in the session menu)
 - [x] Zoom and the other keyboard shortcuts: Ctrl (Cmd on the Mac) with `+`, `-`, `0`, `,` for
-      settings, `F` to find, `N` for a new session, `B` for the sidebar; F2 or a double press renames in place; Tab and the
-      arrows reach every control
+      settings, `F` to find, `N` for a new session, `B` for the sidebar; F2 or a double press renames in place; Alt with the up
+      and down arrows goes to your previous and next message; Tab and the arrows
+      reach every control
 - [x] Tray, starting with the computer, one main
       window at a time
 - [x] A session, a machine or a profile in a window of its own, each a program of its own

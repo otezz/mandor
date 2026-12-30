@@ -5,7 +5,7 @@ use rune::{El, Key, KeyEvent, Tx};
 use crate::app::{App, COMPOSER, Menu, pane_key, transcript_key};
 use crate::chat::tools::Detail;
 use crate::chat::{Ask, AskKind, Question};
-use crate::components::icons::{CLIP, PICTURE};
+use crate::components::icons::{CHEVRON_DOWN, CHEVRON_UP, CLIP, DOWN, PICTURE};
 use crate::components::*;
 use crate::conversation::{Conversation, Draft, Reply};
 use crate::sessions::{CutOff, LimitStop, SessionRef};
@@ -98,11 +98,22 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
     let inside = inside.child(field).child(foot);
     let mut dock = dock(ui).child(inside);
     if !c.at_bottom && !c.is_empty() && shown_plan(app, c, current).is_none() {
+        let own = |shape, words, key: &str, back| {
+            let at = at.clone();
+            jump_button(ui, shape, words)
+                .key(key.to_owned())
+                .on_press(move |a: &mut App, tx: &mut Tx| a.go_to_own(&at, back, tx))
+        };
         let transcript = transcript_key(at);
-        let jump = jump_button(ui)
+        let end = jump_button(ui, &DOWN, "Jump to the latest")
             .key("jump")
             .on_press(move |_: &mut App, tx: &mut Tx| tx.scroll_to_bottom(&*transcript));
-        dock = dock.child(above_box(ui, jump));
+        let jumps = [
+            own(&CHEVRON_UP, "Your previous message", "own-before", true),
+            own(&CHEVRON_DOWN, "Your next message", "own-after", false),
+            end,
+        ];
+        dock = dock.child(above_box(ui, jumps));
     }
     if !ui.narrow {
         dock = dock.child(under_box(app, ui, c, at, current));

@@ -85,6 +85,8 @@ Text needs a contrast of at least 4.5 to 1 against what it sits on.
   is an outline with Edit and Send now under it.
 - **Claude's reply:** plain text on the surface, no bubble. No copy button:
   copying is in the right click menu.
+- **Scrolled up:** three round buttons float above the message box: your previous
+  message, your next one, and the latest. A message reached this way is at the top.
 - **Tool use:** one line saying what happened ("Explored 2 files, edited 1"),
   opening to one row per call. Changed lines have a coloured bar at the left.
 - **Message from another session:** one bordered line with the sender (and
