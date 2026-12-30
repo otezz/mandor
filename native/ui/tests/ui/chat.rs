@@ -5,7 +5,7 @@ use mandor_ui::chat::info::Command;
 use mandor_ui::chat::model::Kind;
 use mandor_ui::sessions::LimitStop;
 use mandor_ui::{demo, views};
-use rune::{Env, Ime, Key, Runtime};
+use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
 
 fn window(app: App) -> Runtime<App> {
     window_of(app, (1240.0, 1500.0))
@@ -492,6 +492,12 @@ fn a_message_shows_before_mandor_has_it() {
 const PAGE: &str = "https://example.com/docs";
 
 fn with_a_link() -> Runtime<App> {
+    replying(&format!(
+        "It is all in [the documents]({PAGE}), which say more than this."
+    ))
+}
+
+fn replying(words: &str) -> Runtime<App> {
     let mut app = demo::app();
     let entries = &mut app.conversation_mut().unwrap().model.entries;
     let last = entries
@@ -502,7 +508,7 @@ fn with_a_link() -> Runtime<App> {
             _ => None,
         })
         .unwrap();
-    *last = format!("It is all in [the documents]({PAGE}), which say more than this.").into();
+    *last = words.into();
     let mut rt = window(app);
     rt.set_os_drag(true);
     rt
@@ -525,6 +531,142 @@ fn a_link_is_dragged_out_to_another_program() {
     drag(&mut rt, at);
     let carried = rt.take_drag_out().expect("a drag");
     assert_eq!(carried.item.url_str(), Some(PAGE));
+}
+
+/// Everywhere a link can be. Rune keeps most of these whole once they are drawn, apart from the
+/// text around them.
+#[test]
+fn a_link_is_dragged_out_of_any_kind_of_text() {
+    let link = format!("[KEY]({PAGE})");
+    let other = "[OTHER](https://example.com/other)";
+    let words = "and then some more words ".repeat(20);
+    let many = "- Some words\n".repeat(70);
+    let texts = [
+        format!("{link} and more"),
+        format!("The last one is {link}"),
+        format!("## {link} and more"),
+        format!("- {link} {words}"),
+        format!("- {words} {link}"),
+        format!("- {link}"),
+        format!("- {link} and {other} {words}"),
+        format!("- {other} and {link} {words}"),
+        format!("Two of them:\n\n- {link} {words}\n- {other} {words}"),
+        format!("Two of them:\n\n- {other} {words}\n- {link} {words}"),
+        format!("- {link} {words}\n\n- Apart"),
+        format!("- One\n  - {link} {words}"),
+        format!("1. {link} {words}"),
+        format!("- [ ] {link} {words}"),
+        format!("| One | Two |\n|---|---|\n| {link} | {other} |"),
+        format!("> {link} {words}"),
+        format!("- **{link}** and more"),
+        format!("- [`KEY`]({PAGE}) and more"),
+        format!("- {PAGE} and more"),
+        format!("{many}- {link} and more\n- Some words"),
+        format!("{}{link} and more", "Some words.\n\n".repeat(40)),
+    ];
+    for words in texts {
+        let mut rt = replying(&words);
+        let at = rt.find(PAGE).expect(&words);
+        drag(&mut rt, at);
+        let carried = rt.take_drag_out().expect(&words);
+        assert_eq!(carried.item.url_str(), Some(PAGE), "{words}");
+    }
+}
+
+const ITEM: &str = "- Before it [the documents](https://example.com/docs) and after it";
+
+#[test]
+fn a_link_is_dragged_out_of_a_reply_that_is_still_written() {
+    let mut rt = replying(ITEM);
+    let entries = &mut rt.state.conversation_mut().unwrap().model.entries;
+    for e in entries {
+        if let Kind::Reply { streaming, .. } = &mut e.kind {
+            *streaming = true;
+        }
+    }
+    rt.invalidate();
+    rt.frame(0.02);
+    rt.frame(0.02);
+    let at = rt.find(PAGE).expect("the link");
+    drag(&mut rt, at);
+    assert!(rt.take_drag_out().is_some());
+}
+
+#[test]
+fn a_link_is_dragged_out_by_its_second_line() {
+    let words = "the documents that say more ".repeat(8);
+    let mut rt = replying(&format!("- [{}]({PAGE}) and more", words.trim_end()));
+    let (_, y) = rt.find(PAGE).expect("the link");
+    for y in [y, y + 23.0] {
+        drag(&mut rt, (460.0, y));
+        let carried = rt.take_drag_out().expect("a drag");
+        assert_eq!(carried.item.url_str(), Some(PAGE));
+        rt.pointer_up(520.0, y);
+        rt.frame(0.02);
+    }
+}
+
+#[test]
+fn a_link_is_dragged_out_of_an_older_reply() {
+    let mut app = demo::long(30);
+    for e in &mut app.conversation_mut().unwrap().model.entries {
+        if let Kind::Reply { text, .. } = &mut e.kind {
+            *text = ITEM.into();
+        }
+    }
+    let mut rt = window_of(app, (1240.0, 700.0));
+    rt.set_os_drag(true);
+    rt.hooks.on_key_capture = Some(App::shortcut);
+    for _ in 0..3 {
+        let mut up = KeyEvent::from(Key::Up);
+        up.mods = Mods::ALT;
+        rt.key(up);
+        for _ in 0..10 {
+            rt.frame(0.1);
+        }
+    }
+    assert!(!rt.state.conversation().unwrap().at_bottom);
+    let items = rt.elements().into_iter();
+    let mut items = items.filter(|e| {
+        e.text
+            .as_deref()
+            .is_some_and(|t| t.starts_with("Before it"))
+    });
+    let [_, y, _, h] = items.find(|e| e.rect[1] > 200.0).expect("a reply").rect;
+    drag(&mut rt, (545.0, y + h / 2.0));
+    assert!(rt.take_drag_out().is_some());
+}
+
+#[test]
+fn a_link_in_a_list_is_still_pressed_and_the_text_around_it_selected() {
+    let mut rt = replying(ITEM);
+    let (x, y) = rt.find(PAGE).expect("the link");
+    rt.pointer_move(x, y);
+    rt.frame(0.02);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert_eq!(rt.take_url_requests(), [PAGE]);
+
+    rt.pointer_move(x - 90.0, y);
+    rt.frame(0.02);
+    rt.pointer_down(x - 90.0, y);
+    rt.frame(0.02);
+    for by in [-60.0, 0.0, 60.0, 110.0] {
+        rt.pointer_move(x + by, y);
+        rt.frame(0.02);
+    }
+    assert!(rt.take_drag_out().is_none());
+    rt.pointer_up(x + 110.0, y);
+    rt.frame(0.02);
+    let selected = rt.selected_text().expect("a selection");
+    assert!(selected.contains("the documents"), "{selected}");
+    assert!(rt.take_url_requests().is_empty());
+
+    rt.pointer_move(x, y);
+    rt.frame(0.02);
+    rt.frame(0.02);
+    assert_eq!(rt.selected_text(), Some(selected), "it stays");
 }
 
 #[test]

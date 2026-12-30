@@ -298,18 +298,32 @@ pub struct Links<S> {
     pub enter: fn(&mut S, Option<&str>),
 }
 
+fn holds_link(el: &El, url: &str) -> bool {
+    has_link(el, url)
+        || el.children.iter().any(|child| holds_link(child, url))
+        || el
+            .memo_children()
+            .is_some_and(|kept| kept.children.iter().any(|child| holds_link(child, url)))
+}
+
+fn has_link(el: &El, url: &str) -> bool {
+    let links = el.text.as_ref().map(|t| &t.cold.links);
+    links.is_some_and(|links| links.iter().any(|l| &*l.id == url))
+}
+
 /// Has the text with the link `url` carry it when it is dragged. All of the text would be, so
 /// this is only for while the pointer is on that link: elsewhere a drag selects.
 fn carries_link(mut el: El, url: &str) -> El {
-    let has = |el: &El| {
-        let links = el.text.as_ref().map(|t| &t.cold.links);
-        links.is_some_and(|links| links.iter().any(|l| &*l.id == url))
-    };
+    if !holds_link(&el, url) {
+        return el;
+    }
+    // Rune keeps lists, tables and quotes that are done, and their children aren't in `children`.
+    el.expand_memo();
     el.children = std::mem::take(&mut el.children)
         .into_iter()
         .map(|child| carries_link(child, url))
         .collect();
-    if !has(&el) {
+    if !has_link(&el, url) {
         return el;
     }
     let url = url.to_owned();
