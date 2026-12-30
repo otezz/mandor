@@ -4,7 +4,7 @@ use rune::{El, Side};
 
 use crate::app::{App, Menu};
 use crate::components::{dialog_text, fact, limits_line, menu, menu_part, stack};
-use crate::limits::{Account, NEARLY, Window, accounts};
+use crate::limits::{Account, Level, Window, accounts};
 use crate::style::Ui;
 
 fn both(account: &Account) -> [Option<Window>; 2] {
@@ -18,7 +18,7 @@ pub fn line(app: &App, ui: &Ui) -> Option<El> {
     let shown = shown.filter_map(|(name, w)| Some((name, w?)));
     let shown = shown.map(|(name, w)| {
         let words = format!("{name} {}", w.short(now));
-        (words, w.percent >= NEARLY)
+        (words, Level::of(w.percent))
     });
     let line = limits_line(ui, shown, &whose).key(Menu::Limits.key());
     Some(line.on_press(|a: &mut App| a.menu = Some(Menu::Limits)))

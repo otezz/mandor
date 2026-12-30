@@ -8,7 +8,7 @@ use crate::chat::info::{Server, Window};
 use crate::chat::mcp::{CONNECTORS, by_status, summary};
 use crate::components::*;
 use crate::conversation::Conversation;
-use crate::limits::NEARLY;
+use crate::limits::Level;
 use crate::style::Ui;
 use crate::when::{clock_text, left_text};
 
@@ -79,9 +79,9 @@ fn limit_words(w: &Window, now_ms: u64) -> String {
     }
 }
 
-/// The limits in a few words each, and whether little is left. Without when they start again
+/// The limits in a few words each, and how far they are used up. Without when they start again
 /// if `brief`.
-pub fn limit_facts(info: &Info, now_ms: u64, brief: bool) -> Vec<(String, bool)> {
+pub fn limit_facts(info: &Info, now_ms: u64, brief: bool) -> Vec<(String, Level)> {
     let fact = |name: &str, window: Option<Window>| {
         let w = window?;
         let again = w.resets_at.map(|at| at * 1000);
@@ -89,7 +89,7 @@ pub fn limit_facts(info: &Info, now_ms: u64, brief: bool) -> Vec<(String, bool)>
         let again = again.map_or(String::new(), |at| {
             format!(", resets {}", clock_text(at, now_ms))
         });
-        Some((format!("{name} {:.0}%{again}", w.used), w.used >= NEARLY))
+        Some((format!("{name} {:.0}%{again}", w.used), Level::of(w.used)))
     };
     let all = [fact("5h", info.five_hour), fact("Week", info.seven_day)];
     all.into_iter().flatten().collect()
@@ -235,7 +235,13 @@ mod tests {
             resets_at: None,
         });
         let brief = limit_facts(&info, 0, true);
-        assert_eq!(brief, [("5h 42%".into(), false), ("Week 93%".into(), true)]);
+        assert_eq!(
+            brief,
+            [
+                ("5h 42%".into(), Level::Fine),
+                ("Week 93%".into(), Level::Nearly)
+            ]
+        );
         assert!(
             limit_facts(&info, 0, false)[0]
                 .0

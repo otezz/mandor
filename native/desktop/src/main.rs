@@ -178,6 +178,10 @@ const SCENES: &[Scene] = &[
         replace(a, demo::with_limits(demo::app(), 73.0));
         a.on_phone();
     }),
+    ("limits-high", |a| {
+        replace(a, demo::with_limits(demo::app(), 84.0));
+        a.on_phone();
+    }),
     ("limits-list", |a| {
         replace(a, demo::with_limits(demo::app(), 92.0));
         a.on_phone();

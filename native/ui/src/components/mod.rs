@@ -31,11 +31,11 @@ pub use choices::{choices_menu, menu_link, menu_switch};
 pub use composer::{
     BoxFor, above_box, ask_actions, ask_code, ask_detail, ask_panel, attachment, attachment_row,
     box_foot, button, choice, choice_list, divider, dock, drop_note, fact_line, field_with,
-    file_chip, jump_button, line_fact, link_button, menu, menu_at, menu_danger, menu_divider,
-    menu_item, menu_item_with, menu_off, menu_part, menu_session, message_box, message_field,
-    picker, picker_more, picker_row, picker_with, question_list, question_part, remove_button,
-    resting_field, send_button, shell_mark, spacer, suggestion, suggestion_list, take_button,
-    waiting_button, wide_menu,
+    file_chip, jump_button, limit_fact, line_fact, link_button, menu, menu_at, menu_danger,
+    menu_divider, menu_item, menu_item_with, menu_off, menu_part, menu_session, message_box,
+    message_field, picker, picker_more, picker_row, picker_with, question_list, question_part,
+    remove_button, resting_field, send_button, shell_mark, spacer, suggestion, suggestion_list,
+    take_button, waiting_button, wide_menu,
 };
 pub use dialog::{
     address_field, asking_dialog, check_row, dialog, dialog_list, dialog_talk, dialog_text,

@@ -79,6 +79,7 @@ pub struct Palette {
     pub quiet: Color,
     pub faint: Color,
     pub needs: Color,
+    pub warns: Color,
     pub done: Color,
     pub add: Color,
     pub del: Color,
@@ -103,6 +104,7 @@ impl Palette {
             quiet: color(r.quiet),
             faint: color(r.faint),
             needs: color(r.needs),
+            warns: color(r.warns),
             done: color(r.done),
             add: color(r.add),
             del: color(r.del),
@@ -163,6 +165,7 @@ impl Ui {
             text: white,
             quiet: white,
             needs: white,
+            warns: white,
             done: white,
             ..self.c
         };

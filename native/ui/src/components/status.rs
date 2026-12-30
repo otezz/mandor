@@ -1,6 +1,7 @@
-use rune::{Cycle, El, col, el, row, text};
+use rune::{Color, Cycle, El, col, el, row, text};
 
 use super::icons::{BELL, BELL_OFF, BOLT, MOON, PIN, PULSE, small_icon};
+use crate::limits::Level;
 use crate::sessions::{RowState, Tile};
 use crate::style::{Ui, radius, space};
 
@@ -78,14 +79,22 @@ pub fn stopped_mark(ui: &Ui, words: &str, why: &str) -> El {
     line.help(why)
 }
 
-/// Over every page of a phone: how much of the usage limits is used. Those with `true` stand
-/// out. `whose` says of which account.
-pub fn limits_line(ui: &Ui, limits: impl IntoIterator<Item = (String, bool)>, whose: &str) -> El {
+/// Little left is a warning, hardly anything left more than that.
+pub fn level_color(ui: &Ui, level: Level, fine: Color) -> Color {
+    match level {
+        Level::Fine => fine,
+        Level::High => ui.c.warns,
+        Level::Nearly => ui.c.needs,
+    }
+}
+
+/// Over every page of a phone: how much of the usage limits is used. `whose` says of which
+/// account.
+pub fn limits_line(ui: &Ui, limits: impl IntoIterator<Item = (String, Level)>, whose: &str) -> El {
     let word = |words: &str, color| text(words).font(ui.small()).color(color);
-    let limits = limits.into_iter().map(|(words, near)| {
-        let color = if near { ui.c.needs } else { ui.c.quiet };
-        word(&words, color)
-    });
+    let limits = limits
+        .into_iter()
+        .map(|(words, level)| word(&words, level_color(ui, level, ui.c.quiet)));
     let whose = (!whose.is_empty()).then(|| word(whose, ui.c.faint).min_w(0.0).truncate());
     row()
         .w_full()
@@ -252,10 +261,10 @@ pub fn fact(ui: &Ui, name: &str, words: &str) -> El {
         .child(text(words).font(ui.small()).color(ui.c.quiet))
 }
 
-/// A `fact` with how much of it is used, of 100. Nearly all of it stands out.
+/// A `fact` with how much of it is used, of 100. It stands out when little is left.
 pub fn meter(ui: &Ui, name: &str, words: &str, used: f64) -> El {
     let share = (used / 100.0).clamp(0.0, 1.0) as f32;
-    let color = if used >= 90.0 { ui.c.needs } else { ui.c.text };
+    let color = level_color(ui, Level::of(used), ui.c.text);
     let bar = el().h(4.0).w_frac(share).radius(2.0).fill(color);
     let track = row().w_full().h(4.0).radius(2.0).fill(ui.c.control);
     col()

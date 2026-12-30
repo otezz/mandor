@@ -11,6 +11,7 @@ use crate::components::icons::{
 };
 use crate::components::terminal::Rows;
 use crate::components::*;
+use crate::limits::Level;
 use crate::sessions::{
     Edge, GroupRow, Heading, Place, PlaceRow, RowState, SessionRef, SessionRow, TILE_COLORS, Tile,
 };
@@ -911,8 +912,8 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         limits_line(
             ui,
             [
-                ("5h 51% · 2h 10m".into(), false),
-                ("Week 92% · 1d 3h".into(), true),
+                ("5h 51% · 2h 10m".into(), Level::Fine),
+                ("Week 92% · 1d 3h".into(), Level::Nearly),
             ],
             "Studio Mac",
         ),
@@ -924,6 +925,8 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         attention_bell(ui, 2, true, "2 sessions need you"),
         attention_bell(ui, 1, false, "1 session finished"),
         meter(ui, "Context", "32%", 32.0),
+        limit_fact(ui, "5h 84%", Level::High),
+        meter(ui, "5-hour limit", "84%, starts again in 2h 10m", 84.0),
         meter(ui, "Weekly limit", "94%, starts again in 2d 3h", 94.0),
         server_row(
             ui,

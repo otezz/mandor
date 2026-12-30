@@ -5,8 +5,24 @@ use serde::Deserialize;
 use crate::sessions::{Place, Section};
 use crate::when::{clock_text, left_text};
 
-/// From here on, a limit stands out.
-pub const NEARLY: f64 = 90.0;
+/// How far something with an end to it is used up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Fine,
+    High,
+    Nearly,
+}
+
+impl Level {
+    /// Of what is shown, which has no decimals.
+    pub fn of(percent: f64) -> Self {
+        match percent.round() {
+            p if p > 90.0 => Level::Nearly,
+            p if p > 80.0 => Level::High,
+            _ => Level::Fine,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -147,6 +163,13 @@ mod tests {
             five_hour: five,
             seven_day: week,
         })
+    }
+
+    #[test]
+    fn more_than_80_is_high_and_more_than_90_nearly_all() {
+        let all = [0.0, 80.4, 80.5, 81.0, 90.0, 90.6, 100.0].map(Level::of);
+        let (fine, high, nearly) = (Level::Fine, Level::High, Level::Nearly);
+        assert_eq!(all, [fine, fine, high, high, high, nearly, nearly]);
     }
 
     #[test]

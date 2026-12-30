@@ -64,7 +64,7 @@ Text needs a contrast of at least 4.5 to 1 against what it sits on.
 ## Components
 
 - **Usage limits on phones:** one slim line above every page, numbers only: "5h 51% · 2h 10m" and
-  "Week 73% · 1d 3h". Red from 90%. A tap lists the exact reset times.
+  "Week 73% · 1d 3h". Yellow above 80%, red above 90%. A tap lists the exact reset times.
 - **Moving rows on phones:** hold a row until it lifts, then drag it. Letting go without moving
   opens its menu; a quick swipe still scrolls.
 - **Session row:** 28 px (46 px on phones). Title fades. The end slot holds one

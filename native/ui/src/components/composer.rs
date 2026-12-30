@@ -5,6 +5,8 @@ use super::icons::{
     CHECK, CHEVRON_DOWN, CLOSE, DOWN, FILE, HOURGLASS, STOP, TERMINAL, UP, icon, small_icon,
 };
 use super::layout::hairline;
+use super::status::level_color;
+use crate::limits::Level;
 use crate::style::{COLUMN_W, Ui, radius, space};
 
 /// The strip under the conversation that holds the message box.
@@ -643,6 +645,12 @@ pub fn fact_line(place: El, facts: impl IntoIterator<Item = El>) -> El {
 /// A few quiet words in a `fact_line`, unless something is `wrong`.
 pub fn line_fact(ui: &Ui, words: &str, wrong: bool) -> El {
     let color = if wrong { ui.c.needs } else { ui.c.faint };
+    text(words).font(ui.small()).color(color)
+}
+
+/// A `line_fact` about a usage limit.
+pub fn limit_fact(ui: &Ui, words: &str, level: Level) -> El {
+    let color = level_color(ui, level, ui.c.faint);
     text(words).font(ui.small()).color(color)
 }
 
