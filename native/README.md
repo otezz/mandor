@@ -116,7 +116,8 @@ Its API is listed in `docs/api-index.md` in its own repository.
       side and still runs is so again the next time
 - [x] Find in a conversation (Ctrl+F, or the menu at its top), also in what is folded away
 - [x] Message box: images and files (paste, drop, pick, copy to another machine), slash command
-      suggestions, prompt suggestion, send now and withdraw for queued messages
+      suggestions, prompt suggestion, send now and withdraw for queued messages, which stay as not
+      sent when the session stops
 - [x] Background tasks, `/mcp`, `/usage` and context
 - [x] A session that a usage limit stopped goes on once it resets (a setting, off at first)
 - [x] A session that a restart or a crash cut off goes on afterwards (a setting, off at first)

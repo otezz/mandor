@@ -56,6 +56,8 @@ pub struct Conversation {
     /// Sent, but Mandor hasn't told of them yet.
     pub sending: Vec<Sending>,
     next_sending: u64,
+    /// Those of the unsent messages that the user sends after all, by uuid.
+    pub resending: HashSet<String>,
     pub at_bottom: bool,
     /// The row at the top of the view.
     pub first_row: usize,
@@ -66,6 +68,8 @@ pub struct Conversation {
     plan_aside: Option<String>,
     /// Events that came while the conversation was being read.
     early: Vec<Value>,
+    /// The list of unsent messages, if it changed meanwhile.
+    early_unsent: Option<Value>,
     pub pictures: Pictures,
     /// The last entry looked through for pictures.
     looked_through: u64,
@@ -167,8 +171,8 @@ impl Conversation {
 
     pub fn is_empty(&self) -> bool {
         let m = &self.model;
-        let none = m.entries.is_empty() && m.queued.is_empty() && self.sending.is_empty();
-        none && !m.busy
+        let waits = !(m.queued.is_empty() && m.unsent.is_empty() && self.sending.is_empty());
+        m.entries.is_empty() && !waits && !m.busy
     }
 
     /// Shows a message from now on, although Mandor doesn't have it yet.
@@ -205,6 +209,16 @@ impl Conversation {
         self.load = Load::Asked;
         self.reads += 1;
         self.early.clear();
+        self.early_unsent = None;
+    }
+
+    /// Mandor's list of what was never sent changed.
+    pub fn take_unsent(&mut self, unsent: &Value) {
+        if self.load == Load::Ready {
+            self.model.set_unsent(unsent);
+        } else {
+            self.early_unsent = Some(unsent.clone());
+        }
     }
 
     pub fn finish(&mut self, loaded: Loaded, now_ms: u64) {
@@ -222,6 +236,9 @@ impl Conversation {
         }
         self.looked_through = 0;
         self.load = Load::Ready;
+        if let Some(unsent) = self.early_unsent.take() {
+            self.model.set_unsent(&unsent);
+        }
         let early = std::mem::take(&mut self.early);
         // Pieces of a message that has since been read whole would show twice.
         let whole: Vec<_> = early.into_iter().filter(|e| !e["seq"].is_null()).collect();
@@ -657,6 +674,37 @@ mod tests {
             0,
         );
         assert_eq!(sent_texts(&c), ["b", "a"]);
+    }
+
+    #[test]
+    fn unsent_messages_that_change_during_a_read_are_the_newer_ones() {
+        let unsent = |uuid: &str| json!([{"uuid": uuid, "text": uuid, "images": [], "at": 1}]);
+        let mut c = Conversation::default();
+        c.take_unsent(&unsent("removed"));
+        c.take_unsent(&unsent("left"));
+        let mut model = ChatModel::new("", 0);
+        model.set_unsent(&unsent("read"));
+        let running = false;
+        c.finish(Loaded { model, running }, 0);
+        assert_eq!(c.model.unsent_text("left"), Some("left"));
+        assert_eq!(c.model.unsent.len(), 1);
+        assert!(!c.is_empty());
+        // Sent while it was read: its event comes later than the list.
+        c.reload();
+        c.take_unsent(&unsent("sent"));
+        c.receive(
+            &[json!({"seq": 1, "type": "mandor_user", "text": "sent", "uuid": "sent"})],
+            0,
+        );
+        c.finish(
+            Loaded {
+                model: ChatModel::new("", 0),
+                running,
+            },
+            0,
+        );
+        assert!(c.model.unsent.is_empty());
+        assert_eq!(sent_texts(&c), ["sent"]);
     }
 
     fn sent_texts(c: &Conversation) -> Vec<&str> {

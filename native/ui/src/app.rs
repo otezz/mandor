@@ -752,6 +752,7 @@ impl App {
             }
             "pty-output" => self.terminal_output(machine.as_deref(), p),
             "chat-event" => self.chat_events(machine.as_deref(), p),
+            "chat-unsent" => self.chat_unsent(machine.as_deref(), p),
             "shown" => {
                 let ids = p["ids"].as_array().into_iter().flatten();
                 let ids: Vec<&str> = ids.filter_map(Value::as_str).collect();

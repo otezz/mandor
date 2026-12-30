@@ -271,6 +271,25 @@ fn a_queued_message_offers_its_actions() {
 }
 
 #[test]
+fn a_message_that_was_never_sent_offers_its_actions() {
+    let mut rt = window(demo::unsent());
+    for action in ["send-unsent", "edit-unsent", "remove-unsent"] {
+        assert!(rt.find(action).is_some(), "no {action}");
+    }
+    let c = rt.state.conversation().unwrap();
+    assert_eq!(c.model.unsent.len(), 3);
+    assert!(c.model.unsent_text("u3").is_none(), "from another session");
+
+    // Being sent, it can't be sent again or changed.
+    let c = rt.state.conversation_mut().unwrap();
+    c.model.unsent.truncate(1);
+    c.resending.insert("u1".into());
+    rt.invalidate();
+    rt.frame(0.02);
+    assert!(rt.find("send-unsent").is_none() && rt.find("edit-unsent").is_none());
+}
+
+#[test]
 fn a_command_is_suggested_and_written() {
     let mut rt = window(demo::app());
     click(&mut rt, COMPOSER);

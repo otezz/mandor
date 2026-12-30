@@ -248,8 +248,14 @@ async fn go_on(app: &App, profile: Option<String>, id: String, asked: bool) -> R
             return Ok(());
         };
         let sent = crate::chat::chat_send_now(state, &app, id.clone(), GO_ON.into(), Vec::new());
-        if sent.is_err() {
-            works.change(|works| works.all.insert(id, before).is_some());
+        match &sent {
+            // The one place where messages that weren't sent go out without the user asking.
+            Ok(()) => {
+                if let Err(e) = crate::unsent::send_all(&app, profile.as_deref(), &id) {
+                    eprintln!("[mandor] {id} goes on without all its waiting messages: {e}");
+                }
+            }
+            Err(_) => works.change(|works| works.all.insert(id, before).is_some()),
         }
         tell_again(&app, profile.as_deref().unwrap_or(""));
         sent

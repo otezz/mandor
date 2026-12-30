@@ -57,6 +57,7 @@ parts! {
     when_idle: crate::restart::WhenIdle,
     limits: crate::limits::Known,
     at_work: crate::cut_off::AtWork,
+    on_the_way: crate::unsent::OnTheWay,
 }
 
 impl App {

@@ -32,6 +32,7 @@ mod sessions;
 mod shell_path;
 mod store;
 mod task;
+mod unsent;
 mod webserver;
 mod worktree;
 

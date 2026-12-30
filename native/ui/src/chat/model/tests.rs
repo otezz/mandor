@@ -219,6 +219,45 @@ fn queued_messages_are_delivered_or_withdrawn() {
 }
 
 #[test]
+fn what_waited_when_claude_ended_is_not_shown_as_sent() {
+    let waiting = [
+        json!({"type": "mandor_user", "text": "same", "queued": 1, "uuid": "u1"}),
+        json!({"type": "mandor_user", "text": "same", "queued": 2, "uuid": "u2", "images": [null]}),
+        json!({"type": "mandor_user", "text": "taken", "queued": 3, "uuid": "u3"}),
+    ];
+    let uuids = |m: &ChatModel| {
+        let all = m.unsent.iter().map(|q| q.uuid.clone().unwrap());
+        all.collect::<Vec<_>>()
+    };
+    let mut m = model(&waiting);
+    // claude took the last one in, which only its transcript told.
+    m.ended(&json!([
+        {"uuid": "u1", "text": "same", "images": [], "at": 5},
+        {"uuid": "u2", "text": "same", "images": ["c21hbGw="], "at": 6},
+    ]));
+    assert_eq!((outline(&m), m.queued.len()), (vec!["> taken".into()], 0));
+    assert_eq!(uuids(&m), ["u1", "u2"]);
+    let Kind::User { images, .. } = &m.unsent[1].kind else {
+        panic!()
+    };
+    assert_eq!(images, &[Some("c21hbGw=".to_owned())]);
+
+    // Sent after all, and at once in the conversation as nothing else goes on.
+    m.apply_events(&[json!({"type": "mandor_user", "text": "same", "uuid": "u1"})]);
+    assert_eq!(uuids(&m), ["u2"]);
+    assert_eq!(outline(&m), ["> taken", "> same"]);
+    m.set_unsent(&json!([]));
+    assert!(m.unsent.is_empty());
+
+    // An older Mandor tells nothing.
+    let mut m = model(&waiting);
+    m.ended(&serde_json::Value::Null);
+    assert_eq!(uuids(&m), ["u1", "u2", "u3"]);
+    assert!(m.queued.is_empty() && m.entries.is_empty());
+    assert_eq!(m.unsent_text("u3"), Some("taken"));
+}
+
+#[test]
 fn questions_wait_in_order_until_answered_anywhere() {
     let ask = |id: &str, tool: &str, input: Value| {
         json!({"type": "control_request", "request_id": id, "request": {

@@ -190,6 +190,10 @@ const SCENES: &[Scene] = &[
     }),
     ("limited", |a| replace(a, demo::limited())),
     ("cut-off", |a| replace(a, demo::cut_off())),
+    ("unsent", |a| {
+        replace(a, demo::unsent());
+        a.shown = mandor_ui::app::Shown::Session;
+    }),
     ("unfolded", |a| {
         replace(a, demo::app());
         a.toggle_row("work-6");

@@ -30,6 +30,7 @@ use serde_json::{json, Value};
 use crate::pty::{LiveSession, PtyState};
 use crate::runtime::{RuntimeHandle, SessionRuntime, Status};
 use crate::sessions::lines_back;
+use crate::unsent::Message;
 
 const FLUSH_INTERVAL: Duration = Duration::from_millis(40);
 // Long enough for MCP servers to finish connecting after claude starts.
@@ -142,10 +143,14 @@ struct Shared {
     // dropped it while they still run.
     tasks_event: Option<(u64, Arc<RawValue>)>,
     // Messages sent mid-turn that claude has not picked up yet: (id, text, uuid).
+    // Each is also a file in `unsent_folder`, for when claude ends before it does.
     queued: VecDeque<(u64, String, String)>,
     next_queued_id: u64,
     // The full images of queued messages, by uuid, so Edit can put them back.
     queued_images: HashMap<String, Vec<ChatImage>>,
+    unsent_folder: Option<PathBuf>,
+    // The message that started the turn: its echo is of none that waits.
+    turn_uuid: Option<String>,
     // Pending get_settings requests: their replies keep only `applied`.
     settings_requests: HashSet<String>,
     // Pending set_permission_mode requests: the mode each asked for.
@@ -184,6 +189,18 @@ impl ChatState {
         let map = self.sessions.lock().ok()?;
         let rt: RuntimeHandle = map.get(id)?.shared.clone();
         Some(rt)
+    }
+
+    /// The uuids of the messages that wait in a running session's queue.
+    pub fn waiting_messages(&self, id: &str) -> HashSet<String> {
+        let shared = with_session(self, id, |s| Ok(s.shared.clone()));
+        let Ok(shared) = shared else {
+            return HashSet::new();
+        };
+        let Ok(sh) = shared.lock() else {
+            return HashSet::new();
+        };
+        sh.queued.iter().map(|(_, _, uuid)| uuid.clone()).collect()
     }
 
     pub fn has_exited(&self, id: &str) -> bool {
@@ -262,6 +279,8 @@ struct ChatEvents {
 #[derive(Clone, Serialize)]
 struct ChatExit {
     id: String,
+    /// The messages that it didn't take in any more, and older ones.
+    unsent: Vec<Value>,
 }
 
 #[derive(Serialize)]
@@ -353,7 +372,7 @@ fn build_args<'a>(o: &SpawnOptions<'a>) -> Vec<String> {
     args
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -915,10 +934,26 @@ fn is_echo(ev: &Value) -> bool {
         && ev.get("parent_tool_use_id").is_none_or(Value::is_null)
 }
 
+/// Which queued message an echo names. Its text can be that of several, taken in as one.
+fn echoed(sh: &Shared, ev: &Value) -> Option<usize> {
+    let uuid = ev.get("uuid")?.as_str().filter(|_| is_echo(ev))?;
+    sh.queued.iter().position(|(_, _, u)| u == uuid)
+}
+
 /// Drops the queued messages claude has now taken in, returning the
 /// `mandor_delivered` event that tells clients which ones.
 fn take_delivered(sh: &mut Shared, ev: &Value) -> Option<Value> {
-    let n = if is_echo(ev) {
+    if sh.turn_uuid.is_some() && ev.get("uuid").and_then(Value::as_str) == sh.turn_uuid.as_deref() {
+        return None;
+    }
+    let before = uuids(sh);
+    let ids: Vec<u64> = if let Some(i) = echoed(sh, ev) {
+        sh.queued
+            .remove(i)
+            .map(|(id, _, _)| id)
+            .into_iter()
+            .collect()
+    } else if is_echo(ev) {
         let text = match ev.pointer("/message/content") {
             Some(Value::String(s)) => s.as_str(),
             Some(Value::Array(blocks)) => blocks
@@ -929,20 +964,19 @@ fn take_delivered(sh: &mut Shared, ev: &Value) -> Option<Value> {
                 .unwrap_or(""),
             _ => "",
         };
-        sh.queued.iter().position(|(_, t, _)| t == text)? + 1
+        let n = sh.queued.iter().position(|(_, t, _)| t == text)? + 1;
+        sh.queued.drain(..n).map(|(id, _, _)| id).collect()
     } else if ev.get("type").and_then(Value::as_str) == Some("system")
         && ev.get("subtype").and_then(Value::as_str) == Some("init")
     {
-        // Slash commands are never echoed; a queued one runs as this turn.
-        sh.queued
-            .iter()
-            .take_while(|(_, t, _)| t.starts_with('/'))
-            .count()
+        // An older claude echoes no slash command; a queued one runs as this turn.
+        let commands = sh.queued.iter().take_while(|(_, t, _)| t.starts_with('/'));
+        let n = commands.count();
+        sh.queued.drain(..n).map(|(id, _, _)| id).collect()
     } else {
         return None;
     };
-    let ids: Vec<u64> = sh.queued.drain(..n).map(|(id, _, _)| id).collect();
-    prune_queued_images(sh);
+    prune_waiting(sh, before);
     (!ids.is_empty()).then(|| json!({"type": "mandor_delivered", "ids": ids}))
 }
 
@@ -957,18 +991,35 @@ fn forget_withdrawn(sh: &mut Shared, ev: &Value) {
         .pointer("/response/response/message_uuid")
         .and_then(Value::as_str)
     {
+        let before = uuids(sh);
         sh.queued.retain(|(_, _, u)| u != uuid);
-        prune_queued_images(sh);
+        prune_waiting(sh, before);
     }
 }
 
-fn prune_queued_images(sh: &mut Shared) {
-    let Shared {
-        queued,
-        queued_images,
-        ..
-    } = sh;
-    queued_images.retain(|uuid, _| queued.iter().any(|(_, _, u)| u == uuid));
+fn uuids(sh: &Shared) -> Vec<String> {
+    sh.queued.iter().map(|(_, _, uuid)| uuid.clone()).collect()
+}
+
+/// Forgets what was kept of the messages that were in the queue `before` and no longer are.
+fn prune_waiting(sh: &mut Shared, before: Vec<String>) {
+    for uuid in before {
+        if !sh.queued.iter().any(|(_, _, u)| *u == uuid) {
+            sh.queued_images.remove(&uuid);
+            crate::unsent::drop_one(sh.unsent_folder.as_deref(), &uuid);
+        }
+    }
+}
+
+/// Keeps the waiting messages that a full disk, say, didn't let be kept before.
+fn keep_waiting(sh: &mut Shared, transcript_from: u64) {
+    for (_, text, uuid) in &sh.queued {
+        if !crate::unsent::is_kept(sh.unsent_folder.as_deref(), uuid) {
+            let images = sh.queued_images.remove(uuid).unwrap_or_default();
+            let message = Message::new(uuid.clone(), text.clone(), images, transcript_from);
+            crate::unsent::keep(sh.unsent_folder.as_deref(), &message);
+        }
+    }
 }
 
 /// A random version 4 UUID, the form claude takes as a message's `uuid`.
@@ -1314,6 +1365,7 @@ pub fn open_chat(
     let shared = Arc::new(Mutex::new(Shared {
         last_active: Some(Instant::now()),
         cwd: resumed_cwd,
+        unsent_folder: crate::unsent::folder(&id),
         ..Default::default()
     }));
     let batch_app = app.clone();
@@ -1439,6 +1491,10 @@ pub fn open_chat(
                 break;
             }
         }
+        // While it still counts as running: closing it waits for that, and then clears the folder.
+        if let Ok(mut sh) = batch_shared.lock() {
+            keep_waiting(&mut sh, history_offset);
+        }
         if let Ok(mut map) = batch_sessions.lock() {
             if let Some(mut session) = map.remove(&batch_id) {
                 let _ = session.child.wait();
@@ -1448,7 +1504,9 @@ pub fn open_chat(
             exited.insert(batch_id.clone());
         }
         crate::cut_off::broke_off(&batch_app, &batch_id);
-        batch_app.emit("chat-exit", ChatExit { id: batch_id });
+        let unsent = crate::unsent::shown(&batch_app, batch_profile.as_deref(), &batch_id);
+        let id = batch_id;
+        batch_app.emit("chat-exit", ChatExit { id, unsent });
     });
 
     write_to(
@@ -1595,39 +1653,69 @@ pub fn chat_send_now(
     text: String,
     images: Vec<ChatImage>,
 ) -> Result<(), String> {
+    send(state, app, id, text, images, None)
+}
+
+/// Sends a message that an earlier claude didn't take in. It keeps its uuid, by which the
+/// transcript then tells that this one did.
+pub fn send_unsent(app: &App, id: &str, message: Message) -> Result<(), String> {
+    let Message {
+        uuid, text, images, ..
+    } = message;
+    send(app.state(), app, id.to_owned(), text, images, Some(uuid))
+}
+
+/// With the uuid of a message that is `kept` as unsent, or else a new one.
+fn send(
+    state: &ChatState,
+    app: &App,
+    id: String,
+    text: String,
+    images: Vec<ChatImage>,
+    kept: Option<String>,
+) -> Result<(), String> {
     let thumbs: Vec<_> = images.iter().map(|i| i.thumb.clone()).collect();
     let mut ev = json!({"type": "mandor_user", "text": text, "images": thumbs});
-    let (stdin, shared, content, bash, profile) = with_session(state, &id, |s| {
+    let (stdin, shared, content, bash, profile, from) = with_session(state, &id, |s| {
         let context: Vec<String> = s.pending_bash.iter().flat_map(bash_context).collect();
         let content = user_content(&context, &text, &images)?;
         let bash = std::mem::take(&mut s.pending_bash);
-        let profile = s.profile_id.clone();
-        Ok((s.stdin.clone(), s.shared.clone(), content, bash, profile))
+        let (profile, from) = (s.profile_id.clone(), s.history_offset);
+        let (stdin, shared) = (s.stdin.clone(), s.shared.clone());
+        Ok((stdin, shared, content, bash, profile, from))
     })?;
     // Held from logging to writing, so concurrent sends reach claude in the
     // order they are logged.
     let mut stdin = stdin.lock().map_err(|e| e.to_string())?;
-    let mut line = json!({"type": "user", "message": {"role": "user", "content": content}});
+    let uuid = kept.clone().unwrap_or_else(new_uuid);
+    let line = json!({"type": "user", "uuid": uuid,
+        "message": {"role": "user", "content": content}});
+    ev["uuid"] = json!(uuid);
+    let folder = crate::unsent::folder(&id);
+    let mut to_keep = None;
+    let waits;
     {
         // Logged before the write, so claude's echo is logged after this message.
         let mut sh = shared.lock().map_err(|e| e.to_string())?;
-        // A turn starting from idle: a stop that raced the last turn's end
-        // must not silence this one.
-        if !sh.busy {
-            sh.interrupted = false;
-        }
-        // A queued message carries a uuid, so it can be withdrawn or sent now.
-        if sh.busy {
-            let uuid = new_uuid();
-            line["uuid"] = json!(uuid);
+        waits = sh.busy;
+        // A message that waits can be withdrawn or sent now, by its uuid.
+        if waits {
             sh.next_queued_id += 1;
             let qid = sh.next_queued_id;
             ev["queued"] = json!(qid);
-            ev["uuid"] = json!(uuid);
+            if kept.is_none() {
+                let (text, images) = (text.clone(), images.clone());
+                to_keep = Some(Message::new(uuid.clone(), text, images, from));
+            }
             if !images.is_empty() {
                 sh.queued_images.insert(uuid.clone(), images);
             }
-            sh.queued.push_back((qid, text.clone(), uuid));
+            sh.queued.push_back((qid, text.clone(), uuid.clone()));
+        } else {
+            // A turn starting from idle: a stop that raced the last turn's end
+            // must not silence this one.
+            sh.interrupted = false;
+            sh.turn_uuid = Some(uuid.clone());
         }
         sh.busy = true;
         sh.last_active = Some(Instant::now());
@@ -1635,9 +1723,22 @@ pub fn chat_send_now(
         settle_batch(&mut sh, false);
     }
     crate::cut_off::works(app, profile.as_deref(), &id);
+    if let Some(message) = &to_keep {
+        crate::unsent::keep(folder.as_deref(), message);
+    }
     let written = write_line(&mut stdin, &line);
     drop(stdin);
     settle_pending(state, &id, bash, written.is_ok());
+    if written.is_err() {
+        if let Ok(mut sh) = shared.lock() {
+            sh.queued.retain(|(_, _, u)| *u != uuid);
+        }
+        if to_keep.is_some() {
+            crate::unsent::returned(app, profile.as_deref(), &id, &uuid);
+        }
+    } else if kept.is_some() && !waits {
+        crate::unsent::drop_one(folder.as_deref(), &uuid);
+    }
     written?;
     app.emit(
         "chat-event",
@@ -1649,17 +1750,22 @@ pub fn chat_send_now(
     Ok(())
 }
 
-/// The full images of a message still in claude's queue, for Edit to put
-/// back in the composer before it withdraws the message.
-pub fn chat_queued_images(
-    state: &ChatState,
+/// The full images of a message still in claude's queue, or never sent, for Edit
+/// to put back in the composer before it withdraws the message.
+pub async fn chat_queued_images(
+    app: App,
     id: String,
     uuid: String,
 ) -> Result<Vec<ChatImage>, String> {
-    with_session(state, &id, |s| {
-        let sh = s.shared.lock().map_err(|e| e.to_string())?;
-        Ok(sh.queued_images.get(&uuid).cloned().unwrap_or_default())
+    crate::session_tools::blocking(move || {
+        let queued = with_session(app.state(), &id, |s| {
+            let sh = s.shared.lock().map_err(|e| e.to_string())?;
+            Ok(sh.queued_images.get(&uuid).cloned())
+        });
+        let queued = queued.ok().flatten();
+        Ok(queued.unwrap_or_else(|| crate::unsent::images(&id, &uuid)))
     })
+    .await
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -1817,10 +1923,7 @@ fn bash_events(run: &BashRun) -> [Value; 2] {
 /// Where a session's unsent `!` output is kept; None for an id that isn't a
 /// plain file name.
 fn pending_path(id: &str) -> Option<PathBuf> {
-    let plain = id
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if id.is_empty() || !plain {
+    if !crate::store::is_plain_name(id) {
         return None;
     }
     let dir = crate::store::store_dir()?.parent()?.join("chat-pending");
@@ -2017,6 +2120,7 @@ pub struct ChatOpened {
     history: Vec<Value>,
     /// None when it isn't running.
     snapshot: Option<ChatSnapshot>,
+    unsent: Vec<Value>,
 }
 
 pub async fn chat_open(
@@ -2024,9 +2128,16 @@ pub async fn chat_open(
     id: String,
     profile_id: Option<String>,
 ) -> Result<ChatOpened, String> {
-    let history = chat_history(app.state(), id.clone(), profile_id).await?;
-    let snapshot = chat_snapshot(app, id).await.ok();
-    Ok(ChatOpened { history, snapshot })
+    let history = chat_history(app.state(), id.clone(), profile_id.clone()).await?;
+    let snapshot = chat_snapshot(app.clone(), id.clone()).await.ok();
+    // After the snapshot: one that is sent in between comes as an event, not twice.
+    let shown = move || Ok(crate::unsent::shown(&app, profile_id.as_deref(), &id));
+    let unsent = crate::session_tools::blocking(shown).await?;
+    Ok(ChatOpened {
+        history,
+        snapshot,
+        unsent,
+    })
 }
 
 #[derive(Serialize)]
@@ -3427,6 +3538,62 @@ mod tests {
         assert!(!is_echo(
             &json!({"type": "user", "message": {"content": "x"}})
         ));
+    }
+
+    #[test]
+    fn an_echo_delivers_the_message_it_names() {
+        let echo = |uuid: &str, text: &str| json!({"type": "user", "isReplay": true, "uuid": uuid, "message": {"content": text}});
+        let mut sh = Shared {
+            turn_uuid: Some("u0".into()),
+            ..Default::default()
+        };
+        for (id, text) in [(1, "same"), (2, "/cost"), (3, "same"), (4, "last")] {
+            sh.queued.push_back((id, text.into(), format!("u{id}")));
+        }
+        let mut ids = |uuid: &str, text: &str| {
+            let told = take_delivered(&mut sh, &echo(uuid, text));
+            told.map(|ev| ev["ids"].clone())
+        };
+        assert_eq!(ids("u0", "same"), None, "it started the turn");
+        assert_eq!(ids("u4", "last"), Some(json!([4])), "the others still wait");
+        assert_eq!(ids("u1", "same"), Some(json!([1])));
+        // claude puts messages together that waited for the same turn.
+        assert_eq!(ids("u3", "same\nsame"), Some(json!([3])));
+        assert_eq!(sh.queued.len(), 1);
+    }
+
+    #[test]
+    fn a_waiting_message_is_on_the_disk_until_claude_has_it() {
+        let dir = std::env::temp_dir().join(format!("mandor-waiting-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut sh = Shared {
+            unsent_folder: Some(dir.clone()),
+            ..Default::default()
+        };
+        for (id, uuid) in [(1, "u1"), (2, "u2"), (3, "u3")] {
+            sh.queued.push_back((id, "x".into(), uuid.into()));
+        }
+        let picture = ChatImage {
+            media_type: "image/png".into(),
+            data: "ZnVsbA==".into(),
+            thumb: None,
+        };
+        sh.queued_images.insert("u3".into(), vec![picture]);
+        keep_waiting(&mut sh, 0);
+        let kept = |uuid: &str| crate::unsent::is_kept(Some(&dir), uuid);
+        assert!(kept("u1") && kept("u2") && kept("u3"));
+
+        let echo = json!({"type": "user", "isReplay": true, "uuid": "u1",
+            "message": {"content": "x"}});
+        take_delivered(&mut sh, &echo);
+        assert!(!kept("u1") && kept("u2"));
+        let withdrawn = json!({"type": "control_response", "response": {"subtype": "success",
+            "request_id": "r", "response": {"cancelled": true, "message_uuid": "u2"}}});
+        forget_withdrawn(&mut sh, &withdrawn);
+        assert!(!kept("u2") && kept("u3"));
+        sh.queued.clear();
+        prune_waiting(&mut sh, vec!["u3".into()]);
+        assert!(!dir.exists(), "nothing is left on the disk");
     }
 
     #[test]

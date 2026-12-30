@@ -44,7 +44,8 @@ One WebSocket per client. Every server message is text:
 | `session-started` | `{ id }` | A session's claude process came up (either kind). |
 | `session-status` | `{ id, status, waiting, backgroundTasks }` | A live session's status changed (`working`, `idle` or `needs-attention`), or one of the others did; they are as in `session_list`. Also sent once when a session comes up. |
 | `chat-event` | `{ id, events: [...] }` | New events from a chat session. |
-| `chat-exit` | `{ id }` | A chat session's claude exited. |
+| `chat-exit` | `{ id, unsent }` | A chat session's claude exited. `unsent` is as in `chat_open`: what waited and is in there was not sent, and any other message that waited was. |
+| `chat-unsent` | `{ id, unsent }` | A chat session's list of unsent messages changed. |
 | `pty-output` | `{ id, b64 }` | Terminal output, base64 bytes. Feed to a terminal emulator as bytes. |
 | `pty-exit` | `{ id }` | A terminal session's claude exited. |
 | `approval-request` | `{ id, profileId, title, text, items, okLabel, denyLabel }` | A session asks the user to approve something (another session wants to create or close sessions). Answer with `approval_reply`. |
@@ -168,17 +169,22 @@ With the setting `messageWithoutAsking` (off by default), Mandor itself allows a
 
 ## Chat sessions
 
-- `chat_open { id, profileId? }`: `{ history, snapshot }`, the replies of `chat_history` and `chat_snapshot` in one request. `snapshot` is `null` when the chat isn't running. An older Mandor answers `unknown command`: ask for the two apart then.
+- `chat_open { id, profileId? }`: `{ history, snapshot, unsent }`, the replies of `chat_history` and `chat_snapshot` in one request, and the messages that were never sent (see below; an older Mandor leaves them out). `snapshot` is `null` when the chat isn't running. An older Mandor answers `unknown command`: ask for the two apart then.
 - `chat_snapshot { id }`: `{ init, events, busy }`. `init` is claude's `system/init` event (model, tools, slash commands). `events` is the recent log (capped), each with `seq` (rising per session) and `at` (ms since epoch). Render from this, then apply `chat-event`s with a higher `seq`. The log leaves out `stream_event`, `system/thinking_tokens` and `system/commands_changed`: they arrive only live, without `seq`. A reply to a `get_settings` control request keeps only `response.applied`. A `stream_event` keeps only `type`, `event` and a non-null `parent_tool_use_id`, without token `usage` or thinking `signature`.
 - `chat_history { id, profileId? }`: older events from the transcript, before what the snapshot holds.
 - `chat_image { id, toolUseId?, path?, profileId? }`: `{ mediaType, data }` (base64) or `null`. Events carry a tool result's image as a bare `{ "type": "image" }`; fetch it by its `toolUseId`. With `path` instead, the image the latest `Read` of that exact path returned, for a reply that embeds `![...](/local/path.png)`. Both read only the session's transcript, never the disk.
 - `chat_location { id, cwd }`: `{ cwd, branch }`, where a running chat's claude works and the git branch there. `cwd` in the request is the session's own folder, the answer when the chat isn't running. A new worktree counts as soon as claude has made it, before the first turn.
 - `session_worktree { id, profileId? }`: `{ path, branch, dirty }` of the linked worktree a session last worked in, or `null`. Read from the transcript, so it also answers for suspended and terminal sessions.
 - `chat_status { id, profileId? }`: `{ busy, seq, waiting, lastReply }`, a cheap poll.
-- `chat_send { id, text, images? }`: sends a user message. While claude is busy it queues.
+- `chat_send { id, text, images? }`: sends a user message. While claude is busy it queues: its `mandor_user` event then has a `queued` number besides its `uuid`, and a `mandor_delivered` event names the numbers claude has taken in.
+- `chat_queued_images { id, uuid }`: the full images of a message that waits or was never sent, as `chat_send` takes them.
+- `chat_unsent_send { id, uuid, profileId? }`: sends an unsent message, starting the session if needed. It fails when the message was already sent or removed. The `mandor_user` event has the same `uuid`.
+- `chat_unsent_remove { id, uuid, profileId? }`: removes an unsent message, also to take it back for editing: fetch its images before.
 - `chat_bash { id, command }`: runs a shell command in the session, as `!` does in the CLI.
 - `chat_control { id, request }`: sends a stream-json control request (for example `{ "subtype": "interrupt" }` to stop the turn). Returns its request id.
 - `chat_permission { id, requestId, response }`: answers a permission prompt, a `control_request` event with `request.subtype == "can_use_tool"`. `response` is `{ "behavior": "allow", "updatedInput": <the tool input> }` or `{ "behavior": "deny", "message": "..." }`. Every client then gets a `mandor_resolved` event for that `request_id`.
+
+A message that still waits when claude ends (a restart, a crash, a suspend, another view) is **unsent**: `{ uuid, text, images, at }`, with small previews or `null` in `images`, and `at` in ms since epoch. The list is in order. Mandor keeps it on disk until each is sent or removed, or the session is closed. Only a session that goes on after a `cutOff` sends them by itself, after Mandor's own message; otherwise they stay until the user decides.
 
 Events are claude's stream-json messages (`system`, `assistant`, `user`, `result`, `control_request`, `stream_event`, ...) plus Mandor's own (`mandor_*`). The protocol belongs to the claude CLI and can change between versions: skip types you don't know.
 

@@ -936,6 +936,7 @@ pub(crate) async fn close_now(
     stop_and_wait(app, &ids).await;
     let app = app.clone();
     blocking(move || {
+        ids.iter().for_each(|id| crate::unsent::forget(id));
         crate::store::update(&app, profile.as_deref().unwrap_or(""), |view| {
             view.sessions.retain(|r| !ids.contains(&r.id));
             Ok(())

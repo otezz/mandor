@@ -90,6 +90,29 @@ pub fn queued(app: &App, ui: &Ui, c: &Conversation, q: &Queued) -> El {
     transcript_row(ui, stack([message, foot]))
 }
 
+/// A message that still waited when claude ended.
+pub fn unsent(app: &App, ui: &Ui, c: &Conversation, q: &Queued) -> El {
+    let message = kind(app, ui, c, q.id, &q.kind, true, &Marks::default());
+    let uuid = q.uuid.clone().unwrap_or_default();
+    if c.resending.contains(&uuid) {
+        return transcript_row(ui, stack([message, bubble_foot(ui, "Sending")]));
+    }
+    let action = |label, key: &str, act: fn(&mut App, &str)| {
+        let uuid = uuid.clone();
+        link_button(ui, label)
+            .key(key)
+            .on_press(move |a: &mut App| act(a, &uuid))
+    };
+    let mut foot = bubble_foot(ui, "Not sent, the session stopped");
+    foot = foot.child(action("Send", "send-unsent", |a, uuid| a.send_unsent(uuid)));
+    // Another session's words aren't the user's to change.
+    if matches!(q.kind, Kind::User { .. }) {
+        foot = foot.child(action("Edit", "edit-unsent", |a, uuid| a.edit_unsent(uuid)));
+    }
+    let remove = action("Remove", "remove-unsent", |a, uuid| a.remove_unsent(uuid));
+    transcript_row(ui, stack([message, foot.child(remove)]))
+}
+
 /// A message that Mandor doesn't have yet.
 pub fn sending(app: &App, ui: &Ui, c: &Conversation, s: &Sending) -> El {
     let message = kind(app, ui, c, s.id, &s.kind, true, &Marks::default());

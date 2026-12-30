@@ -644,11 +644,30 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
             .await?;
             Ok(Value::Null)
         }
-        "chat_queued_images" => to_value(chat::chat_queued_images(
-            chat_state,
-            req_str(&args, "id")?,
-            req_str(&args, "uuid")?,
-        )?),
+        "chat_queued_images" => to_value(
+            chat::chat_queued_images(app.clone(), req_str(&args, "id")?, req_str(&args, "uuid")?)
+                .await?,
+        ),
+        "chat_unsent_send" => {
+            crate::unsent::chat_unsent_send(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_str(&args, "id")?,
+                req_str(&args, "uuid")?,
+            )
+            .await?;
+            Ok(Value::Null)
+        }
+        "chat_unsent_remove" => {
+            crate::unsent::chat_unsent_remove(
+                app.clone(),
+                opt_str(&args, "profileId"),
+                req_str(&args, "id")?,
+                req_str(&args, "uuid")?,
+            )
+            .await?;
+            Ok(Value::Null)
+        }
         "session_add_dir" => to_value(
             chat::session_add_dir(
                 app.clone(),
@@ -891,7 +910,7 @@ async fn ws_handler(State(app): State<App>, uri: Uri, ws: WebSocketUpgrade) -> R
     ws.on_upgrade(move |socket| bridge(socket, app, client_id, streams))
 }
 
-const BRIDGED_EVENTS: [&str; 12] = [
+const BRIDGED_EVENTS: [&str; 13] = [
     "session-started",
     "session-status",
     "pty-output",
@@ -899,6 +918,7 @@ const BRIDGED_EVENTS: [&str; 12] = [
     "store-update",
     "chat-event",
     "chat-exit",
+    "chat-unsent",
     "approval-request",
     "approval-closed",
     "machines-changed",

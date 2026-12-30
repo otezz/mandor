@@ -157,6 +157,8 @@ pub enum Signal {
 pub struct ChatModel {
     pub entries: Vec<Entry>,
     pub queued: Vec<Queued>,
+    /// What waited when claude ended, so it was never sent. Those can wait for weeks.
+    pub unsent: Vec<Queued>,
     pub asks: Vec<Ask>,
     pub info: Info,
     pub busy: bool,
@@ -194,6 +196,24 @@ fn result_text(content: &Value) -> String {
         }
         Value::Null => String::new(),
         other => serde_json::to_string_pretty(other).unwrap_or_default(),
+    }
+}
+
+fn typed(text: String) -> Kind {
+    let images = Vec::new();
+    Kind::User { text, images }
+}
+
+/// A message as Mandor tells of it, by the user or from another session.
+fn message(m: &Value) -> Kind {
+    let images = m["images"].as_array().into_iter().flatten();
+    let images: Vec<_> = images.map(|i| i.as_str().map(str::to_owned)).collect();
+    match classify(s(&m["text"])) {
+        UserText::Peer(from, body) if images.is_empty() => Kind::Peer { from, body },
+        _ => Kind::User {
+            text: s(&m["text"]).to_owned(),
+            images,
+        },
     }
 }
 
@@ -314,12 +334,25 @@ impl ChatModel {
         self.note(&now, text, error);
     }
 
-    fn user(&mut self, ev: &Value, text: String, images: Vec<Option<String>>) {
-        self.add_sent(ev, Kind::User { text, images });
+    /// Mandor's list of what was never sent, instead of the one so far.
+    pub fn set_unsent(&mut self, unsent: &Value) {
+        let one = |m: &Value| {
+            Some(Queued {
+                id: m["at"].as_u64()?,
+                uuid: Some(m["uuid"].as_str()?.to_owned()),
+                at: m["at"].as_u64(),
+                kind: message(m),
+            })
+        };
+        let all = unsent.as_array().into_iter().flatten();
+        self.unsent = all.filter_map(one).collect();
     }
 
     /// Something sent to claude: in the conversation at once, or waiting for the turn to end.
     fn add_sent(&mut self, ev: &Value, kind: Kind) {
+        if let Some(uuid) = ev["uuid"].as_str() {
+            self.unsent.retain(|q| q.uuid.as_deref() != Some(uuid));
+        }
         match ev["queued"].as_u64() {
             Some(id) => self.queued.push(Queued {
                 id,
@@ -331,7 +364,7 @@ impl ChatModel {
         }
     }
 
-    /// claude took these in, or never will: either way they are part of the conversation now.
+    /// claude took these in: they are part of the conversation now.
     fn deliver(&mut self, taken: impl Fn(&Queued) -> bool) {
         let (now, later) = std::mem::take(&mut self.queued)
             .into_iter()
@@ -344,7 +377,7 @@ impl ChatModel {
 
     fn user_text(&mut self, ev: &Value, text: &str) {
         match classify(text) {
-            UserText::Typed(text) => self.user(ev, text, Vec::new()),
+            UserText::Typed(text) => drop(self.push(ev, typed(text))),
             UserText::Peer(from, body) => drop(self.push(ev, Kind::Peer { from, body })),
             UserText::Output(text) => drop(self.push(ev, Kind::Output(text))),
             UserText::Note(text) => self.note(ev, &text, false),
@@ -357,14 +390,7 @@ impl ChatModel {
             "mandor_user" => {
                 self.busy = true;
                 self.suggestion.clear();
-                let images = ev["images"].as_array().into_iter().flatten();
-                let images: Vec<_> = images.map(|i| i.as_str().map(str::to_owned)).collect();
-                match classify(s(&ev["text"])) {
-                    UserText::Peer(from, body) if images.is_empty() => {
-                        self.add_sent(ev, Kind::Peer { from, body });
-                    }
-                    _ => self.user(ev, s(&ev["text"]).to_owned(), images),
-                }
+                self.add_sent(ev, message(ev));
             }
             "mandor_peer" => {
                 let (from, body) = (s(&ev["from"]).to_owned(), s(&ev["text"]).to_owned());
@@ -381,7 +407,7 @@ impl ChatModel {
             }
             "mandor_bash" => {
                 self.suggestion.clear();
-                self.user(ev, shell_words(s(&ev["command"])), Vec::new());
+                self.push(ev, typed(shell_words(s(&ev["command"]))));
             }
             "mandor_bash_output" => {
                 match printed(s(&ev["stdout"]), s(&ev["stderr"])) {
@@ -463,7 +489,9 @@ impl ChatModel {
             }
         }
         if images > 0 {
-            self.user(ev, typed.join("\n"), vec![None; images]);
+            let text = typed.join("\n");
+            let images = vec![None; images];
+            self.push(ev, Kind::User { text, images });
         }
     }
 
@@ -1011,8 +1039,18 @@ impl ChatModel {
         self.queued.iter().rev().find_map(|q| q.uuid.as_deref())
     }
 
-    /// The claude process behind it stopped.
-    pub fn ended(&mut self) {
+    /// What the user wrote in a message that was never sent.
+    pub fn unsent_text(&self, uuid: &str) -> Option<&str> {
+        let q = self.unsent.iter().find(|q| q.uuid.as_deref() == Some(uuid));
+        match &q?.kind {
+            Kind::User { text, .. } => Some(text),
+            _ => None,
+        }
+    }
+
+    /// The claude process behind it stopped, and `unsent` is what it left. An older Mandor
+    /// doesn't say: then all that waited is lost there, and only here to be taken back.
+    pub fn ended(&mut self, unsent: &Value) {
         self.busy = false;
         self.doing = None;
         self.finish_stream();
@@ -1020,7 +1058,15 @@ impl ChatModel {
         self.asks.clear();
         self.info.tasks.clear();
         self.suggestion.clear();
-        self.deliver(|_| true);
+        if unsent.is_array() {
+            self.set_unsent(unsent);
+            let left = |q: &Queued| self.unsent.iter().any(|u| u.uuid == q.uuid);
+            self.queued.retain(|q| !left(q));
+            // The rest was taken in, which claude had no time to tell.
+            self.deliver(|_| true);
+        } else {
+            self.unsent.append(&mut self.queued);
+        }
     }
 }
 

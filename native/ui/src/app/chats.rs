@@ -160,6 +160,10 @@ pub enum ChatMsg {
     Aside(u64, Result<String, String>),
     /// A queued message's pictures, before it is taken back.
     Editing(String, Vec<Attachment>),
+    /// What came of sending this unsent message.
+    Resent(String, Result<()>),
+    /// An unsent message that was taken back to edit.
+    TakenBack(Draft),
 }
 
 pub(super) fn with_profile(at: &SessionRef, mut args: Value) -> Value {
@@ -169,15 +173,15 @@ pub(super) fn with_profile(at: &SessionRef, mut args: Value) -> Value {
     args
 }
 
-/// The transcript, and the snapshot of a session that is running.
-async fn opened(api: &Api, at: &SessionRef) -> Result<(Value, Option<Value>)> {
+/// The transcript, the snapshot of a session that is running, and what was never sent.
+async fn opened(api: &Api, at: &SessionRef) -> Result<(Value, Option<Value>, Value)> {
     let machine = at.place.machine.as_ref();
     let id = json!({ "id": at.id });
     let args = with_profile(at, id.clone());
     match api.invoke_on(machine, "chat_open", args.clone()).await {
         Ok(mut both) => {
             let snapshot = Some(both["snapshot"].take()).filter(|s| !s.is_null());
-            return Ok((both["history"].take(), snapshot));
+            return Ok((both["history"].take(), snapshot, both["unsent"].take()));
         }
         // An older Mandor has only the two apart.
         Err(e) if e.to_string().contains("unknown command") => {}
@@ -185,16 +189,30 @@ async fn opened(api: &Api, at: &SessionRef) -> Result<(Value, Option<Value>)> {
     }
     let history = api.invoke_on(machine, "chat_history", args).await?;
     let snapshot = api.invoke_on(machine, "chat_snapshot", id).await.ok();
-    Ok((history, snapshot))
+    Ok((history, snapshot, Value::Null))
+}
+
+/// The full pictures of a message that waits, or was never sent.
+async fn pictures_of(api: &Api, at: &SessionRef, uuid: &str) -> Result<Vec<Attachment>> {
+    let args = json!({ "id": at.id, "uuid": uuid });
+    let machine = at.place.machine.as_ref();
+    let images = api.invoke_on(machine, "chat_queued_images", args).await?;
+    let image = |i: &Value| {
+        let media_type = i["media_type"].as_str()?;
+        Some(Attachment::new(media_type, i["data"].as_str()?))
+    };
+    let images = images.as_array().into_iter().flatten();
+    Ok(images.filter_map(image).collect())
 }
 
 async fn read(api: &Api, at: &SessionRef, cwd: &str, now_ms: u64) -> Result<Loaded> {
-    let (history, snapshot) = opened(api, at).await?;
+    let (history, snapshot, unsent) = opened(api, at).await?;
     let mut model = ChatModel::new(cwd, now_ms);
     model.load_history(history.as_array().map_or(&[], Vec::as_slice));
     if let Some(snapshot) = &snapshot {
         model.load_snapshot(snapshot);
     }
+    model.set_unsent(&unsent);
     Ok(Loaded {
         model,
         running: snapshot.is_some(),
@@ -416,7 +434,16 @@ impl App {
             return false;
         }
         c.running = false;
-        c.model.ended();
+        c.model.ended(&p["unsent"]);
+        self.on_screen(&at)
+    }
+
+    pub(super) fn chat_unsent(&mut self, machine: Option<&str>, p: &Value) -> bool {
+        let Some(at) = p["id"].as_str().and_then(|id| self.refs(machine, id)) else {
+            return false;
+        };
+        let c = self.chats.open.get_mut(&at).unwrap();
+        c.take_unsent(&p["unsent"]);
         self.on_screen(&at)
     }
 
@@ -526,7 +553,7 @@ impl App {
         let now = self.now_ms();
         let on_screen = self.on_screen(&at);
         let Some(c) = self.chats.open.get_mut(&at) else {
-            if let ChatMsg::NotSent(_, draft, _) = msg {
+            if let ChatMsg::NotSent(_, draft, _) | ChatMsg::TakenBack(draft) = msg {
                 self.draft_for(at).put_before(draft);
             }
             return false;
@@ -571,6 +598,18 @@ impl App {
                 c.model.now_ms = now;
                 c.model.say(&why, true);
                 self.draft_for(at).put_before(draft);
+            }
+            ChatMsg::Resent(uuid, sent) => {
+                c.resending.remove(&uuid);
+                if let Err(e) = sent {
+                    c.model.now_ms = now;
+                    c.model.say(&format!("{e:#}"), true);
+                }
+            }
+            ChatMsg::TakenBack(mut draft) => {
+                draft.decode(self.pictures.as_deref());
+                self.draft_for(at).put_before(draft);
+                self.keep_drafts();
             }
             ChatMsg::Aside(number, sent) => self.aside_sent(number, sent),
             ChatMsg::Editing(uuid, images) => {
@@ -860,18 +899,65 @@ impl App {
         };
         let uuid = uuid.to_owned();
         self.link.work(async move |link, api| {
-            let args = json!({ "id": at.id, "uuid": uuid });
-            let images = api
-                .invoke_on(at.place.machine.as_ref(), "chat_queued_images", args)
-                .await
-                .unwrap_or_default();
-            let image = |i: &Value| {
-                let media_type = i["media_type"].as_str()?;
-                Some(Attachment::new(media_type, i["data"].as_str()?))
-            };
-            let images = images.as_array().into_iter().flatten();
-            let images = images.filter_map(image).collect();
+            let images = pictures_of(api, &at, &uuid).await.unwrap_or_default();
             link.chat(&at, ChatMsg::Editing(uuid, images));
+        });
+    }
+
+    /// Sends a message after all that claude never got, starting the session if needed.
+    pub fn send_unsent(&mut self, uuid: &str) {
+        let Some(at) = self.current.clone() else {
+            return;
+        };
+        let new = |c: &mut Conversation| c.resending.insert(uuid.to_owned());
+        if !self.conversation_mut().is_some_and(new) {
+            return;
+        }
+        let uuid = uuid.to_owned();
+        self.link.work(async move |link, api| {
+            let args = with_profile(&at, json!({ "id": at.id, "uuid": uuid }));
+            let machine = at.place.machine.as_ref();
+            let sent = api.invoke_on(machine, "chat_unsent_send", args).await;
+            link.chat(&at, ChatMsg::Resent(uuid, sent.map(drop)));
+        });
+    }
+
+    pub fn remove_unsent(&self, uuid: &str) {
+        if let Some(at) = &self.current {
+            let args = with_profile(at, json!({ "uuid": uuid }));
+            self.link.on_chat(at, "chat_unsent_remove", args);
+        }
+    }
+
+    /// Takes a message that claude never got back into the box.
+    pub fn edit_unsent(&mut self, uuid: &str) {
+        let Some(at) = self.current.clone() else {
+            return;
+        };
+        let words = self.conversation().and_then(|c| c.model.unsent_text(uuid));
+        let Some(words) = words.map(str::to_owned) else {
+            return;
+        };
+        let uuid = uuid.to_owned();
+        self.link.work(async move |link, api| {
+            let machine = at.place.machine.as_ref();
+            // Not taken back without its pictures: they are nowhere else.
+            let back = async || -> Result<Draft> {
+                let images = pictures_of(api, &at, &uuid).await?;
+                let mut draft = Draft {
+                    images,
+                    ..Draft::default()
+                };
+                draft.text.replace_text(words);
+                let args = with_profile(&at, json!({ "id": at.id, "uuid": uuid }));
+                api.invoke_on(machine, "chat_unsent_remove", args).await?;
+                Ok(draft)
+            };
+            let told = match back().await {
+                Ok(draft) => ChatMsg::TakenBack(draft),
+                Err(e) => ChatMsg::Failed(format!("{e:#}")),
+            };
+            link.chat(&at, told);
         });
     }
 
@@ -1250,6 +1336,26 @@ mod tests {
     }
 
     #[test]
+    fn an_unsent_message_comes_back_into_the_box_with_its_picture() {
+        let mut app = crate::demo::unsent();
+        let at = app.current.clone().unwrap();
+        app.chats.draft.text.replace_text("written since");
+        let mut back = Draft {
+            images: vec![Attachment::new("image/png", "ZnVsbA==")],
+            ..Draft::default()
+        };
+        back.text.replace_text("never sent");
+        app.chat_msg(at.clone(), ChatMsg::TakenBack(back));
+        let draft = &app.chats.draft;
+        assert_eq!(draft.text.text, "never sent\n\nwritten since");
+        assert_eq!(&*draft.images[0].data, "ZnVsbA==");
+
+        app.conversation_mut().unwrap().resending = ["u1".into()].into();
+        app.chat_msg(at, ChatMsg::Resent("u1".into(), Err(anyhow::anyhow!("no"))));
+        assert!(app.conversation().unwrap().resending.is_empty());
+    }
+
+    #[test]
     fn a_session_opens_with_one_request_or_two_at_an_older_mandor() {
         const BOTH: &str =
             "200 OK\r\nContent-Length: 40\r\n\r\n{\"history\":[1],\"snapshot\":{\"busy\":true}}";
@@ -1279,8 +1385,8 @@ mod tests {
             let (base, asked) = crate::api::tests::answering(answers);
             let api = Api::new(base, "t".into(), false);
             let got = futures::executor::block_on(opened(&api, &crate::demo::here("a"))).ok();
-            assert_eq!(got.as_ref().map(|(_, s)| s.is_some()), running);
-            assert!(got.is_none_or(|(history, _)| history == json!([1])));
+            assert_eq!(got.as_ref().map(|(_, s, _)| s.is_some()), running);
+            assert!(got.is_none_or(|(history, ..)| history == json!([1])));
             let asked: Vec<_> = asked.iter().collect();
             assert_eq!(asked.len(), commands.len());
             for (request, command) in asked.iter().zip(commands) {

@@ -463,6 +463,8 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
         peer_card(ui, peer_head(ui, "api", "How it starts", open), body)
     };
     let waits = bubble_foot(ui, "Waits for this turn").child(link_button(ui, "Edit"));
+    let unsent = ["Send", "Edit", "Remove"].map(|label| link_button(ui, label));
+    let unsent = bubble_foot(ui, "Not sent, the session stopped").children(unsent);
     let talk = col()
         .gap(space::S5)
         .child(one(
@@ -482,6 +484,10 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 bubble(ui, "Look", vec![thumbnail(ui, None, &PICTURE)], true),
                 waits,
             ]),
+        ))
+        .child(one(
+            "Message that was never sent",
+            stack([bubble(ui, "And then?", vec![], true), unsent]),
         ))
         .child(one(
             "Reply",

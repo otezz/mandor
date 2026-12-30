@@ -19,7 +19,7 @@ use find::Marks;
 use rune::{El, Tx};
 
 use crate::app::{App, Menu, transcript_key};
-use crate::chat::Kind;
+use crate::chat::{Kind, Queued};
 use crate::components::{
     CodeActions, Seek, live_line, note, nothing, picture_viewer, prose, reading_page, tasks_button,
     transcript, transcript_row, usage,
@@ -132,7 +132,7 @@ fn body(app: &App, ui: &Ui, at: &SessionRef) -> El {
         _ => {}
     }
     // Entries, then what claude is doing, then what waits for it, then what is on its way.
-    let rows = c.model.entries.len() + 1 + c.model.queued.len() + c.sending.len();
+    let rows = c.model.entries.len() + 1 + waiting(c).count() + c.sending.len();
     let ui = *ui;
     let own = || at.clone();
     let (seen_at, key_at, row_at, end_at) = (own(), own(), own(), own());
@@ -161,8 +161,9 @@ fn row_key<'a>(app: &'a App, at: &SessionRef, i: usize) -> Cow<'a, str> {
     match i.checked_sub(entries.len()) {
         None => format!("entry-{}", entries[i].id).into(),
         Some(0) => "now".into(),
-        Some(n) => match c.model.queued.get(n - 1) {
-            Some(q) => format!("queued-{}", q.id).into(),
+        Some(n) => match waiting(c).nth(n - 1) {
+            Some((q, true)) => format!("unsent-{}", q.id).into(),
+            Some((q, false)) => format!("queued-{}", q.id).into(),
             None => format!("sending-{}", sending(c, n).map_or(0, |s| s.id)).into(),
         },
     }
@@ -183,16 +184,23 @@ fn row(app: &App, ui: &Ui, at: &SessionRef, i: usize) -> El {
             entry::view(app, ui, c, e, &Marks::of(app, at, e.id), ends_turn)
         }
         Some(0) => now(app, ui, c),
-        Some(n) => match c.model.queued.get(n - 1) {
-            Some(queued) => entry::queued(app, ui, c, queued),
+        Some(n) => match waiting(c).nth(n - 1) {
+            Some((q, true)) => entry::unsent(app, ui, c, q),
+            Some((q, false)) => entry::queued(app, ui, c, q),
             None => sending(c, n).map_or_else(nothing, |s| entry::sending(app, ui, c, s)),
         },
     }
 }
 
+/// The messages that claude doesn't have, and whether it is because they were never sent.
+fn waiting(c: &Conversation) -> impl Iterator<Item = (&Queued, bool)> {
+    let unsent = c.model.unsent.iter().map(|q| (q, true));
+    unsent.chain(c.model.queued.iter().map(|q| (q, false)))
+}
+
 /// The message on its way that is in the `n`th row after the entries.
 fn sending(c: &Conversation, n: usize) -> Option<&Sending> {
-    c.sending.get((n - 1).checked_sub(c.model.queued.len())?)
+    c.sending.get((n - 1).checked_sub(waiting(c).count())?)
 }
 
 /// What claude is doing, and for how long.

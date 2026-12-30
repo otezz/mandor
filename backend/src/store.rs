@@ -40,6 +40,12 @@ pub(crate) fn store_dir() -> Option<PathBuf> {
     data.map(|d| d.join("mandor").join("store"))
 }
 
+/// Whether an id can name a file of its own, and leads nowhere else.
+pub(crate) fn is_plain_name(id: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    !id.is_empty() && id.chars().all(plain)
+}
+
 /// "" (the default/main profile) can't be a filename, so it's normalized here.
 fn store_key(profile_id: &str) -> String {
     if profile_id.is_empty() {
@@ -375,7 +381,7 @@ pub fn save_remote_config(config: RemoteConfig) -> Result<(), String> {
 }
 
 /// For the user's eyes alone, as the token is in it.
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("json.tmp");
     let _ = std::fs::remove_file(&tmp);

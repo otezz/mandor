@@ -91,6 +91,24 @@ pub fn cut_off() -> App {
     app
 }
 
+/// The same, with messages that waited when Mandor restarted.
+pub fn unsent() -> App {
+    let mut app = cut_off();
+    let sessions = &mut app.sections[0].list.sessions;
+    let open = sessions.iter_mut().find(|s| s.id == "stream").unwrap();
+    (open.live, open.status) = (false, "not-running".into());
+    let c = app.conversation_mut().unwrap();
+    c.running = false;
+    let peer = "[Mandor: message from session \"api-server\" (id a1); reply with send_message]\nThe new schema is live.";
+    c.model.ended(&json!([
+        { "uuid": "u1", "at": NOW - 9, "images": [],
+          "text": "Also check what happens when the laptop wakes from sleep." },
+        { "uuid": "u2", "at": NOW - 8, "images": [null], "text": "It looked like this." },
+        { "uuid": "u3", "at": NOW - 7, "images": [], "text": peer },
+    ]));
+    app
+}
+
 /// How much of the usage limits is used is known, `week` percent of the weekly one.
 pub fn with_limits(mut app: App, week: f64) -> App {
     let window = |percent, minutes| {
