@@ -12,6 +12,7 @@ mod device;
 mod drafts;
 mod find;
 mod folders;
+mod front;
 mod mcp;
 mod menus;
 mod naming;
@@ -361,6 +362,8 @@ pub struct App {
     pub only: Option<Only>,
     /// That is gone, and the window goes with it.
     over: bool,
+    /// The current session and all of those that were in front at the last poll.
+    was_in_front: (Option<SessionRef>, Vec<SessionRef>),
     /// The sessions the bell has rung for and that weren't seen since.
     rung: HashSet<SessionRef>,
     /// The user has put the update off.
@@ -464,6 +467,7 @@ impl App {
             hidden: Cell::new(false),
             only: None,
             over: false,
+            was_in_front: Default::default(),
             rung: HashSet::new(),
             locations: HashMap::new(),
             over_link: None,
@@ -529,6 +533,7 @@ impl App {
         }
         self.open_pages(tx);
         self.follow_history(tx);
+        self.follow_front();
         self.show_device();
         if let Some(left) = self.watch_login(clock) {
             tx.wake_after(Duration::from_secs_f64(left));
@@ -976,6 +981,7 @@ impl App {
             query: &crate::typing::typed(&self.query),
             collapsed: &self.collapsed,
             current: self.current.as_ref(),
+            seen: self.seen(),
             now_ms: self.now_ms(),
             own_name: &self.own_name(),
         };
@@ -1005,8 +1011,6 @@ impl App {
         let from = self.current.replace(at);
         self.swap_draft(from);
         self.shown = Shown::Session;
-        self.see_current();
-        self.report_viewing();
     }
 
     /// Follows sessions that are shown the other way now.
@@ -1024,10 +1028,10 @@ impl App {
         }
     }
 
-    /// The session on screen has been seen, so its "finished" mark goes, everywhere.
+    /// The session in front has been seen, so its "finished" mark goes, everywhere.
     fn see_current(&mut self) {
         self.quiet_bell();
-        let Some(at) = self.current.clone().filter(|_| self.focused) else {
+        let Some(at) = self.seen().cloned().filter(|_| self.focused) else {
             return;
         };
         let unseen = find(&self.sections, &at).is_some_and(|(_, s)| s.status == "needs-attention");
@@ -1047,7 +1051,7 @@ impl App {
         let Some(api) = &self.link.api else { return };
         let shown_on = |machine: Option<&String>| -> Vec<&str> {
             let there = |at: &&SessionRef| at.place.machine.as_ref() == machine;
-            let panes = self.panes().iter().filter(there);
+            let panes = self.in_front().iter().filter(there);
             let panes = panes.filter(|_| !self.hidden.get());
             panes.map(|at| at.id.as_str()).collect()
         };

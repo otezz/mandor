@@ -226,12 +226,19 @@ impl App {
     /// Wayland says nothing about a window's place, but its size shows when it is drawn.
     pub fn saw_window(&self, (w, h): (f32, f32), maximized: bool) {
         self.hidden.set(false);
+        let was_narrow = self.is_narrow();
         self.drawn.set(Some(Frame {
             size: (w.round() as u32, h.round() as u32),
             scale: 1.0,
             maximized,
             ..Frame::default()
         }));
+        // What is in front is another now, which only the next poll follows.
+        if self.is_narrow() != was_narrow
+            && let Some(wake) = self.link.waker.get()
+        {
+            wake();
+        }
     }
 
     /// Where this window keeps what is its own.

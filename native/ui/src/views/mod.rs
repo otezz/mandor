@@ -146,7 +146,7 @@ fn goes_back(app: &App, screen: El) -> El {
 
 /// How many sessions want a look, where the sidebar doesn't say so.
 fn bell(app: &App, ui: &Ui) -> Option<El> {
-    let found = attention(&app.sections, app.current.as_ref());
+    let found = attention(&app.sections, app.seen());
     let listed = !found.is_empty() || app.menu == Some(Menu::Attention);
     (listed && !sidebar::sidebar_shown(app, ui)).then(|| {
         let asks = found.iter().any(|a| a.asks);

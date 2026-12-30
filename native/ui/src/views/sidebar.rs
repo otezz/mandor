@@ -259,7 +259,7 @@ pub fn row_key(at: &SessionRef) -> String {
 }
 
 fn footer(app: &App, ui: &Ui) -> El {
-    let found = attention(&app.sections, app.current.as_ref());
+    let found = attention(&app.sections, app.seen());
     let words = needs_you(&found);
     let status = match () {
         _ if app.trouble.is_some() => footer_text(ui, "Not connected"),
@@ -291,7 +291,7 @@ pub fn opens_attention(button: El) -> El {
 
 pub fn attention_menu(app: &App, ui: &Ui) -> Option<El> {
     app.menu.filter(|m| *m == Menu::Attention)?;
-    let found = attention(&app.sections, app.current.as_ref());
+    let found = attention(&app.sections, app.seen());
     let mut items: Vec<El> = found.into_iter().map(|a| attention_item(ui, a)).collect();
     if items.is_empty() {
         items.push(menu_off(ui, "Nothing needs you any more"));

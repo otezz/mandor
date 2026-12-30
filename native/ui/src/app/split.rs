@@ -57,7 +57,6 @@ impl App {
     pub fn remove_pane(&mut self, at: &SessionRef, tx: &mut Tx) {
         self.split.retain(|p| p != at);
         self.settle_split();
-        self.report_viewing();
         self.focus_main(tx);
     }
 

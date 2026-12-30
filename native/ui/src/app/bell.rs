@@ -77,7 +77,7 @@ impl App {
             return;
         }
         let muted = self.session(&at).is_none_or(|(_, s)| s.muted);
-        let looking = self.focused && self.on_screen(&at);
+        let looking = self.focused && self.in_front().contains(&at);
         if muted || looking || !self.prefs.on("bellSound") || !self.rung.insert(at) {
             return;
         }
@@ -87,7 +87,7 @@ impl App {
     /// What is on screen and has been seen may ring again.
     pub(super) fn quiet_bell(&mut self) {
         if self.focused && !self.rung.is_empty() {
-            let shown = self.panes().to_vec();
+            let shown = self.in_front().to_vec();
             self.rung.retain(|at| !shown.contains(at));
         }
     }

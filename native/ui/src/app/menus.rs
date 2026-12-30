@@ -353,7 +353,6 @@ impl App {
         let from = self.current.take();
         self.swap_draft(from);
         self.shown = Shown::List;
-        self.report_viewing();
     }
 
     /// The one after the current one in the sidebar, or else the one before it. One that wants

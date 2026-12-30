@@ -428,6 +428,8 @@ pub struct ListView<'a> {
     /// Groups collapsed here only: the ungrouped, and other places' groups.
     pub collapsed: &'a HashSet<String>,
     pub current: Option<&'a SessionRef>,
+    /// In front of the user, so nothing in it is unseen.
+    pub seen: Option<&'a SessionRef>,
     pub now_ms: u64,
     /// Heads the default list when there are others.
     pub own_name: &'a str,
@@ -524,8 +526,8 @@ pub struct Attention {
     pub place: String,
 }
 
-/// Those that wait for an answer first. The one on screen is being seen.
-pub fn attention(sections: &[Section], current: Option<&SessionRef>) -> Vec<Attention> {
+/// Those that wait for an answer first. The one in front is being seen.
+pub fn attention(sections: &[Section], seen: Option<&SessionRef>) -> Vec<Attention> {
     let one = |section: &Section, s: &Session| {
         let at = SessionRef {
             place: section.place.clone(),
@@ -533,7 +535,7 @@ pub fn attention(sections: &[Section], current: Option<&SessionRef>) -> Vec<Atte
         };
         let asks = match row_state(s) {
             RowState::Asks => true,
-            RowState::Unseen if current != Some(&at) => false,
+            RowState::Unseen if seen != Some(&at) => false,
             _ => return None,
         };
         let heading = section.heading.as_ref().map(|h| h.name.as_str());
@@ -635,9 +637,8 @@ impl Rows<'_> {
             id: s.id.clone(),
         };
         let current = self.view.current == Some(&at);
-        // The session on screen is being seen.
         let state = match row_state(s) {
-            RowState::Unseen if current => RowState::Idle,
+            RowState::Unseen if self.view.seen == Some(&at) => RowState::Idle,
             state => state,
         };
         SessionRow {
@@ -816,6 +817,7 @@ mod tests {
             query,
             collapsed: &collapsed,
             current: None,
+            seen: None,
             now_ms: NOW,
             own_name: "Here",
         };
@@ -995,6 +997,7 @@ mod tests {
             query: "",
             collapsed: &none,
             current: None,
+            seen: None,
             now_ms: NOW,
             own_name: "Here",
         };
@@ -1058,7 +1061,7 @@ mod tests {
     }
 
     #[test]
-    fn the_session_on_screen_is_not_unseen() {
+    fn the_session_in_front_is_not_unseen() {
         let mut s = sections();
         s[0].list.sessions[0].status = "needs-attention".into();
         let at = SessionRef {
@@ -1066,12 +1069,13 @@ mod tests {
             id: "a".into(),
         };
         let none = HashSet::new();
-        for (current, want) in [(None, RowState::Unseen), (Some(&at), RowState::Idle)] {
+        for (seen, want) in [(None, RowState::Unseen), (Some(&at), RowState::Idle)] {
             let view = ListView {
                 filter: Filter::Active,
                 query: "session a",
                 collapsed: &none,
-                current,
+                current: Some(&at),
+                seen,
                 now_ms: NOW,
                 own_name: "Here",
             };
@@ -1215,6 +1219,7 @@ mod tests {
                 query: "",
                 collapsed: &HashSet::new(),
                 current: None,
+                seen: None,
                 now_ms: 0,
                 own_name: "",
             };
