@@ -549,3 +549,18 @@ fn a_session_stopped_at_the_limit_says_what_comes_next() {
     rt.frame(0.02);
     assert!(!has(&rt, "continue-now"), "it went on");
 }
+
+#[test]
+fn a_session_cut_off_by_a_restart_can_go_on() {
+    let mut rt = window(demo::cut_off());
+    let has = |rt: &Runtime<App>, key: &str| rt.find(key).is_some();
+    assert!(has(&rt, "continue-now") && has(&rt, "continue-never"));
+
+    let own = &mut rt.state.sections[0].list.sessions;
+    let s = own.iter_mut().find(|s| s.id == "stream").unwrap();
+    s.cut_off.as_mut().unwrap().continues = true;
+    rt.invalidate();
+    rt.frame(0.02);
+    rt.frame(0.02);
+    assert!(has(&rt, "continue-never") && !has(&rt, "continue-now"));
+}

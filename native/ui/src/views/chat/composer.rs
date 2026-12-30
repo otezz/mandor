@@ -8,7 +8,7 @@ use crate::chat::{Ask, AskKind, Question};
 use crate::components::icons::{CLIP, PICTURE};
 use crate::components::*;
 use crate::conversation::{Conversation, Draft, Reply};
-use crate::sessions::{LimitStop, SessionRef};
+use crate::sessions::{CutOff, LimitStop, SessionRef};
 use crate::style::Ui;
 use crate::views::chat::servers::{limit_facts, servers_fact};
 use crate::views::chat::shown_plan;
@@ -42,10 +42,15 @@ pub fn view(app: &App, ui: &Ui, at: &SessionRef, current: bool) -> El {
             .child(asked(app, ui, c, ask, current))
             .child(divider(ui));
     }
-    let limit = app.session(at).and_then(|(_, s)| s.limit_stop);
-    if let Some(limit) = limit.filter(|_| ask.is_none() && !c.model.busy) {
-        let stopped = stopped(ui, at, limit, app.now_ms());
-        inside = inside.child(stopped).child(divider(ui));
+    let session = app.session(at).map(|(_, s)| s);
+    if let Some(s) = session.filter(|_| ask.is_none() && !c.model.busy) {
+        let stopped = match (s.cut_off, s.limit_stop) {
+            (Some(cut_off), _) => Some(was_cut_off(ui, at, cut_off)),
+            (None, limit) => limit.map(|limit| at_limit(ui, at, limit, app.now_ms())),
+        };
+        if let Some(stopped) = stopped {
+            inside = inside.child(stopped).child(divider(ui));
+        }
     }
     inside = inside.children(attached(ui, draft));
     let hint = match ask.map(|a| &a.kind) {
@@ -291,14 +296,34 @@ fn asked(app: &App, ui: &Ui, c: &Conversation, ask: &Ask, current: bool) -> El {
     }
 }
 
-/// Says that a usage limit stopped the session, and what comes next.
-fn stopped(ui: &Ui, at: &SessionRef, limit: LimitStop, now_ms: u64) -> El {
-    let choose = |label: &str, main: bool, when: &'static str| {
-        let to = at.clone();
-        button(ui, label, main)
-            .key(format!("continue-{when}"))
-            .on_press(move |a: &mut App| a.continue_stopped(&to, when))
+fn continue_button(ui: &Ui, at: &SessionRef, label: &str, main: bool, when: &'static str) -> El {
+    let to = at.clone();
+    button(ui, label, main)
+        .key(format!("continue-{when}"))
+        .on_press(move |a: &mut App| a.continue_stopped(&to, when))
+}
+
+/// Says that a restart cut the session off, and what comes next.
+fn was_cut_off(ui: &Ui, at: &SessionRef, cut_off: CutOff) -> El {
+    let choose = |label, main, when| continue_button(ui, at, label, main, when);
+    let (about, actions) = match cut_off.continues {
+        true => (
+            "Claude continues by itself in a moment.",
+            ask_actions().child(choose("Don't continue", false, "never")),
+        ),
+        false => (
+            "Mandor restarted before Claude was done.",
+            ask_actions()
+                .child(choose("Continue", true, "now"))
+                .child(choose("Dismiss", false, "never")),
+        ),
     };
+    ask_panel(ui, "Cut off by a restart", "", about).child(actions)
+}
+
+/// Says that a usage limit stopped the session, and what comes next.
+fn at_limit(ui: &Ui, at: &SessionRef, limit: LimitStop, now_ms: u64) -> El {
+    let choose = |label, main, when| continue_button(ui, at, label, main, when);
     let time = clock_text(limit.resets_at, now_ms);
     let over = limit.is_over(now_ms);
     let about = match (limit.continues, over) {

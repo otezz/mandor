@@ -133,6 +133,8 @@ struct Shared {
     cwd: Option<String>,
     // A turn ended or claude asked for permission, and nobody has looked yet.
     attention: bool,
+    // Agents of claude's that go on after its turn, which then hears of them.
+    agents: usize,
     // Mid-turn but blocked on a permission answer.
     waiting: bool,
     background_tasks: usize,
@@ -674,6 +676,11 @@ fn needs_you(ev: &Value) -> bool {
     }
 }
 
+fn went_well(result: &Value) -> bool {
+    result.get("is_error").and_then(Value::as_bool) != Some(true)
+        && result.get("subtype").and_then(Value::as_str) == Some("success")
+}
+
 /// What a notification says when a turn ends with `result`; None when the user
 /// stopped it or a permission prompt is still open (they were told about that).
 fn turn_done(sh: &mut Shared, result: &Value) -> Option<String> {
@@ -682,10 +689,8 @@ fn turn_done(sh: &mut Shared, result: &Value) -> Option<String> {
     {
         return None;
     }
-    let failed = result.get("is_error").and_then(Value::as_bool) == Some(true)
-        || result.get("subtype").and_then(Value::as_str) != Some("success");
     // claude says in the reply which limit it was and when it resets.
-    if failed && !crate::limits::ended_by_limit(result) {
+    if !went_well(result) && !crate::limits::ended_by_limit(result) {
         return Some("Stopped with an error".into());
     }
     let reply = result
@@ -1108,7 +1113,10 @@ fn observe(sh: &mut Shared, ev: &Value) -> bool {
                 // Watchers and the like aren't activity.
                 let shown = |t: &&Value| t.get("ambient") != Some(&Value::Bool(true));
                 let tasks = ev.get("tasks").and_then(Value::as_array);
+                let agent =
+                    |t: &&Value| t["task_type"].as_str().is_some_and(|k| k.contains("agent"));
                 sh.background_tasks = tasks.map_or(0, |t| t.iter().filter(shown).count());
+                sh.agents = tasks.map_or(0, |t| t.iter().filter(shown).filter(agent).count());
             }
             // Live-only: nothing renders them from a snapshot.
             Some("thinking_tokens" | "commands_changed") => return false,
@@ -1279,6 +1287,8 @@ pub fn open_chat(
             let mut mode = None;
             let mut retries = Vec::new();
             let mut refresh_mcp = false;
+            let mut works = false;
+            let mut stopped = false;
             let mut events = Vec::with_capacity(pending.len());
             if let Ok(mut sh) = batch_shared.lock() {
                 sh.last_active = Some(Instant::now());
@@ -1306,11 +1316,20 @@ pub fn open_chat(
                     }
                 }
                 settle_batch(&mut sh, needs_you);
+                works = sh.busy || sh.agents > 0;
                 if let Some(result) = &result {
+                    stopped = sh.interrupted;
                     done = turn_done(&mut sh, result).filter(|_| question.is_none());
                     let resets_at = sh.limit_resets_at;
                     limit = resets_at.filter(|_| crate::limits::ended_by_limit(result));
                 }
+            }
+            if works {
+                crate::cut_off::works(&batch_app, batch_profile.as_deref(), &batch_id);
+            } else if stopped || limit.is_some() || result.as_ref().is_none_or(went_well) {
+                crate::cut_off::ended(&batch_app, &batch_id);
+            } else {
+                crate::cut_off::broke_off(&batch_app, &batch_id);
             }
             if result.is_some() {
                 crate::limits::after_turn(&batch_app, batch_profile.as_deref(), &batch_id, limit);
@@ -1354,6 +1373,7 @@ pub fn open_chat(
         if let Ok(mut exited) = batch_exited.lock() {
             exited.insert(batch_id.clone());
         }
+        crate::cut_off::broke_off(&batch_app, &batch_id);
         batch_app.emit("chat-exit", ChatExit { id: batch_id });
     });
 
@@ -1487,6 +1507,7 @@ pub async fn chat_send(
         let state = app.state::<ChatState>();
         let profile = with_session(state, &id, |s| Ok(s.profile_id.clone()))?;
         crate::limits::forget(&app, profile.as_deref(), &id);
+        crate::cut_off::forget(&app, profile.as_deref(), &id);
         chat_send_now(state, &app, id, text, images.unwrap_or_default())
     })
     .await
@@ -1502,11 +1523,12 @@ pub fn chat_send_now(
 ) -> Result<(), String> {
     let thumbs: Vec<_> = images.iter().map(|i| i.thumb.clone()).collect();
     let mut ev = json!({"type": "mandor_user", "text": text, "images": thumbs});
-    let (stdin, shared, content, bash) = with_session(state, &id, |s| {
+    let (stdin, shared, content, bash, profile) = with_session(state, &id, |s| {
         let context: Vec<String> = s.pending_bash.iter().flat_map(bash_context).collect();
         let content = user_content(&context, &text, &images)?;
         let bash = std::mem::take(&mut s.pending_bash);
-        Ok((s.stdin.clone(), s.shared.clone(), content, bash))
+        let profile = s.profile_id.clone();
+        Ok((s.stdin.clone(), s.shared.clone(), content, bash, profile))
     })?;
     // Held from logging to writing, so concurrent sends reach claude in the
     // order they are logged.
@@ -1538,6 +1560,7 @@ pub fn chat_send_now(
         push_log(&mut sh, &mut ev);
         settle_batch(&mut sh, false);
     }
+    crate::cut_off::works(app, profile.as_deref(), &id);
     let written = write_line(&mut stdin, &line);
     drop(stdin);
     settle_pending(state, &id, bash, written.is_ok());

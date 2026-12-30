@@ -231,6 +231,10 @@ fn session(app: &App, ui: &Ui, at: &SessionRef) -> Option<Vec<El>> {
     items.push(toggle("Mute notifications", "muted", s.muted));
     items.push(toggle("Pin session", "noSuspend", s.no_suspend));
     items.push(toggle("Skip permissions", "wantYolo", s.want_yolo));
+    items.extend(
+        s.continue_after_restart
+            .map(|on| toggle("Continue after a restart", "continueAfterRestart", on)),
+    );
     items.push(menu_divider(ui));
     items.extend(remote);
     if s.live {

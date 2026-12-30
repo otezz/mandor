@@ -72,10 +72,10 @@ pub fn state_mark(ui: &Ui, state: RowState, age: &str) -> El {
     }
 }
 
-/// In place of its state, for a session that a usage limit stopped.
-pub fn limit_mark(ui: &Ui, words: &str) -> El {
+/// In place of its state, for a session that something stopped before it was done.
+pub fn stopped_mark(ui: &Ui, words: &str, why: &str) -> El {
     let line = text(words).font(ui.small()).color(ui.c.quiet);
-    line.help("It reached the usage limit")
+    line.help(why)
 }
 
 /// Over every page of a phone: how much of the usage limits is used. Those with `true` stand

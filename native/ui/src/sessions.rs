@@ -46,6 +46,35 @@ pub struct Session {
     pub incognito: bool,
     pub pr: Option<PullRequest>,
     pub limit_stop: Option<LimitStop>,
+    pub cut_off: Option<CutOff>,
+    /// Only told of a session in the chat view.
+    pub continue_after_restart: Option<bool>,
+}
+
+impl Session {
+    /// For its row: what stopped it before it was done, and why.
+    fn stopped(&self, now_ms: u64) -> Option<(String, &'static str)> {
+        let cut_off = self.cut_off.map(|cut_off| {
+            let words = if cut_off.continues {
+                "continues soon"
+            } else {
+                "cut off"
+            };
+            (words.to_owned(), "A restart cut it off")
+        });
+        cut_off.or_else(|| {
+            let limit = self.limit_stop?;
+            Some((limit.words(now_ms), "It reached the usage limit"))
+        })
+    }
+}
+
+/// The end of Mandor, as at a restart, cut off what a session did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct CutOff {
+    /// It goes on by itself in a moment.
+    pub continues: bool,
 }
 
 /// A usage limit of claude's stopped a session.
@@ -331,7 +360,8 @@ pub struct SessionRow {
     pub state: RowState,
     pub age: String,
     /// What there is to say about the limit that stopped it.
-    pub limit: Option<String>,
+    /// Where it stopped before it was done: what comes next, and why it did.
+    pub stopped: Option<(String, &'static str)>,
     pub tile: Tile,
     /// Mandor doesn't suspend it for idling.
     pub pinned: bool,
@@ -614,10 +644,9 @@ impl Rows<'_> {
             title: s.title().to_owned(),
             state,
             age: age_text(s.last_active_at, self.view.now_ms),
-            limit: s
-                .limit_stop
-                .filter(|_| !matches!(state, RowState::Asks | RowState::Working))
-                .map(|limit| limit.words(self.view.now_ms)),
+            stopped: s
+                .stopped(self.view.now_ms)
+                .filter(|_| !matches!(state, RowState::Asks | RowState::Working)),
             tile,
             pinned: s.no_suspend,
             tasks: if s.live { s.background_tasks } else { 0 },
@@ -1191,7 +1220,7 @@ mod tests {
             };
             let all = items(&[section], &view);
             all.into_iter().find_map(|i| match i {
-                Item::Session(s) => Some(s.limit.is_some()),
+                Item::Session(s) => Some(s.stopped.is_some()),
                 _ => None,
             })
         };

@@ -8,7 +8,7 @@ use crate::chat::ChatModel;
 use crate::conversation::{Conversation, Location};
 use crate::limits::{Limits, Window};
 use crate::sessions::{
-    Group, Heading, LimitStop, Machine, Place, PullRequest, Section, Session, SessionList,
+    CutOff, Group, Heading, LimitStop, Machine, Place, PullRequest, Section, Session, SessionList,
     SessionRef,
 };
 use crate::settings::{self, Profile, Program, Programs, Remote};
@@ -77,6 +77,16 @@ pub fn limited() -> App {
             resets_at: NOW + 47 * MINUTE,
             continues,
         });
+    }
+    app
+}
+
+/// The open session and another one cut off by a restart; only the second goes on by itself.
+pub fn cut_off() -> App {
+    let mut app = app();
+    for s in &mut app.sections[0].list.sessions {
+        let continues = s.id == "keys";
+        s.cut_off = (continues || s.id == "stream").then_some(CutOff { continues });
     }
     app
 }

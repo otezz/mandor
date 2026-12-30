@@ -282,22 +282,43 @@ impl Default for RemoteConfig {
     }
 }
 
-fn limits_file() -> Option<PathBuf> {
-    store_dir().map(|d| d.join("limits.json"))
+/// Has clients look again at what isn't in the store but in the lists that they get.
+pub fn tell_again(app: &App, profile_id: &str) {
+    let value = read(app.state(), profile_id);
+    let profile_id = profile_id.to_string();
+    app.emit("store-update", StoreUpdate { profile_id, value });
 }
 
-/// What was last known of claude's usage limits, by profile.
-pub fn saved_limits<T: serde::de::DeserializeOwned + Default>() -> T {
-    let read = limits_file().and_then(|file| std::fs::read(file).ok());
+/// The file `name` beside the lists, or nothing where it isn't there or can't be read.
+fn saved_beside<T: serde::de::DeserializeOwned + Default>(name: &str) -> T {
+    let read = store_dir().and_then(|d| std::fs::read(d.join(name)).ok());
     let read = read.and_then(|bytes| serde_json::from_slice(&bytes).ok());
     read.unwrap_or_default()
 }
 
-pub fn save_limits(limits: &impl Serialize) {
-    let saved = limits_file().map(|file| save_to_disk_at(&file, &serde_json::json!(limits)));
+fn save_beside(name: &str, value: &impl Serialize) {
+    let saved = store_dir().map(|d| save_to_disk_at(&d.join(name), &serde_json::json!(value)));
     if let Some(Err(e)) = saved {
-        eprintln!("[mandor] can't save the limits: {e}");
+        eprintln!("[mandor] can't save {name}: {e}");
     }
+}
+
+/// What was last known of claude's usage limits, by profile.
+pub fn saved_limits<T: serde::de::DeserializeOwned + Default>() -> T {
+    saved_beside("limits.json")
+}
+
+pub fn save_limits(limits: &impl Serialize) {
+    save_beside("limits.json", limits);
+}
+
+/// The chat sessions that work, by id.
+pub fn saved_work<T: serde::de::DeserializeOwned + Default>() -> T {
+    saved_beside("work.json")
+}
+
+pub fn save_work(work: &impl Serialize) {
+    save_beside("work.json", work);
 }
 
 fn remote_config_file() -> Option<PathBuf> {

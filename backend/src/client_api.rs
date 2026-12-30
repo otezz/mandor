@@ -76,6 +76,13 @@ fn list(app: &App, profile: Option<&str>) -> Value {
                 Some(limit) => obj.insert("limitStop".into(), limit),
                 None => obj.remove("limitStop"),
             };
+            let record = e.record.as_ref();
+            if let Some(cut_off) = record.and_then(|r| crate::cut_off::shown(app, r)) {
+                obj.insert("cutOff".into(), cut_off);
+            }
+            if let Some(on) = record.and_then(|r| crate::cut_off::goes_on(r, &snap.settings)) {
+                obj.insert(crate::cut_off::CHOICE.into(), json!(on));
+            }
             obj.insert("id".into(), json!(e.id));
             obj.insert("name".into(), json!(e.name));
             if let Some(kind) = kind {

@@ -499,7 +499,7 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
             Ok(Value::Null)
         }
         "session_continue" => {
-            crate::limits::session_continue(
+            crate::cut_off::session_continue(
                 app.clone(),
                 opt_str(&args, "profileId"),
                 req_str(&args, "id")?,

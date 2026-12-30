@@ -59,7 +59,11 @@ pub fn run(config: RemoteConfig, ready: impl FnOnce()) -> Result<(), String> {
         crate::client_api::spawn_idle_sweep(app.clone());
         crate::runtime::spawn_status_ticker(app.clone());
         crate::pull_requests::check_all(app.clone());
-        crate::task::spawn(crate::client_api::resume_on_start(app.clone()));
+        let own = app.clone();
+        crate::task::spawn(async move {
+            crate::cut_off::go_on_after_start(&own).await;
+            crate::client_api::resume_on_start(own).await;
+        });
         tokio::select! {
             ended = crate::webserver::serve(app.clone(), listener, config) => ended,
             () = told_to_end() => Ok(()),

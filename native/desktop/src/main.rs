@@ -185,6 +185,7 @@ const SCENES: &[Scene] = &[
         a.menu = Some(Menu::Limits);
     }),
     ("limited", |a| replace(a, demo::limited())),
+    ("cut-off", |a| replace(a, demo::cut_off())),
     ("unfolded", |a| {
         replace(a, demo::app());
         a.toggle_row("work-6");

@@ -160,7 +160,7 @@ fn update_session(view: &mut StoreView, id: &str, patch: Map<String, Value>) -> 
         match key.as_str() {
             "name" => next.name = Some(name_of(&v)?),
             "groupId" => next.group_id = v.as_str().map(str::to_string),
-            "noSuspend" | "muted" | "wantYolo" => {
+            "noSuspend" | "muted" | "wantYolo" | crate::cut_off::CHOICE => {
                 next.extra.insert(key.clone(), bool_of(&key, &v)?);
             }
             _ => return Err(format!("can't change {key}")),

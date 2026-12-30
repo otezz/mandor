@@ -129,6 +129,8 @@ pub(crate) struct Settings {
     pub push_while_focused: bool,
     /// Sessions that a usage limit stopped go on by themselves once it has reset.
     pub continue_after_limit: bool,
+    /// Sessions that a restart cut off go on by themselves.
+    pub continue_after_restart: bool,
     /// Auto-suspend a session idle this long; None when the setting is off.
     pub suspend_idle: Option<Duration>,
 }
@@ -146,6 +148,7 @@ impl Settings {
             notify_turn_done: get("notifyTurnDone", false),
             push_while_focused: get("pushWhileFocused", false),
             continue_after_limit: get("continueAfterLimit", false),
+            continue_after_restart: get("continueAfterRestart", false),
             suspend_idle: suspend_idle(s),
         }
     }
@@ -714,6 +717,7 @@ pub(crate) async fn start_saved(
 
 fn stop(app: &App, id: &str) {
     if app.state::<ChatState>().is_running(id) {
+        crate::cut_off::stopped(app, id);
         let _ = crate::chat::close_chat(app.state(), id.to_string());
     } else {
         let _ = crate::pty::close_pty(app.state(), id.to_string());
@@ -1262,6 +1266,7 @@ mod tests {
                 notify_turn_done: false,
                 push_while_focused: false,
                 continue_after_limit: false,
+                continue_after_restart: false,
                 suspend_idle: None,
             }
         );

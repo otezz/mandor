@@ -404,6 +404,13 @@ fn sessions(app: &App, ui: &Ui) -> Vec<El> {
         flag(
             app,
             ui,
+            "continueAfterRestart",
+            "Continue after a restart",
+            "Sessions that a restart or a crash cut off go on by themselves, at most three times in a row. In the chat view only.",
+        ),
+        flag(
+            app,
+            ui,
             "suspendIdle",
             "Suspend idle sessions",
             "Stops their claude to free memory. They stay in the list and continue when opened.",
@@ -1033,6 +1040,21 @@ fn stops(app: &App) -> String {
     }
 }
 
+/// What comes of those in the middle of work; nothing where none goes on by itself.
+fn goes_on(app: &App) -> Option<&'static str> {
+    let own = app.sections.iter().filter(|s| s.place.machine.is_none());
+    let live = own.flat_map(|s| &s.list.sessions).filter(|s| s.live);
+    let cut_off = live.filter(|s| s.status == "working" || s.waiting);
+    let on: Vec<bool> = cut_off
+        .map(|s| s.continue_after_restart == Some(true))
+        .collect();
+    match (on.contains(&true), on.contains(&false)) {
+        (false, _) => None,
+        (true, false) => Some("What is cut off continues by itself."),
+        (true, true) => Some("Some of what is cut off continues by itself."),
+    }
+}
+
 /// The sessions that a restart would cost something, the way Mandor sees it.
 fn busy(app: &App) -> Vec<&str> {
     let own = app.sections.iter().filter(|s| s.place.machine.is_none());
@@ -1057,6 +1079,7 @@ fn restart_dialog(app: &App, ui: &Ui) -> El {
         ui,
         &format!("{} {again} connects again by itself.", stops(app)),
     )];
+    words.extend(goes_on(app).map(|on| dialog_text(ui, on)));
     if waits || (app.can_wait_to_restart() && !busy.is_empty()) {
         let what = match (waits, busy.is_empty()) {
             (true, true) => "It restarts in a few seconds.".to_owned(),

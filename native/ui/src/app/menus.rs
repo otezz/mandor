@@ -181,7 +181,8 @@ impl App {
         self.act_simply(&at.place, command, json!({ "id": at.id }));
     }
 
-    /// Whether a session that a usage limit stopped goes on: "now", at the "reset" or "never".
+    /// Whether a session goes on that a usage limit or a restart stopped: "now", at the "reset"
+    /// of the limit or "never".
     pub fn continue_stopped(&mut self, at: &SessionRef, when: &'static str) {
         let args = json!({ "id": at.id, "when": when });
         self.act_simply(&at.place, "session_continue", args);

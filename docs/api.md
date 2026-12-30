@@ -99,6 +99,8 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
 - `kind` is what runs now when live, else what the record says.
 - `pr`: `{ prNumber, prUrl }`, the last pull request claude opened in the session; not there without one. Mandor looks for it at start and whenever a turn ends.
 - `limitStop`: `{ resetsAt, continues }`, only there while a usage limit of claude's has stopped a chat session. `resetsAt` is epoch ms, and may have passed. `continues`: Mandor has it go on by itself about a minute after that.
+- `cutOff`: `{ continues }`, only there for a chat session that the end of Mandor (a restart, a crash, a power cut) stopped in the middle of work. `continues`: Mandor has it go on by itself in a moment.
+- `continueAfterRestart`: only for a saved chat session: whether it goes on by itself after such an end. Its own choice, made with `session_update`, or else the setting `continueAfterRestart` (off by default).
 - `incognito`: only there, and `true`, for a session that is saved nowhere.
 - Records may carry fields not listed here; ignore what you don't know.
 
@@ -131,7 +133,9 @@ Each change reaches every client through `store-update` and the exit or start ev
 
 ### `session_continue`
 
-`{ profileId?, id, when }`, for a session with a `limitStop`: `"now"` has it go on at once (starting it if needed), `"reset"` once the limit has reset, `"never"` not by itself. The last two go over the setting `continueAfterLimit` (off by default), which has all sessions of a profile go on by themselves. Those start a minute apart. One that reaches the limit again goes on at most three times in a row, then Mandor sends a notification. Writing to the session (`chat_send`) calls it off.
+`{ profileId?, id, when }`, for a session with a `limitStop` or a `cutOff`: `"now"` has it go on at once (starting it if needed), `"reset"` once the limit has reset, `"never"` not by itself. The last two go over the setting `continueAfterLimit` (off by default), which has all sessions of a profile go on by themselves. Those start a minute apart. One that reaches the limit again goes on at most three times in a row, then Mandor sends a notification. Writing to the session (`chat_send`) calls it off.
+
+For a `cutOff` there are only `"now"` and `"never"`; the latter also takes the `cutOff` away. Sessions that go on by themselves do so when Mandor starts, a few seconds apart, and at most three times in a row without getting to an end.
 
 ### `open_session_folder`
 
@@ -190,7 +194,7 @@ Events are claude's stream-json messages (`system`, `assistant`, `user`, `result
 
 Each is one small change, saved at once and sent to every client as `store-update`. A bad argument fails the whole call and changes nothing. All take `profileId?`.
 
-- `session_update { id, patch }`: `patch` holds any of `name` (non-empty), `groupId` (a group id, or `null` for ungrouped), `muted`, `noSuspend`, `wantYolo` (true or false). `wantYolo` applies from the next start; `session_restart` applies it now.
+- `session_update { id, patch }`: `patch` holds any of `name` (non-empty), `groupId` (a group id, or `null` for ungrouped), `muted`, `noSuspend`, `wantYolo`, `continueAfterRestart` (true or false). `wantYolo` applies from the next start; `session_restart` applies it now.
 - `session_move { id, groupId?, beforeId? }`: into that group (none = ungrouped), just before session `beforeId` (which must be in that group), or else last in it.
 - `group_create { name?, dir? }`: returns the new group. A taken name gets a number (`Web 2`). `dir`: sessions started in this folder join the group.
 - `group_update { id, patch }`: any of `name`, `dir` (a folder or `null`), `model` (a model, `""` for claude's own default, `null` for the default model setting), `namePrefix`, `worktree`, `collapsed`.

@@ -94,6 +94,8 @@ Text needs a contrast of at least 4.5 to 1 against what it sits on.
   buttons, and "1 of 2" when more are waiting. You can still type below it.
 - **Usage limit reached:** in the same place, without "1 of 2": when it resets, whether the session
   goes on by itself, and buttons to change that.
+- **Cut off by a restart:** in the same place: "Continue" and "Dismiss", or "Don't continue" while it
+  is about to go on by itself. Its row says "cut off" or "continues soon".
 - **Message box:** the text, then one button for how the session runs ("Opus 5.6
   High", and the permissions when they aren't "Ask"), then a square send button
   that never shrinks. It becomes Stop while Claude works. While the session doesn't
