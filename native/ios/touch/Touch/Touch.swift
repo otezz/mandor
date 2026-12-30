@@ -68,12 +68,18 @@ final class Touch: XCTestCase {
         case "back":
             let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: 0.5))
             edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
-        case "drag":
+        case "drag", "hold-drag":
             let xy = rest.split(separator: " ").compactMap { Double($0) }
             let point = { (x: Double, y: Double) in
                 self.app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
             }
-            point(xy[0], xy[1]).press(forDuration: 0.05, thenDragTo: point(xy[2], xy[3]))
+            if parts[0] == "drag" {
+                point(xy[0], xy[1]).press(forDuration: 0.05, thenDragTo: point(xy[2], xy[3]))
+            } else {
+                point(xy[0], xy[1]).press(
+                    forDuration: 0.8, thenDragTo: point(xy[2], xy[3]), withVelocity: .slow,
+                    thenHoldForDuration: 0.5)
+            }
         case "wait": _ = there(rest, within: 15)
         case "gone":
             XCTAssertTrue(find(rest).waitForNonExistence(timeout: 15), "\(rest) is still there")

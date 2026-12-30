@@ -2,7 +2,7 @@
 # Touches the iPhone trial in its simulator, where `simulator.sh` started it. The steps come from
 # standard input, one a line; names are the keys in the code, or the words on the screen:
 #   tap NAME | hold NAME | at X Y | hold-at X Y | type TEXT | type-file PATH | up | down | back |
-#   drag X Y X Y
+#   drag X Y X Y | hold-drag X Y X Y, which picks up what is there first
 #   answer BUTTON, on a question of the phone itself |
 #   wait NAME | gone NAME | sleep SECONDS | home | open | shot PATH.png | tree |
 #   app ID, for the steps after it, as com.apple.mobileslideshow
