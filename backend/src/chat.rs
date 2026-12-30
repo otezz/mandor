@@ -1266,6 +1266,10 @@ pub fn open_chat(
                 let _ = write_to(&batch_stdin, &answer);
             }
             let question = pending.iter().find_map(question_text);
+            let of_limits = |ev: &&Value| ev["type"] == "rate_limit_event";
+            if let Some(ev) = pending.iter().rfind(of_limits) {
+                crate::limits::heard(&batch_app, batch_profile.as_deref(), ev);
+            }
             let result = pending
                 .iter()
                 .rfind(|ev| ev.get("type").and_then(Value::as_str) == Some("result"))

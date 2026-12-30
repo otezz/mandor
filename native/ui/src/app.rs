@@ -303,6 +303,8 @@ pub struct App {
     pub color: Option<usize>,
     /// Where what is dragged would land.
     pub landing: Option<(Target, Edge)>,
+    /// What is dragged has left its own place.
+    pub(crate) carried: bool,
     /// Files are held over this session.
     pub dropping: Option<SessionRef>,
     /// Decodes pictures off the window's thread.
@@ -428,6 +430,7 @@ impl App {
             colors: None,
             color: None,
             landing: None,
+            carried: false,
             dropping: None,
             pictures: None,
             machines: None,
@@ -478,7 +481,7 @@ impl App {
     pub fn start(&mut self, waker: Waker) {
         self.pictures = Some(Rc::new(ImageCache::new(waker.clone())));
         let _ = self.link.waker.set(waker);
-        if self.phone && self.link.api.is_none() {
+        if self.phone && self.link.api.is_none() && !self.is_made_up() {
             self.find_access();
         }
         self.listen();
@@ -766,6 +769,16 @@ impl App {
                     }
                 }
                 false
+            }
+            "limits" => {
+                let profile = p["profileId"].as_str().filter(|id| !id.is_empty());
+                let place = Place {
+                    machine,
+                    profile: profile.map(str::to_owned),
+                };
+                let limits = serde_json::from_value(p["limits"].clone()).ok();
+                let section = self.sections.iter_mut().find(|s| s.place == place);
+                section.is_some_and(|s| std::mem::replace(&mut s.list.limits, limits) != limits)
             }
             "approval-request" => self.add_approval(machine, p.clone()),
             "approval-closed" => self.drop_approval(machine.as_deref(), p["id"].as_u64()),

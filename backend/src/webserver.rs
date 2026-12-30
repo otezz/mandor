@@ -882,7 +882,7 @@ async fn ws_handler(State(app): State<App>, uri: Uri, ws: WebSocketUpgrade) -> R
     ws.on_upgrade(move |socket| bridge(socket, app, client_id, streams))
 }
 
-const BRIDGED_EVENTS: [&str; 11] = [
+const BRIDGED_EVENTS: [&str; 12] = [
     "session-started",
     "session-status",
     "pty-output",
@@ -894,6 +894,7 @@ const BRIDGED_EVENTS: [&str; 11] = [
     "approval-closed",
     "machines-changed",
     "restart-when-idle",
+    "limits",
 ];
 
 /// How far behind a client may fall before it is dropped. It reconnects and

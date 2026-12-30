@@ -101,6 +101,7 @@ fn list(app: &App, profile: Option<&str>) -> Value {
         "rev": store.get("rev").cloned().unwrap_or(json!(0)),
         "groups": snap.groups,
         "sessions": sessions,
+        "limits": app.state::<crate::limits::Known>().of(profile),
     })
 }
 

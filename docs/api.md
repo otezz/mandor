@@ -50,6 +50,7 @@ One WebSocket per client. Every server message is text:
 | `approval-request` | `{ id, profileId, title, text, items, okLabel, denyLabel }` | A session asks the user to approve something (another session wants to create or close sessions). Answer with `approval_reply`. |
 | `approval-closed` | `{ id }` | That approval was answered (by any client), timed out, or the session that asked is gone. Dismiss it. |
 | `restart-when-idle` | `{ on }` | Mandor now waits to restart until no session is busy, or no longer does. |
+| `limits` | `{ profileId, limits }` | How much of claude's usage limits is used changed; `limits` as in `session_list`. |
 
 A client sends terminal input as `{"input": {"id": "<sessionId>", "data": "<text>"}}`, the same as `write_pty` but ordered and cheaper per keystroke. Add `"machine": "<machineId>"` for a session on another machine (see Other machines). Any other message is ignored, so a ping keeps the socket alive.
 
@@ -83,10 +84,12 @@ A session is one claude conversation, shown as **chat** (claude `-p` over stream
     "id": "...", "name": "...", "cwd": "...", "kind": "chat", "groupId": "...",
     "suspended": false, "status": "idle", "live": true, "waiting": false, "backgroundTasks": 0, "idleMs": 61000,
     "lastActiveAt": 1797237825000, "noSuspend": false, "muted": false, "wantRemote": false, "wantYolo": false
-  }]
+  }],
+  "limits": { "fiveHour": { "percent": 51, "resetsAt": 1797240000000 }, "sevenDay": { "percent": 73, "resetsAt": 1797500000000 } }
 }
 ```
 
+- `limits`: how much of claude's usage limits is used, as last told in any of the profile's chat sessions; `null` or without one of the two while that is not known. `resetsAt` may have passed: nothing is known to be used since. Changes arrive as the event `limits`, `{ profileId, limits }`.
 - `groups` are in the sidebar's order. `sessions` are in their saved order, which mixes groups: show each group's sessions (by `groupId`) under it, in that order, and sessions with no known group after the groups.
 - `status`: `working`, `idle`, `needs-attention`, `suspended`, `exited`, `not-running`.
 - `live`: claude is running. `waiting`: it is blocked on a prompt only the user can answer.

@@ -109,7 +109,8 @@ Its API is listed in `docs/api-index.md` in its own repository.
 - [x] Session menu: rename, move to group, open in editor or terminal, copy id, remote
       control, mute, pin (never suspended for idling), YOLO mode, switch view, suspend, close
 - [x] Group menu: new, rename, delete, folder it collects, new session here
-- [x] Drag to reorder sessions and groups, and between groups
+- [x] Drag to reorder sessions and groups, and between groups; on a phone by holding the row first
+- [x] The 5-hour and weekly limits above every page on a phone
 - [x] Background tasks: in the sidebar, and listed from the session's header (chat view only)
 - [x] Split view (up to four sessions, from the session menu) and tiled groups; what was side by
       side and still runs is so again the next time

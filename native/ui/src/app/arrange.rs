@@ -3,6 +3,7 @@
 use rune::{PayloadHover, PointerEvent};
 use serde_json::json;
 
+use super::menus::From;
 use super::{App, Target};
 use crate::sessions::{Edge, Filter, Item, SessionRef};
 
@@ -10,10 +11,9 @@ use crate::sessions::{Edge, Filter, Item, SessionRef};
 pub struct Dragged(pub Target);
 
 impl App {
-    /// Whether rows can be dragged: not where they are ordered by their age, nor on a phone,
-    /// where holding one opens its menu.
+    /// Whether rows can be dragged: not where they are ordered by their age.
     pub fn arranges(&self) -> bool {
-        self.filter != Filter::Recent && !self.phone
+        self.filter != Filter::Recent
     }
 
     /// Where `moved` would go when dropped on `on`, at `y` of `h`.
@@ -36,6 +36,7 @@ impl App {
     pub fn drag_over(&mut self, on: &Target, hover: &PayloadHover) {
         let edge = hover.point().zip(hover.downcast_ref::<Dragged>());
         let edge = edge.and_then(|(at, d)| Self::edge(&d.0, on, at.y, at.h));
+        self.carried |= hover.downcast_ref::<Dragged>().is_some_and(|d| d.0 != *on);
         let own = self.landing.as_ref().is_some_and(|(t, _)| t == on);
         if edge.is_some() || own {
             self.landing = edge.map(|edge| (on.clone(), edge));
@@ -50,6 +51,11 @@ impl App {
     pub fn drop_on(&mut self, on: &Target, dragged: &Dragged, at: PointerEvent) {
         self.landing = None;
         let moved = &dragged.0;
+        // A finger that holds a row picks it up; let go where it was, that asks for its menu.
+        if moved == on && self.touch && !self.carried {
+            self.open_context(on.clone(), From::Point(at.window_x, at.window_y));
+            return;
+        }
         let Some(edge) = Self::edge(moved, on, at.y, at.h) else {
             return;
         };

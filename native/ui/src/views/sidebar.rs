@@ -58,6 +58,7 @@ fn movable(app: &App, ui: &Ui, row: El, target: &Target, moves: bool) -> El {
         });
     if moves {
         row.drag_payload(Dragged(own))
+            .on_payload_drag_start(|a: &mut App, _, _| a.carried = false)
     } else {
         row
     }

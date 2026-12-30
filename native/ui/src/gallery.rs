@@ -907,6 +907,14 @@ pub fn dialogs(app: &App, cx: &mut Cx<App>) -> El {
         menu_danger(ui, "Close session"),
     ];
     let facts = stack([
+        limits_line(
+            ui,
+            [
+                ("5h 51% · 2h 10m".into(), false),
+                ("Week 92% · 1d 3h".into(), true),
+            ],
+            "Studio Mac",
+        ),
         fact(ui, "Tokens", "64.6K"),
         tasks_button(ui, 2),
         tasks_mark(ui, 1),

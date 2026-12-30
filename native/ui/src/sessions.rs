@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::limits::Limits;
 use crate::when::clock_text;
 
 const RECENT_MS: u64 = 24 * 60 * 60 * 1000;
@@ -107,6 +108,7 @@ impl Session {
 pub struct SessionList {
     pub groups: Vec<Group>,
     pub sessions: Vec<Session>,
+    pub limits: Option<Limits>,
 }
 
 impl SessionList {
@@ -765,6 +767,7 @@ mod tests {
     fn sections() -> Vec<Section> {
         vec![Section {
             list: SessionList {
+                limits: None,
                 groups: vec![group("web"), group("api"), group("empty")],
                 sessions: vec![
                     session("a", Some("api"), true, 0),
@@ -807,6 +810,7 @@ mod tests {
             ..Session::default()
         };
         let list = SessionList {
+            limits: None,
             groups: ["g", "h"]
                 .map(|id| Group {
                     id: id.into(),
@@ -992,6 +996,7 @@ mod tests {
                 ..Heading::default()
             }),
             list: SessionList {
+                limits: None,
                 groups: vec![],
                 sessions: vec![session("far", None, true, 0)],
             },
@@ -1096,6 +1101,7 @@ mod tests {
 
     fn list(ids: &[&str]) -> SessionList {
         SessionList {
+            limits: None,
             groups: Vec::new(),
             sessions: ids.iter().map(|id| session(id, None, true, 0)).collect(),
         }

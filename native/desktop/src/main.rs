@@ -174,6 +174,16 @@ const SCENES: &[Scene] = &[
     }),
     ("question", |a| replace(a, demo::question())),
     ("plan", |a| replace(a, demo::plan())),
+    ("limits", |a| {
+        replace(a, demo::with_limits(demo::app(), 73.0));
+        a.on_phone();
+    }),
+    ("limits-list", |a| {
+        replace(a, demo::with_limits(demo::app(), 92.0));
+        a.on_phone();
+        a.shown = mandor_ui::app::Shown::Session;
+        a.menu = Some(Menu::Limits);
+    }),
     ("limited", |a| replace(a, demo::limited())),
     ("unfolded", |a| {
         replace(a, demo::app());

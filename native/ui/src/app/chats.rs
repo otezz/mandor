@@ -11,14 +11,15 @@ use serde_json::{Value, json};
 use super::compose::Suggest;
 use super::mcp::is_own_command;
 use super::menus::profiled;
-use super::{ASIDE, App, Dialog, Link, Msg, transcript_key};
+use super::{ASIDE, App, Dialog, Link, Msg, Shown, transcript_key};
 use crate::api::Api;
 use crate::chat::text::shell_words;
 use crate::chat::{AskKind, ChatModel, Signal};
 use crate::conversation::{
     Attachment, Conversation, Draft, Load, Loaded, Location, Reply, reply, sent,
 };
-use crate::sessions::{SessionRef, find};
+use crate::limits::{Account, accounts};
+use crate::sessions::{Place, SessionRef, find};
 
 /// Conversations kept up to date, so going back to one shows it at once.
 const KEPT: usize = 6;
@@ -103,6 +104,8 @@ pub enum Menu {
     Tasks,
     /// The sessions that want a look.
     Attention,
+    /// The usage limits of every account.
+    Limits,
     /// The colours for the title bar.
     Tint,
     /// Those of the settings page.
@@ -127,6 +130,7 @@ impl Menu {
             Self::Usage => "usage",
             Self::Tasks => "pick-tasks",
             Self::Attention => "attention",
+            Self::Limits => "limits",
             Self::Tint => "window-color",
             Self::Theme => "pick-theme",
             Self::Editor => "pick-editor",
@@ -1073,8 +1077,33 @@ impl App {
 
     /// The computer and profile a session is on.
     pub fn place_name(&self, at: &SessionRef) -> String {
-        let section = find(&self.sections, at);
-        let heading = section.and_then(|(section, _)| section.heading.as_ref());
+        self.section_name(&at.place)
+    }
+
+    /// The account to tell the limits of: that of the session on screen, or else the one that
+    /// has least left. With its name if there are several.
+    pub fn limits(&self) -> Option<(Account, String)> {
+        let mut all = accounts(&self.sections, self.now_ms());
+        let one = all.len() == 1;
+        let other_page = self.settings.is_some() || self.start.page || self.shown == Shown::List;
+        let at = self.current.as_ref().filter(|_| !other_page);
+        let own = at.and_then(|at| all.iter().position(|a| a.places.contains(&at.place)));
+        let shown = own.or_else(|| {
+            let least = |a: &usize, b: &usize| all[*a].fullest().total_cmp(&all[*b].fullest());
+            (0..all.len()).max_by(least)
+        })?;
+        let account = all.swap_remove(shown);
+        let name = match one {
+            true => String::new(),
+            false => self.section_name(&account.places[0]),
+        };
+        Some((account, name))
+    }
+
+    /// What a list of sessions is called.
+    pub fn section_name(&self, place: &Place) -> String {
+        let section = self.sections.iter().find(|s| s.place == *place);
+        let heading = section.and_then(|s| s.heading.as_ref());
         heading.map_or_else(|| self.own_name(), |h| h.name.clone())
     }
 

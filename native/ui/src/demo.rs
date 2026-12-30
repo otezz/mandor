@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use crate::app::{App, Approval, Dialog, PickFor, Picking, Shown, Worktree};
 use crate::chat::ChatModel;
 use crate::conversation::{Conversation, Location};
+use crate::limits::{Limits, Window};
 use crate::sessions::{
     Group, Heading, LimitStop, Machine, Place, PullRequest, Section, Session, SessionList,
     SessionRef,
@@ -80,6 +81,21 @@ pub fn limited() -> App {
     app
 }
 
+/// How much of the usage limits is used is known, `week` percent of the weekly one.
+pub fn with_limits(mut app: App, week: f64) -> App {
+    let window = |percent, minutes| {
+        Some(Window {
+            percent,
+            resets_at: Some(NOW + minutes * MINUTE),
+        })
+    };
+    app.sections[0].list.limits = Some(Limits {
+        five_hour: window(51.0, 130),
+        seven_day: window(week, 27 * 60),
+    });
+    app
+}
+
 /// Two questions on the side, the second one just asked.
 pub fn aside() -> App {
     let mut app = app();
@@ -119,6 +135,7 @@ pub fn app() -> App {
     app.sections = vec![
         Section {
             list: SessionList {
+                limits: None,
                 groups: groups(&["lumen", "harbor", "quill"]),
                 sessions: vec![
                     session(
@@ -186,6 +203,7 @@ pub fn app() -> App {
                 ..Heading::default()
             }),
             list: SessionList {
+                limits: None,
                 groups: groups(&["tilekit"]),
                 sessions: vec![
                     session(

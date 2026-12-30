@@ -41,6 +41,17 @@ fn in_zone(at_ms: u64, now_ms: u64, zone: &TimeZone) -> String {
     at.strftime(format).to_string()
 }
 
+/// How long until then, without seconds: "45m", "2h 10m", "1d 3h". `None` when it has been.
+pub fn left_text(at_ms: u64, now_ms: u64) -> Option<String> {
+    let left = at_ms.checked_sub(now_ms).filter(|left| *left > 0)?;
+    let minutes = left.div_ceil(60_000);
+    Some(match (minutes / 1440, minutes / 60 % 24) {
+        (0, 0) => format!("{minutes}m"),
+        (0, h) => format!("{h}h {}m", minutes % 60),
+        (d, h) => format!("{d}d {h}h"),
+    })
+}
+
 /// How long something has gone on: "12s", "3m 5s", "1h 2m".
 pub fn span_text(secs: u64) -> String {
     match (secs / 3600, secs / 60 % 60, secs % 60) {

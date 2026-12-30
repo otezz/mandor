@@ -282,6 +282,24 @@ impl Default for RemoteConfig {
     }
 }
 
+fn limits_file() -> Option<PathBuf> {
+    store_dir().map(|d| d.join("limits.json"))
+}
+
+/// What was last known of claude's usage limits, by profile.
+pub fn saved_limits<T: serde::de::DeserializeOwned + Default>() -> T {
+    let read = limits_file().and_then(|file| std::fs::read(file).ok());
+    let read = read.and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    read.unwrap_or_default()
+}
+
+pub fn save_limits(limits: &impl Serialize) {
+    let saved = limits_file().map(|file| save_to_disk_at(&file, &serde_json::json!(limits)));
+    if let Some(Err(e)) = saved {
+        eprintln!("[mandor] can't save the limits: {e}");
+    }
+}
+
 fn remote_config_file() -> Option<PathBuf> {
     store_dir().map(|d| d.join("remote.json"))
 }

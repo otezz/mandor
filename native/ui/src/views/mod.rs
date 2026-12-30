@@ -2,6 +2,7 @@
 
 mod chat;
 mod connect;
+mod limits;
 mod menus;
 mod panel;
 mod settings;
@@ -80,8 +81,10 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         let buttons = window_buttons(app, &bar);
         title_bar(&bar, cx.chrome_insets(), buttons, color_button(&bar))
     });
+    let limits = small.then(|| limits::line(app, &ui)).flatten();
     let root = screen
         .children(title_bar)
+        .children(limits)
         .children(lost.map(|why| {
             let others = app.computers.iter().next().is_some();
             let words = match others.then(|| app.main_name()) {
@@ -108,6 +111,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
         .children(settings::open_menu(app, &ui))
         .children(chat::viewer(app, &ui))
         .children(sidebar::attention_menu(app, &ui))
+        .children(limits::list(app, &ui))
         .children(color_menu(app, &ui))
         .children(menus::overlays(app, &ui))
         .children(settings::group_menu(app, &ui))

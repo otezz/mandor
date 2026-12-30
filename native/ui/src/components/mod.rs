@@ -58,8 +58,8 @@ pub use setting::{
     settings_page, settings_tabs, step_button, stepper, switch, text_area, theme_sample,
 };
 pub use status::{
-    attention_bell, attention_line, fact, meter, muted_mark, pin_mark, pr_mark, server_row,
-    state_mark, tasks_button, tasks_mark, tile, unseen_dot, usage, usage_ring, working_mark,
-    yolo_mark,
+    attention_bell, attention_line, fact, limits_line, meter, muted_mark, pin_mark, pr_mark,
+    server_row, state_mark, tasks_button, tasks_mark, tile, unseen_dot, usage, usage_ring,
+    working_mark, yolo_mark,
 };
 pub use terminal::{Cap, extra_key, key_bar, terminal_note, terminal_screen};

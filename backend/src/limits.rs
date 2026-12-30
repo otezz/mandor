@@ -1,5 +1,8 @@
 //! Sessions that a usage limit of claude's stopped: noticed when the turn ends, kept with their
-//! record, and told to go on once the limit has reset.
+//! record, and told to go on once the limit has reset. Also how much of the limits is used.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -60,6 +63,74 @@ pub fn resets_at(event: &Value) -> Option<u64> {
     let timed = kind.starts_with("five_hour") || kind.starts_with("seven_day");
     let named = reset(info).filter(|_| timed);
     windows.chain(named).max().map(|secs| secs * 1000)
+}
+
+/// How much of one limit is used.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Window {
+    percent: f64,
+    /// Epoch ms.
+    resets_at: Option<u64>,
+}
+
+/// The limits of the account that a profile uses, as claude last told them in any session.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Used {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    five_hour: Option<Window>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seven_day: Option<Window>,
+}
+
+impl Used {
+    fn take(&mut self, event: &Value) {
+        let window = |name: &str| {
+            let told = &event["rate_limit_info"]["unifiedWindows"][name];
+            Some(Window {
+                percent: (told["utilization"].as_f64()? * 100.0).round(),
+                resets_at: told["resetsAt"].as_u64().map(|secs| secs * 1000),
+            })
+        };
+        self.five_hour = window("five_hour").or(self.five_hour);
+        self.seven_day = window("seven_day").or(self.seven_day);
+    }
+}
+
+type ByProfile = HashMap<String, Used>;
+
+/// What is known for each profile, read from the disk when first asked for.
+#[derive(Default)]
+pub struct Known(Mutex<Option<ByProfile>>);
+
+impl Known {
+    fn with<T>(&self, work: impl FnOnce(&mut ByProfile) -> T) -> Option<T> {
+        let mut known = self.0.lock().ok()?;
+        Some(work(known.get_or_insert_with(crate::store::saved_limits)))
+    }
+
+    pub fn of(&self, profile: Option<&str>) -> Option<Used> {
+        self.with(|all| all.get(profile.unwrap_or("")).copied())?
+    }
+}
+
+/// Takes in a `rate_limit_event`, and tells every client and the disk when it says something new.
+pub fn heard(app: &App, profile: Option<&str>, event: &Value) {
+    let profile = profile.unwrap_or("");
+    let news = app.state::<Known>().with(|all| {
+        let used = all.entry(profile.to_owned()).or_default();
+        let before = *used;
+        used.take(event);
+        let now = *used;
+        (now != before).then(|| {
+            crate::store::save_limits(all);
+            now
+        })
+    });
+    if let Some(Some(now)) = news {
+        app.emit("limits", json!({ "profileId": profile, "limits": now }));
+    }
 }
 
 /// Whether a turn's `result` says that a limit ended it, not that a server was busy.
@@ -267,6 +338,24 @@ mod tests {
         let model = json!({"rate_limit_info": {
             "status": "rejected", "resetsAt": 7, "rateLimitType": "seven_day_opus"}});
         assert_eq!(resets_at(&model), Some(7000), "without windows");
+    }
+
+    #[test]
+    fn what_is_used_is_kept_until_claude_tells_again() {
+        let mut used = Used::default();
+        used.take(&json!({"rate_limit_info": {"unifiedWindows": {
+            "five_hour": {"utilization": 0.512, "resetsAt": 7},
+            "seven_day": {"utilization": 0.73, "resetsAt": 9}}}}));
+        used.take(&json!({"rate_limit_info": {"status": "allowed"}}));
+        used.take(&json!({"rate_limit_info": {"unifiedWindows": {
+            "five_hour": {"utilization": 0, "resetsAt": 8}}}}));
+        assert_eq!(
+            json!(used),
+            json!({"fiveHour": {"percent": 0.0, "resetsAt": 8000},
+                "sevenDay": {"percent": 73.0, "resetsAt": 9000}})
+        );
+        let read: Used = serde_json::from_value(json!(used)).unwrap();
+        assert_eq!(read, used);
     }
 
     #[test]

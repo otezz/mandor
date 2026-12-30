@@ -55,6 +55,7 @@ parts! {
     links: crate::machine_link::Links,
     program: crate::restart::Program,
     when_idle: crate::restart::WhenIdle,
+    limits: crate::limits::Known,
 }
 
 impl App {

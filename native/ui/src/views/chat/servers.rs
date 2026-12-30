@@ -8,11 +8,9 @@ use crate::chat::info::{Server, Window};
 use crate::chat::mcp::{CONNECTORS, by_status, summary};
 use crate::components::*;
 use crate::conversation::Conversation;
+use crate::limits::NEARLY;
 use crate::style::Ui;
-use crate::when::clock_text;
-
-/// From here on, a limit stands out.
-const NEARLY: f64 = 90.0;
+use crate::when::{clock_text, left_text};
 
 pub fn usage_menu(app: &App, ui: &Ui) -> Option<El> {
     let info = &app.conversation()?.model.info;
@@ -75,20 +73,10 @@ fn servers_words(info: &Info) -> String {
 
 /// "42%, starts again in 2h 10m".
 fn limit_words(w: &Window, now_ms: u64) -> String {
-    let left = w
-        .resets_at
-        .and_then(|at| at.checked_sub(now_ms / 1000))
-        .filter(|left| *left > 0);
-    let Some(minutes) = left.map(|s| s.div_ceil(60)) else {
-        return format!("{:.0}%", w.used);
-    };
-    let (days, hours) = (minutes / 1440, minutes / 60 % 24);
-    let left = match (days, hours) {
-        (0, 0) => format!("{minutes}m"),
-        (0, h) => format!("{h}h {}m", minutes % 60),
-        (d, h) => format!("{d}d {h}h"),
-    };
-    format!("{:.0}%, starts again in {left}", w.used)
+    match w.resets_at.and_then(|at| left_text(at * 1000, now_ms)) {
+        Some(left) => format!("{:.0}%, starts again in {left}", w.used),
+        None => format!("{:.0}%", w.used),
+    }
 }
 
 /// The limits in a few words each, and whether little is left. Without when they start again

@@ -1,10 +1,10 @@
 //! Drives the sidebar without a window.
 
-use mandor_ui::app::{App, Menu, Shared, Shown};
+use mandor_ui::app::{App, Menu, Shared, Shown, Target};
 use mandor_ui::sessions::Edge;
 use mandor_ui::style::TITLEBAR_H;
 use mandor_ui::{components, demo, views};
-use rune::{ChromeInsets, Env, Key, Runtime};
+use rune::{ChromeInsets, Env, Key, Runtime, TouchPhase};
 
 fn window(width: f32) -> Runtime<App> {
     showing(demo::app(), width)
@@ -459,4 +459,80 @@ fn something_shared_shows_a_hidden_sidebar() {
     let mut app = demo::app();
     app.sidebar_open = false;
     assert!(has(&given(app, 900.0), "shared"));
+}
+
+/// Holds a finger on a row until that has an effect, and returns where it is.
+fn hold(rt: &mut Runtime<App>, key: &str) -> (f32, f32) {
+    let (x, y) = rt.find(key).unwrap();
+    rt.touch(1, TouchPhase::Started, x, y, 1.0);
+    for _ in 0..40 {
+        rt.frame(0.02);
+    }
+    (x, y)
+}
+
+#[test]
+fn a_held_row_opens_its_menu_when_let_go() {
+    let mut rt = phone(demo::app());
+    let (x, y) = hold(&mut rt, "session---keys");
+    rt.touch(1, TouchPhase::Ended, x, y, 2.0);
+    rt.frame(0.02);
+    let open = rt.state.context.as_ref().expect("its menu");
+    assert_eq!(open.target, Target::Session(demo::here("keys")));
+    assert_eq!(rt.state.shown, Shown::List, "it isn't opened as well");
+}
+
+#[test]
+fn a_held_row_goes_where_the_finger_takes_it() {
+    let mut rt = phone(demo::app());
+    let (x, y) = hold(&mut rt, "session---keys");
+    let to = rt.find("session---config").unwrap();
+    for step in 1..=10 {
+        let y = y + (to.1 - 8.0 - y) * step as f32 / 10.0;
+        rt.touch(1, TouchPhase::Moved, x, y, 1.9 + step as f64 * 0.02);
+        rt.frame(0.02);
+    }
+    let on = Target::Session(demo::here("config"));
+    assert_eq!(rt.state.landing(&on), Some(Edge::Above));
+    rt.touch(1, TouchPhase::Ended, x, to.1 - 8.0, 2.2);
+    rt.frame(0.02);
+    assert!(rt.state.landing.is_none() && rt.state.context.is_none());
+    assert_eq!(rt.state.shown, Shown::List);
+}
+
+#[test]
+fn a_quick_swipe_moves_no_row() {
+    let mut rt = phone(demo::app());
+    let (x, y) = rt.find("session---keys").unwrap();
+    rt.touch(1, TouchPhase::Started, x, y, 1.0);
+    for step in 1..=5 {
+        let y = y - step as f32 * 30.0;
+        rt.touch(1, TouchPhase::Moved, x, y, 1.0 + step as f64 * 0.016);
+        rt.frame(0.016);
+        assert!(rt.state.landing.is_none());
+    }
+    rt.touch(1, TouchPhase::Ended, x, y - 150.0, 1.1);
+    rt.frame(0.02);
+    assert!(rt.state.context.is_none() && rt.state.shown == Shown::List);
+}
+
+#[test]
+fn a_phone_shows_the_limits_on_every_page() {
+    let mut rt = phone(demo::with_limits(demo::app(), 73.0));
+    assert!(has(&rt, "limits"), "over the sessions");
+    click(&mut rt, "session---titles");
+    assert!(has(&rt, "limits"), "over a conversation");
+    let y = |rt: &Runtime<App>, key: &str| rt.find(key).unwrap().1;
+    assert!(y(&rt, "limits") < y(&rt, "back"));
+    click(&mut rt, "limits");
+    assert_eq!(rt.state.menu, Some(Menu::Limits));
+    rt.state.menu = None;
+    rt.state.open_settings();
+    rt.invalidate();
+    rt.frame(0.02);
+    assert!(has(&rt, "limits"), "over the settings");
+
+    assert!(!has(&phone(demo::app()), "limits"), "unknown");
+    let window = showing(demo::with_limits(demo::app(), 73.0), 1240.0);
+    assert!(!has(&window, "limits"), "a window has them under its box");
 }

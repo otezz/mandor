@@ -253,6 +253,7 @@ mod tests {
             ..Group::default()
         };
         SessionList {
+            limits: None,
             groups: vec![
                 group("lumen", "/code/lumen", Some("opus")),
                 group("quill", "/code/quill", None),

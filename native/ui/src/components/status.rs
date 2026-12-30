@@ -78,6 +78,27 @@ pub fn limit_mark(ui: &Ui, words: &str) -> El {
     line.help("It reached the usage limit")
 }
 
+/// Over every page of a phone: how much of the usage limits is used. Those with `true` stand
+/// out. `whose` says of which account.
+pub fn limits_line(ui: &Ui, limits: impl IntoIterator<Item = (String, bool)>, whose: &str) -> El {
+    let word = |words: &str, color| text(words).font(ui.small()).color(color);
+    let limits = limits.into_iter().map(|(words, near)| {
+        let color = if near { ui.c.needs } else { ui.c.quiet };
+        word(&words, color)
+    });
+    let whose = (!whose.is_empty()).then(|| word(whose, ui.c.faint).min_w(0.0).truncate());
+    row()
+        .w_full()
+        .h(24.0)
+        .px(space::S4)
+        .gap(space::S4)
+        .center_y()
+        .role("button")
+        .label("Usage limits")
+        .children(limits)
+        .children(whose)
+}
+
 /// How many sessions want a look, where there is no room for more; a press lists them.
 pub fn attention_bell(ui: &Ui, n: usize, asks: bool, words: &str) -> El {
     let color = if asks { ui.c.needs } else { ui.c.done };

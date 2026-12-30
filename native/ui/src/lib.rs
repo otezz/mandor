@@ -14,6 +14,7 @@ pub mod demo;
 pub mod find;
 pub mod gallery;
 mod keep;
+pub mod limits;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod own;
 pub mod phone;
