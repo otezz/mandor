@@ -4,8 +4,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use rune::{
-    DragItem, El, GrowthSpec, Icon, Image, KeyboardDismissMode, Pixels, ScrollSpec, SurfaceFit,
-    TextHighlight, Tx, col, el, row, text,
+    DragImage, DragItem, El, GrowthSpec, Icon, Image, KeyboardDismissMode, Pixels, ScrollSpec,
+    SurfaceFit, TextHighlight, Tx, col, el, row, text,
 };
 use rune_kit::{Case, CodeFrame, Highlight, Markdown};
 
@@ -296,6 +296,39 @@ pub struct Links<S> {
     pub over: Option<String>,
     /// Is told when that changes.
     pub enter: fn(&mut S, Option<&str>),
+    /// Is told the words of that one, to have a `link_chip` with them drawn.
+    pub named: fn(&mut S, &Ui, &str, &mut Tx),
+    /// That, once it is drawn: it is under the pointer while the link is dragged.
+    pub picture: fn(&S) -> Option<DragImage>,
+}
+
+/// The room that `link_chip` is drawn in, in points.
+pub const LINK_CHIP: (f32, f32) = (332.0, 44.0);
+
+/// A link while it is dragged to another program. The pointer is at its top left corner, with a
+/// gap so that it doesn't hide the words. The gap is in the picture, as not every desktop heeds
+/// where a picture is asked to be.
+pub fn link_chip(ui: &Ui, words: &str) -> El {
+    let words = text(words).font(ui.reading()).color(ui.c.text).truncate();
+    let chip = row()
+        .h_full()
+        .max_w_full()
+        .px(space::S3)
+        .center_y()
+        .radius(radius::SMALL)
+        .fill(ui.c.raised)
+        .border(1.0, ui.c.line)
+        .child(words);
+    row()
+        .size(LINK_CHIP.0, LINK_CHIP.1)
+        .pt(space::S3)
+        .pl(space::S3)
+        .child(chip)
+}
+
+/// For a drag that starts before its picture is there. Without one Rune shows all of the text.
+fn no_picture() -> Option<DragImage> {
+    DragImage::rgba(1, 1, &[0; 4])
 }
 
 fn holds_link(el: &El, url: &str) -> bool {
@@ -311,9 +344,26 @@ fn has_link(el: &El, url: &str) -> bool {
     links.is_some_and(|links| links.iter().any(|l| &*l.id == url))
 }
 
+/// The words of the link `url` that has the byte `at` of the text.
+fn link_words(el: &El, url: &str) -> impl Fn(usize) -> Option<String> + 'static {
+    let mut found = Vec::new();
+    if let Some(t) = &el.text {
+        for l in t.cold.links.iter().filter(|l| l.id == url) {
+            let range = l.start as usize..l.end as usize;
+            let words = t.content.get(range.clone()).unwrap_or_default();
+            let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+            found.push((range, if words.is_empty() { url.into() } else { words }));
+        }
+    }
+    move |at| {
+        let on = found.iter().find(|(range, _)| range.contains(&at));
+        on.map(|(_, words)| words.clone())
+    }
+}
+
 /// Has the text with the link `url` carry it when it is dragged. All of the text would be, so
 /// this is only for while the pointer is on that link: elsewhere a drag selects.
-fn carries_link(mut el: El, url: &str) -> El {
+fn carries_link<S: 'static>(mut el: El, url: &str, ui: &Ui, links: &Links<S>) -> El {
     if !holds_link(&el, url) {
         return el;
     }
@@ -321,13 +371,26 @@ fn carries_link(mut el: El, url: &str) -> El {
     el.expand_memo();
     el.children = std::mem::take(&mut el.children)
         .into_iter()
-        .map(|child| carries_link(child, url))
+        .map(|child| carries_link(child, url, ui, links))
         .collect();
     if !has_link(&el, url) {
         return el;
     }
+    let (ui, named, picture) = (*ui, links.named, links.picture);
+    let words = link_words(&el, url);
     let url = url.to_owned();
-    el.drag_out_any(move || Some(DragItem::new().url(&url)))
+    el.on_hover_offset(move |s: &mut S, at, tx| {
+        if let Some(words) = at.and_then(&words) {
+            named(s, &ui, &words, tx);
+        }
+    })
+    .drag_out(move |s: &S| {
+        let item = DragItem::new().url(&url);
+        Some(match picture(s).or_else(no_picture) {
+            Some(image) => item.image(image),
+            None => item,
+        })
+    })
 }
 
 fn markdown<S: 'static>(
@@ -358,9 +421,9 @@ fn markdown<S: 'static>(
         })
 }
 
-fn linked<S>(prose: El, links: &Links<S>) -> El {
+fn linked<S: 'static>(ui: &Ui, prose: El, links: &Links<S>) -> El {
     col().w_full().child(match &links.over {
-        Some(url) => carries_link(prose, url),
+        Some(url) => carries_link(prose, url, ui, links),
         None => prose,
     })
 }
@@ -384,7 +447,7 @@ pub fn prose<S: 'static>(
             picture.on_press(move |s: &mut S| open(s, &source))
         });
     let marked = seek.mark(ui, source, prose);
-    linked(marked.render(&ui.prose()), &links)
+    linked(ui, marked.render(&ui.prose()), &links)
 }
 
 /// Markdown in a card or a panel, at the size of the text around it.
@@ -400,7 +463,7 @@ pub fn small_prose<S: 'static>(
         source,
         markdown::<S>(ui, source, false, CodeActions::copy(copy), links.enter),
     );
-    linked(marked.render(&ui.small_prose()), &links)
+    linked(ui, marked.render(&ui.small_prose()), &links)
 }
 
 /// Words to mark, the `now`th more than the others.

@@ -505,9 +505,19 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
                 },
                 Links {
                     over: Some("https://example.com".into()),
-                    enter: |_, _| {},
+                    ..app.links()
                 },
             ),
+        ))
+        .child(one(
+            "Link while it is dragged",
+            stack([
+                link_chip(ui, "a link"),
+                link_chip(
+                    ui,
+                    "a link with more words than there is room for in one line",
+                ),
+            ]),
         ))
         .child(one(
             "Folded",

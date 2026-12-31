@@ -3,9 +3,11 @@
 use mandor_ui::app::{App, COMPOSER, Menu, Shown};
 use mandor_ui::chat::info::Command;
 use mandor_ui::chat::model::Kind;
+use mandor_ui::components::{LINK_CHIP, link_chip};
+use mandor_ui::pictures::dragged_chip;
 use mandor_ui::sessions::LimitStop;
 use mandor_ui::{demo, views};
-use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
+use rune::{DragImage, Env, Ime, Key, KeyEvent, Mods, Runtime};
 
 fn window(app: App) -> Runtime<App> {
     window_of(app, (1240.0, 1500.0))
@@ -571,6 +573,126 @@ fn a_link_is_dragged_out_of_any_kind_of_text() {
         let carried = rt.take_drag_out().expect(&words);
         assert_eq!(carried.item.url_str(), Some(PAGE), "{words}");
     }
+}
+
+/// Long enough for the link there to be drawn.
+fn rest_on(rt: &mut Runtime<App>, (x, y): (f32, f32)) {
+    rt.pointer_move(x, y);
+    for _ in 0..3 {
+        rt.frame(0.02);
+    }
+}
+
+/// What is under the pointer while a link with these words is dragged.
+fn picture_of(rt: &mut Runtime<App>, words: &str) -> DragImage {
+    let ui = rt.state.ui(1240.0);
+    let (zoom, scale) = (rt.zoom(), rt.env.scale);
+    let chip = rt.capture_el_pixels(link_chip(&ui, words), LINK_CHIP, scale);
+    dragged_chip(&chip.unwrap(), zoom).expect("a picture")
+}
+
+fn dragged_picture(rt: &mut Runtime<App>, at: (f32, f32)) -> DragImage {
+    rest_on(rt, at);
+    drag(rt, at);
+    let carried = rt.take_drag_out().expect("a drag");
+    let picture = carried.item.drag_image().cloned();
+    picture.expect("not a picture of all of the text")
+}
+
+#[test]
+fn only_the_link_is_under_the_pointer_while_it_is_dragged() {
+    let long = "words that go on ".repeat(20);
+    let texts = [
+        (
+            format!("It is in [the documents]({PAGE}), which say more."),
+            "the documents",
+        ),
+        (
+            format!("- [the documents]({PAGE}) and more"),
+            "the documents",
+        ),
+        (
+            format!("| One |\n|---|\n| [the documents]({PAGE}) |"),
+            "the documents",
+        ),
+        (
+            format!("> See [the documents]({PAGE}) and more"),
+            "the documents",
+        ),
+        (
+            format!("See **[the documents]({PAGE})** and more"),
+            "the documents",
+        ),
+        (format!("See [`KEY`]({PAGE}) and more"), "KEY"),
+        (format!("See {PAGE} and more"), PAGE),
+        (format!("See [{long}]({PAGE}) and more"), long.trim_end()),
+    ];
+    for (source, words) in texts {
+        let mut rt = replying(&source);
+        let at = rt.find(PAGE).expect(&source);
+        let dragged = dragged_picture(&mut rt, at);
+        assert_eq!(dragged, picture_of(&mut rt, words), "{source}");
+    }
+}
+
+#[test]
+fn a_link_to_the_same_page_shows_its_own_words() {
+    let mut rt = replying(&format!("[AAAAAAAA]({PAGE}) [BBBBBBBB]({PAGE})"));
+    let (x, y) = rt.find(PAGE).expect("the first link");
+    let first = dragged_picture(&mut rt, (x, y));
+    assert_eq!(first, picture_of(&mut rt, "AAAAAAAA"));
+    rt.pointer_up(x + 60.0, y);
+    rt.frame(0.02);
+    let second = dragged_picture(&mut rt, (x + 90.0, y));
+    assert_eq!(second, picture_of(&mut rt, "BBBBBBBB"));
+}
+
+#[test]
+fn a_link_dragged_before_its_picture_is_there_shows_nothing() {
+    let mut rt = with_a_link();
+    let (x, y) = rt.find(PAGE).expect("the link");
+    rt.pointer_move(x, y);
+    rt.frame(0.02);
+    rt.state.over_link = None;
+    (rt.state.links().enter)(&mut rt.state, Some(PAGE));
+    rt.pointer_down(x, y);
+    for by in [4.0, 12.0, 60.0] {
+        rt.pointer_move(x + by, y);
+    }
+    let carried = rt.take_drag_out().expect("a drag");
+    let shown = carried.item.drag_image().expect("not all of the text");
+    assert_eq!(shown, &DragImage::rgba(1, 1, &[0; 4]).unwrap());
+}
+
+#[test]
+fn the_picture_of_a_link_goes_when_the_pointer_leaves_it() {
+    let mut rt = with_a_link();
+    let (x, y) = rt.find(PAGE).expect("the link");
+    let picture = |rt: &Runtime<App>| (rt.state.links().picture)(&rt.state);
+    rest_on(&mut rt, (x, y));
+    assert!(picture(&rt).is_some());
+    rt.pointer_move(x, y + 200.0);
+    rt.frame(0.02);
+    assert!(rt.state.over_link.is_none() && picture(&rt).is_none());
+}
+
+#[test]
+fn the_picture_of_a_link_follows_the_zoom_and_the_screen() {
+    let app = std::mem::replace(&mut with_a_link().state, App::new(None));
+    let env = Env::new(true, 2.0);
+    let mut rt = Runtime::new(app, views::root, (1240.0, 1500.0), env);
+    rt.state.zoom = 1.25;
+    rt.set_os_drag(true);
+    rt.frame(0.02);
+    rt.frame(0.02);
+    let (x, y) = rt.find(PAGE).expect("the link");
+    let dragged = dragged_picture(&mut rt, (x, y));
+    assert_eq!(
+        dragged.points(),
+        Some((LINK_CHIP.0 * 1.25, LINK_CHIP.1 * 1.25))
+    );
+    let png = image::load_from_memory(dragged.png_data()).unwrap();
+    assert_eq!((png.width(), png.height()), (830, 110));
 }
 
 const ITEM: &str = "- Before it [the documents](https://example.com/docs) and after it";

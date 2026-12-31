@@ -41,7 +41,7 @@ use std::time::Duration;
 use anyhow::Result;
 use rune::edit::TextEdit;
 use rune::time::{SystemTime, UNIX_EPOCH};
-use rune::{Cx, El, ImageCache, PopupMenuRequest, Tx, Waker};
+use rune::{Cx, DragImage, El, ImageCache, PopupMenuRequest, Tx, Waker};
 use serde_json::{Value, json};
 
 use crate::api::{Api, Barred, Event, Refused};
@@ -371,6 +371,8 @@ pub struct App {
     pub locations: HashMap<SessionRef, Location>,
     /// The link in a conversation that the pointer is on.
     pub over_link: Option<String>,
+    /// The words of that, and what is under the pointer while it is dragged.
+    link_drawn: Option<(String, Option<DragImage>)>,
     /// The Mandor to talk to is the one on this computer, so it can be started.
     pub own_mandor: bool,
     /// It was started and isn't there yet.
@@ -471,6 +473,7 @@ impl App {
             rung: HashSet::new(),
             locations: HashMap::new(),
             over_link: None,
+            link_drawn: None,
             own_mandor: false,
             starting: false,
             frame: None,

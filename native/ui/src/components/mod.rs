@@ -21,11 +21,11 @@ pub use button::{
     tab,
 };
 pub use chat::{
-    CodeActions, FOUND, Links, ROW_TOP, Seek, ToolLine, answers_card, bubble, bubble_foot,
-    code_block, diff_block, disclosure, event_line, event_with, live_line, mark_found, nest,
-    nothing, peer_card, peer_head, picture, picture_viewer, prose, reading_page, small_prose,
-    stack, thought, thought_step, thumbnail, todo_list, tool_row, transcript, transcript_row,
-    under_bubble, under_reply,
+    CodeActions, FOUND, LINK_CHIP, Links, ROW_TOP, Seek, ToolLine, answers_card, bubble,
+    bubble_foot, code_block, diff_block, disclosure, event_line, event_with, link_chip, live_line,
+    mark_found, nest, nothing, peer_card, peer_head, picture, picture_viewer, prose, reading_page,
+    small_prose, stack, thought, thought_step, thumbnail, todo_list, tool_row, transcript,
+    transcript_row, under_bubble, under_reply,
 };
 pub use choices::{choices_menu, menu_link, menu_switch};
 pub use composer::{

@@ -6,18 +6,22 @@ use std::time::Duration;
 
 #[cfg(not(target_arch = "wasm32"))]
 use rune::login_item::{self, LoginItemOptions, LoginItemStatus};
-use rune::{CloseResponse, Key, KeyEvent, Mods, SelectionChange, Tx, WindowPlacement};
+use rune::{
+    CloseResponse, Key, KeyEvent, Mods, SelectionChange, SubtreeCaptureOptions, Tx, WindowPlacement,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::settings::SettingsMsg;
 use super::{App, Msg, Shown};
-use crate::components::Links;
+use crate::components::{LINK_CHIP, Links, link_chip};
 use crate::keep;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::own;
+use crate::pictures::dragged_chip;
 use crate::sessions::{Filter, Place, SessionRef, find};
+use crate::style::Ui;
 
 /// Next to the look of the main window: the colour of each window's title bar.
 const COLORS: &str = "window-colors.json";
@@ -359,8 +363,36 @@ impl App {
     pub fn links(&self) -> Links<Self> {
         Links {
             over: self.over_link.clone(),
-            enter: |a, url| a.over_link = url.map(str::to_owned),
+            enter: |a, url| {
+                if a.over_link.as_deref() != url {
+                    a.over_link = url.map(str::to_owned);
+                    a.link_drawn = None;
+                }
+            },
+            named: Self::draw_link,
+            picture: |a| a.link_drawn.as_ref()?.1.clone(),
         }
+    }
+
+    /// Has the link under the pointer drawn, so that there is a picture of it when it is dragged.
+    fn draw_link(&mut self, ui: &Ui, words: &str, tx: &mut Tx) {
+        if matches!(&self.link_drawn, Some((drawn, _)) if drawn == words) {
+            return;
+        }
+        self.link_drawn = Some((words.to_owned(), None));
+        let (words, zoom) = (words.to_owned(), self.zoom);
+        tx.capture_el_with(
+            link_chip(ui, &words),
+            LINK_CHIP,
+            SubtreeCaptureOptions::new(),
+            move |a: &mut Self, chip, _| match (&mut a.link_drawn, chip) {
+                (Some((now, picture)), Ok(chip)) if *now == words => {
+                    *picture = dragged_chip(&chip, zoom);
+                }
+                (_, Err(e)) => log::warn!("the picture of a link: {e}"),
+                _ => {}
+            },
+        );
     }
 
     /// Copies what was selected in a conversation, if that is wanted.
