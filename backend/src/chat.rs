@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::app::App;
+use crate::compaction::Compaction;
 use memchr::memmem;
 use serde::{Deserialize, Serialize};
 use serde_json::value::{to_raw_value, RawValue};
@@ -163,6 +164,18 @@ struct Shared {
     mcp_retry_requests: HashSet<String>,
     // When the usage limit that claude last reported as reached resets.
     limit_resets_at: Option<u64>,
+    compaction: Compaction,
+}
+
+impl Shared {
+    /// The part of a compaction that the session asked for that is to be sent now: claude is
+    /// idle, and whatever the user wrote or was asked comes first.
+    fn own_due(&self) -> Option<String> {
+        let idle = self.compaction.is_open() && !self.busy && self.queued.is_empty();
+        let text = self.compaction.due().filter(|_| idle)?;
+        let asked = waiting_permissions(&parse_matching(self.log.iter(), &PERMISSION_EVENTS));
+        asked.is_empty().then_some(text)
+    }
 }
 
 type Sessions = Arc<Mutex<HashMap<String, ChatSession>>>;
@@ -1415,6 +1428,7 @@ pub fn open_chat(
             let mut refresh_mcp = false;
             let mut works = false;
             let mut stopped = false;
+            let mut own_due = false;
             let mut events = Vec::with_capacity(pending.len());
             if let Ok(mut sh) = batch_shared.lock() {
                 sh.last_active = Some(Instant::now());
@@ -1429,6 +1443,8 @@ pub fn open_chat(
                         mode = Some(m);
                     }
                     let ev = trim_event(ev);
+                    let ended_well = (ev["type"] == "result").then(|| went_well(&ev));
+                    sh.compaction.heard(&ev, ended_well);
                     forget_withdrawn(&mut sh, &ev);
                     let delivered = take_delivered(&mut sh, &ev);
                     // The echo only says "taken in"; the message is already
@@ -1441,13 +1457,21 @@ pub fn open_chat(
                         events.push(ev);
                     }
                 }
-                settle_batch(&mut sh, needs_you);
-                works = sh.busy || sh.agents > 0;
+                own_due = sh.own_due().is_some();
+                // The session goes on by itself, so its turn is no news yet.
+                let goes_on = own_due || sh.compaction.goes_on();
+                settle_batch(&mut sh, needs_you && (question.is_some() || !goes_on));
+                works = sh.busy || sh.agents > 0 || own_due;
                 if let Some(result) = &result {
                     stopped = sh.interrupted;
                     done = turn_done(&mut sh, result).filter(|_| question.is_none());
                     let resets_at = sh.limit_resets_at;
                     limit = resets_at.filter(|_| crate::limits::ended_by_limit(result));
+                }
+                if goes_on {
+                    sh.compaction.hold(done.take());
+                } else if let Some(said) = sh.compaction.take_finished() {
+                    done = said.or(done);
                 }
             }
             if works {
@@ -1486,6 +1510,12 @@ pub fn open_chat(
             }
             if refresh_mcp {
                 let _ = write_to(&batch_stdin, &mcp_status_request());
+            }
+            if own_due {
+                let state = batch_app.state::<ChatState>();
+                if let Err(e) = send(state, &batch_app, batch_id.clone(), Outgoing::Own) {
+                    eprintln!("[mandor] {batch_id} can't be compacted: {e}");
+                }
             }
             if disconnected {
                 break;
@@ -1653,7 +1683,12 @@ pub fn chat_send_now(
     text: String,
     images: Vec<ChatImage>,
 ) -> Result<(), String> {
-    send(state, app, id, text, images, None)
+    let message = Outgoing::Written {
+        text,
+        images,
+        kept: None,
+    };
+    send(state, app, id, message)
 }
 
 /// Sends a message that an earlier claude didn't take in. It keeps its uuid, by which the
@@ -1662,24 +1697,48 @@ pub fn send_unsent(app: &App, id: &str, message: Message) -> Result<(), String> 
     let Message {
         uuid, text, images, ..
     } = message;
-    send(app.state(), app, id.to_owned(), text, images, Some(uuid))
+    let message = Outgoing::Written {
+        text,
+        images,
+        kept: Some(uuid),
+    };
+    send(app.state(), app, id.to_owned(), message)
 }
 
-/// With the uuid of a message that is `kept` as unsent, or else a new one.
-fn send(
-    state: &ChatState,
-    app: &App,
-    id: String,
-    text: String,
-    images: Vec<ChatImage>,
-    kept: Option<String>,
-) -> Result<(), String> {
+enum Outgoing {
+    /// With the uuid of a message that is `kept` as unsent, or else a new one.
+    Written {
+        text: String,
+        images: Vec<ChatImage>,
+        kept: Option<String>,
+    },
+    /// What is due of a compaction that the session asked for, if it still is.
+    Own,
+}
+
+fn send(state: &ChatState, app: &App, id: String, message: Outgoing) -> Result<(), String> {
+    let own = matches!(message, Outgoing::Own);
+    let (text, images, kept) = match message {
+        Outgoing::Written { text, images, kept } => (text, images, kept),
+        Outgoing::Own => {
+            let shared = with_session(state, &id, |s| Ok(s.shared.clone()))?;
+            let due = shared.lock().map_err(|e| e.to_string())?.own_due();
+            let Some(text) = due else { return Ok(()) };
+            (text, Vec::new(), None)
+        }
+    };
     let thumbs: Vec<_> = images.iter().map(|i| i.thumb.clone()).collect();
     let mut ev = json!({"type": "mandor_user", "text": text, "images": thumbs});
     let (stdin, shared, content, bash, profile, from) = with_session(state, &id, |s| {
-        let context: Vec<String> = s.pending_bash.iter().flat_map(bash_context).collect();
+        // claude takes a command only from a message that is nothing else.
+        let runs = if own { &[][..] } else { &s.pending_bash };
+        let context: Vec<String> = runs.iter().flat_map(bash_context).collect();
         let content = user_content(&context, &text, &images)?;
-        let bash = std::mem::take(&mut s.pending_bash);
+        let bash = if own {
+            Vec::new()
+        } else {
+            std::mem::take(&mut s.pending_bash)
+        };
         let (profile, from) = (s.profile_id.clone(), s.history_offset);
         let (stdin, shared) = (s.stdin.clone(), s.shared.clone());
         Ok((stdin, shared, content, bash, profile, from))
@@ -1697,6 +1756,14 @@ fn send(
     {
         // Logged before the write, so claude's echo is logged after this message.
         let mut sh = shared.lock().map_err(|e| e.to_string())?;
+        if !own {
+            sh.compaction.written();
+        } else if sh.own_due().as_ref() == Some(&text) {
+            sh.compaction.sent(&uuid);
+        } else {
+            // The user was faster, or stopped it.
+            return Ok(());
+        }
         waits = sh.busy;
         // A message that waits can be withdrawn or sent now, by its uuid.
         if waits {
@@ -1997,6 +2064,7 @@ pub async fn chat_bash(
         if let Ok(mut sh) = shared.lock() {
             sh.busy = true;
             sh.last_active = Some(Instant::now());
+            sh.compaction.written();
         }
         write_line(
             &mut stdin,
@@ -2029,6 +2097,10 @@ pub fn chat_control_now(state: &ChatState, id: &str, request: Value) -> Result<S
                 sh.mode_requests
                     .insert(request_id.clone(), mode.to_string());
             }
+        }
+        // "Send now" only makes way for a message.
+        if subtype == Some("interrupt") && request["send_now"] != true {
+            sh.compaction.drop_request();
         }
         // Idle, no result follows to clear it.
         if subtype == Some("interrupt") && sh.busy {
@@ -2080,6 +2152,14 @@ pub fn chat_permission_now(
         json!({"type": "mandor_resolved", "request_id": request_id, "behavior": behavior}),
     );
     Ok(())
+}
+
+/// Has the session compacted once its turn has ended, and then told `next`.
+pub fn ask_compaction(state: &ChatState, id: &str, keep: &str, next: &str) -> Result<(), String> {
+    let shared = with_session(state, id, |s| Ok(s.shared.clone()))?;
+    let mut sh = shared.lock().map_err(|e| e.to_string())?;
+    let busy = sh.busy;
+    sh.compaction.ask(keep, next, busy)
 }
 
 pub fn close_chat(state: &ChatState, id: String) -> Result<(), String> {
@@ -3657,6 +3737,29 @@ mod tests {
             json!({"type": "control_cancel_request", "request_id": "c"}),
         ];
         assert_eq!(waiting_permissions(&log), ["b"]);
+    }
+
+    #[test]
+    fn a_compaction_waits_for_the_user_and_claude() {
+        let mut sh = Shared {
+            busy: true,
+            ..Default::default()
+        };
+        sh.compaction.ask("", "", true).unwrap();
+        let end = json!({"type": "result", "subtype": "success"});
+        sh.compaction.heard(&end, Some(true));
+        assert_eq!(sh.own_due(), None, "claude is busy");
+        sh.busy = false;
+        sh.queued.push_back((1, "wait".into(), "u1".into()));
+        assert_eq!(sh.own_due(), None, "the user's message goes first");
+        sh.queued.clear();
+        let mut asks = json!({"type": "control_request", "request_id": "p",
+            "request": {"subtype": "can_use_tool"}});
+        push_log(&mut sh, &mut asks);
+        assert_eq!(sh.own_due(), None, "a question is open");
+        let mut answer = json!({"type": "mandor_resolved", "request_id": "p"});
+        push_log(&mut sh, &mut answer);
+        assert!(sh.own_due().is_some());
     }
 
     #[test]

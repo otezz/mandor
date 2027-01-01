@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 use crate::chat::ChatState;
 use crate::pty::PtyState;
 use crate::runtime::RuntimeHandle;
-use crate::session_tools::{Caller, Settings};
+use crate::session_tools::{Caller, Settings, OWN_ONLY, OWN_TOOL};
 use crate::store::{GroupRecord, SessionRecord, StoreState, StoreView};
 
 static PORT: OnceLock<u16> = OnceLock::new();
@@ -47,7 +47,8 @@ session ...]; answer them with send_message, not in your own reply. send_message
 a running session: start a suspended or not-running one first with resume_session. \
 suspend_session stops an idle session to free its memory, keeping it resumable. \
 close_session removes idle or stopped sessions, once the user approves it (unless they \
-turned approval off). Every tool also takes machine, to act on another computer running \
+turned approval off). compact_session shortens your own conversation after a finished piece of \
+work. Every other tool also takes machine, to act on another computer running \
 Mandor (list_sessions names them); creating or closing sessions there asks the user first.";
 
 /// A fresh per-PTY key: 32 random bytes, hex.
@@ -153,6 +154,7 @@ async fn handle(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Resp
             };
             let outcome = match target {
                 Err(e) => Err(e),
+                Ok(Some(_)) if name == OWN_TOOL => Err(OWN_ONLY.into()),
                 Ok(Some(m)) if is_tool(name) => {
                     crate::session_tools::forward(&app, &caller, m, name, args).await
                 }
@@ -294,6 +296,21 @@ fn tools() -> Value {
             }
         },
         {
+            "name": OWN_TOOL,
+            "description": "Compact your own conversation: once this turn has ended, claude \
+    replaces it with a summary, as if the user ran /compact. Use it after a finished piece of work \
+    in a long conversation, so that it doesn't happen in the middle of the next piece. Not in the \
+    middle of work, and not in a short conversation. Write down first what must not get lost, in \
+    files, `keep` or `next`, and end your turn right after calling it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "keep": { "type": "string", "description": "What the summary must hold on to, in a sentence or two." },
+                    "next": { "type": "string", "description": "A message you get once it is done, to go on by yourself. Say what to do next and where to find what it needs. Omit to wait for the user." }
+                }
+            }
+        },
+        {
             "name": "list_sessions",
             "description": "List Mandor's groups and sessions with each session's id, name, group, \
     folder, status and who created it. Status is working, needs-attention (including \
@@ -303,10 +320,12 @@ fn tools() -> Value {
         }
     ]);
     for t in tools.as_array_mut().into_iter().flatten() {
-        t["inputSchema"]["properties"]["machine"] = json!({
-            "type": "string",
-            "description": "Another computer running Mandor, by name (list_sessions shows them under machines). Omit for this one."
-        });
+        if t["name"] != OWN_TOOL {
+            t["inputSchema"]["properties"]["machine"] = json!({
+                "type": "string",
+                "description": "Another computer running Mandor, by name (list_sessions shows them under machines). Omit for this one."
+            });
+        }
         // In plan mode claude asks before every tool not marked read-only,
         // even one the user's settings allow.
         if t["name"].as_str().is_some_and(|n| READ_TOOLS.contains(&n)) {
@@ -801,13 +820,10 @@ mod tests {
     }
 
     #[test]
-    fn every_tool_takes_a_machine() {
+    fn every_tool_but_the_own_one_takes_a_machine() {
         for t in tools().as_array().unwrap() {
-            assert_eq!(
-                t["inputSchema"]["properties"]["machine"]["type"], "string",
-                "{}",
-                t["name"]
-            );
+            let machine = &t["inputSchema"]["properties"]["machine"]["type"];
+            assert_eq!(machine == "string", t["name"] != OWN_TOOL, "{}", t["name"]);
         }
     }
 

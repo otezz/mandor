@@ -6,7 +6,7 @@ use std::borrow::Cow;
 pub enum UserText {
     /// Typed by someone, or a command they ran.
     Typed(String),
-    /// From another session: who, and what.
+    /// From another session, or this one itself: who, and what.
     Peer(String, String),
     /// What a local command printed.
     Output(String),
@@ -90,7 +90,7 @@ pub fn classify(t: &str) -> UserText {
     }
     if let Some(cmd) = tag(t, "command-name") {
         let args = tag(t, "command-args").unwrap_or_default().trim();
-        return UserText::Typed(format!("{cmd} {args}").trim_end().to_owned());
+        return said(format!("{cmd} {args}").trim_end());
     }
     if let Some(out) = tag(t, "local-command-stdout") {
         return output(out.trim().to_owned());
@@ -109,10 +109,27 @@ pub fn classify(t: &str) -> UserText {
     if trimmed.starts_with("[Request interrupted by user") && trimmed.ends_with(']') {
         return UserText::Note("Interrupted".into());
     }
-    match peer(t) {
+    said(t)
+}
+
+fn said(t: &str) -> UserText {
+    match peer(t).or_else(|| own(t)) {
         Some((from, body)) => UserText::Peer(from, body),
         None => UserText::Typed(t.to_owned()),
     }
+}
+
+/// What the session told itself with Mandor's `compact_session` tool: the command, or the message
+/// for afterwards.
+fn own(t: &str) -> Option<(String, String)> {
+    const MARK: &str = "[Mandor: message from this session itself, not from the user";
+    let (command, rest) = match t.strip_prefix("/compact ") {
+        Some(rest) => ("/compact", rest),
+        None => ("", t),
+    };
+    let (_, body) = rest.strip_prefix(MARK)?.split_once(']')?;
+    let body = format!("{command} {}", body.trim_start());
+    Some(("this session".into(), body.trim().to_owned()))
 }
 
 /// A message another session sent with Mandor's `send_message` tool, or the brief it
@@ -212,6 +229,24 @@ mod tests {
             UserText::Peer("api, Studio".into(), "hi\nyou".into())
         );
         assert!(matches!(from("api"), UserText::Typed(_)));
+    }
+
+    #[test]
+    fn what_the_session_told_itself_is_not_the_users() {
+        let own = |body: &str| UserText::Peer("this session".into(), body.into());
+        let mark = "[Mandor: message from this session itself, not from the user";
+        let sent = format!("/compact {mark}] keep the plan");
+        assert_eq!(classify(&sent), own("/compact keep the plan"));
+        assert_eq!(classify(&format!("/compact {mark}]")), own("/compact"));
+        let saved = format!(
+            "<command-name>/compact</command-name>\n<command-message>compact</command-message>\n\
+             <command-args>{mark}] keep the plan</command-args>"
+        );
+        assert_eq!(classify(&saved), own("/compact keep the plan"));
+        let next = format!("{mark}, written before its conversation was compacted]\nGo on.\nNow.");
+        assert_eq!(classify(&next), own("Go on.\nNow."));
+        let typed = "/compact keep the plan";
+        assert_eq!(classify(typed), UserText::Typed(typed.into()));
     }
 
     #[test]

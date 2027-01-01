@@ -71,7 +71,11 @@ pub const TOOLS: &[&str] = &[
     "resume_session",
     "suspend_session",
     "close_session",
+    OWN_TOOL,
 ];
+
+/// The one tool that only acts on the session that calls it, so on no other machine either.
+pub const OWN_TOOL: &str = "compact_session";
 
 pub async fn call(app: &App, caller: &Caller, tool: &str, args: Value) -> Result<String, String> {
     match tool {
@@ -83,6 +87,7 @@ pub async fn call(app: &App, caller: &Caller, tool: &str, args: Value) -> Result
         "resume_session" => resume(app, caller, &args).await,
         "suspend_session" => suspend(app, caller, &args).await,
         "close_session" => close(app, caller, &args).await,
+        OWN_TOOL => compact(app, caller, &args),
         _ => Err(format!("unknown tool {tool}")),
     }
 }
@@ -944,6 +949,31 @@ pub(crate) async fn close_now(
     })
     .await
 }
+
+fn compact(app: &App, caller: &Caller, a: &Value) -> Result<String, String> {
+    if caller.from.is_some() {
+        return Err(OWN_ONLY.into());
+    }
+    if !app.state::<ChatState>().is_running(&caller.id) {
+        return Err(
+            "this only works in the chat view: in the terminal view Mandor could mix it \
+                    up with what the user is typing. Ask the user to run /compact"
+                .into(),
+        );
+    }
+    let next = ref_arg(&a["next"]);
+    crate::chat::ask_compaction(app.state(), &caller.id, &ref_arg(&a["keep"]), &next)?;
+    Ok(format!(
+        "Your conversation will be compacted once this turn has ended, so end it now. {}",
+        if next.trim().is_empty() {
+            "After that the session waits for the user."
+        } else {
+            "After that you get your `next` message."
+        }
+    ))
+}
+
+pub const OWN_ONLY: &str = "a session can only compact itself, so this takes no other machine";
 
 // --- other machines ---
 

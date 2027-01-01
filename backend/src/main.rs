@@ -9,6 +9,7 @@ mod chat;
 mod cli;
 mod client_api;
 mod client_store;
+mod compaction;
 mod cut_off;
 mod files;
 mod limits;

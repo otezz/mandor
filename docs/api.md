@@ -177,6 +177,7 @@ With the setting `messageWithoutAsking` (off by default), Mandor itself allows a
 - `session_worktree { id, profileId? }`: `{ path, branch, dirty }` of the linked worktree a session last worked in, or `null`. Read from the transcript, so it also answers for suspended and terminal sessions.
 - `chat_status { id, profileId? }`: `{ busy, seq, waiting, lastReply }`, a cheap poll.
 - `chat_send { id, text, images? }`: sends a user message. While claude is busy it queues: its `mandor_user` event then has a `queued` number besides its `uuid`, and a `mandor_delivered` event names the numbers claude has taken in.
+- A session can have itself compacted with the session tool `compact_session`. Mandor then sends `/compact` once the turn has ended, and after it the message the session left for itself, if any. Both are `mandor_user` events whose text holds `[Mandor: message from this session itself, not from the user`: don't show them as the user's. An `interrupt` without `send_now` drops what hasn't been sent yet.
 - `chat_queued_images { id, uuid }`: the full images of a message that waits or was never sent, as `chat_send` takes them.
 - `chat_unsent_send { id, uuid, profileId? }`: sends an unsent message, starting the session if needed. It fails when the message was already sent or removed. The `mandor_user` event has the same `uuid`.
 - `chat_unsent_remove { id, uuid, profileId? }`: removes an unsent message, also to take it back for editing: fetch its images before.
@@ -217,7 +218,7 @@ Each is one small change, saved at once and sent to every client as `store-updat
 
 Another Mandor reaches this one through this API with this machine's token (set under Settings, Machines there). A session tool call that names a machine (`machine`) is sent here as:
 
-- `peer_tool { tool, args, from: { host, session, name, yolo }, profileId? }`: runs the session tool `tool` (`create_session`, `send_message`, `read_session`, `list_sessions`, `resume_session`, `suspend_session`, `close_session`) with `args`, as session `from.session` on machine `from.host` (its own name for itself). Returns `{ text }`, what the tool returns. Messages and new sessions say which machine the caller is on, named as it is set up here, so a reply can be routed back. The approval for creating or closing sessions was asked on the calling machine, so none is asked here. A `machine` in `args` is ignored: a call isn't forwarded again.
+- `peer_tool { tool, args, from: { host, session, name, yolo }, profileId? }`: runs the session tool `tool` (`create_session`, `send_message`, `read_session`, `list_sessions`, `resume_session`, `suspend_session`, `close_session`) with `args`, as session `from.session` on machine `from.host` (its own name for itself). Returns `{ text }`, what the tool returns. Messages and new sessions say which machine the caller is on, named as it is set up here, so a reply can be routed back. The approval for creating or closing sessions was asked on the calling machine, so none is asked here. A `machine` in `args` is ignored: a call isn't forwarded again. `compact_session` is refused: a session only compacts itself.
 
 A client of this Mandor can show those machines' sessions too, without knowing their addresses or tokens:
 
