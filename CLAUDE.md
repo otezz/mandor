@@ -54,6 +54,9 @@ package/linux.sh rpm      # or deb; ends with the package's name
 APPLE_SIGNING_IDENTITY="Mandor Local Signing" package/mac.sh app
 ```
 
+Build it in the same folder and with the same `MANDOR_BUILD` each time: release builds are
+incremental, and one from another worktree optimises all of Mandor's own code again.
+
 A stable identity keeps macOS privacy grants across builds; an ad hoc signature resets them. The
 version is in `backend/Cargo.toml` (and its `Cargo.lock`); the package's release number is the count
 of commits. A pushed `v*` tag has GitHub build and attach all packages

@@ -28,3 +28,5 @@ debug = false
 
 [profile.release]
 strip = true
+# Only what changed is optimised again, a fraction of the work. native/web/build.sh turns it off.
+incremental = true
