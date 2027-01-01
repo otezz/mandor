@@ -10,7 +10,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use mandor_ui::api::{Api, access};
-use mandor_ui::app::{App, Confirm, Dialog, Frame, From, HIDDEN, LOGIN_ID, Menu, Only, Target};
+use mandor_ui::app::{
+    App, Confirm, Dialog, Frame, From, HIDDEN, LOGIN_ID, Menu, Only, SCHEME, Target,
+};
 use mandor_ui::find::Find;
 use mandor_ui::settings::Section;
 use mandor_ui::{demo, gallery, style, views};
@@ -317,7 +319,9 @@ fn main() {
     env_logger::init();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let hidden = args.iter().any(|a| a == HIDDEN);
-    args.retain(|a| a != HIDDEN);
+    rune::url_schemes([SCHEME]);
+    // Rune finds the links by itself.
+    args.retain(|a| a != HIDDEN && !a.starts_with(&format!("{SCHEME}://")));
     let only = Only::asked_for();
     // Not for pictures and tests, nor for a window next to the one there is.
     let main = args.is_empty() && only.is_none();
@@ -342,6 +346,7 @@ fn main() {
     .on_placement(App::placed)
     .on_close_request(App::close_asked)
     .on_close(App::closing)
+    .on_open_url(App::open_address)
     .app_id(ID);
     if !main {
         return window.run();
@@ -352,6 +357,9 @@ fn main() {
         Some(place) => window.window_placement(place),
         None => window,
     };
+    let front = window.handle();
+    // Started again, with a link or without: with the token of that start, if it has one.
+    let window = window.on_open_args(move |_, _, _| front.open());
     let window = window.keep_running();
     stay(window.handle());
     match hidden && file.is_some_and(|f| App::stays_in_tray(&f)) {

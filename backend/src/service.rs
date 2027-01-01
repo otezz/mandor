@@ -238,13 +238,21 @@ fn missing(known: &str, has: impl Fn(&str) -> bool) -> Vec<(String, String)> {
 /// A command for a program with a window. It isn't to end with this service, and gets the
 /// desktop's environment from systemd.
 pub fn apart(program: &str) -> Command {
-    match is_this() {
-        true => as_a_unit(program),
-        false => Command::new(program),
-    }
+    apart_with(program, None)
 }
 
-fn as_a_unit(program: &str) -> Command {
+/// The same, with a variable more in its environment.
+pub fn apart_with(program: &str, set: Option<(&str, &str)>) -> Command {
+    let mut command = match is_this() {
+        true => as_a_unit(program, set.map(|(name, _)| name)),
+        false => Command::new(program),
+    };
+    command.envs(set);
+    command
+}
+
+/// `passed` is a variable of the command's own environment that the program gets too.
+fn as_a_unit(program: &str, passed: Option<&str>) -> Command {
     let mut command = Command::new("systemd-run");
     command.args(["--user", "--quiet", "--collect", "--same-dir"]);
     // Zed's command, for one, starts the editor and ends, which would take the editor along.
@@ -253,6 +261,9 @@ fn as_a_unit(program: &str) -> Command {
         let mut set = std::ffi::OsString::from("--setenv=PATH=");
         set.push(path);
         command.arg(set);
+    }
+    if let Some(name) = passed {
+        command.arg(format!("--setenv={name}"));
     }
     command.arg("--").arg(program);
     command
@@ -318,9 +329,16 @@ mod tests {
 
     #[test]
     fn what_a_launcher_started_outlives_it() {
-        let command = as_a_unit("zed");
+        let command = as_a_unit("zed", None);
         let args: Vec<_> = command.get_args().collect();
         assert!(args.contains(&"--property=KillMode=process".as_ref()));
         assert_eq!(args[args.len() - 2..], ["--", "zed"]);
+    }
+
+    #[test]
+    fn a_variable_is_passed_on_before_the_program() {
+        let command = as_a_unit("zed", Some("TOKEN"));
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args[args.len() - 3..], ["--setenv=TOKEN", "--", "zed"]);
     }
 }

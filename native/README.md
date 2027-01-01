@@ -129,7 +129,8 @@ Its API is listed in `docs/api-index.md` in its own repository.
   for this phone alone. Pressing one opens its session, and the session on screen makes none. Not on
   an iPhone, as that needs a paid Apple account.
 - [x] Notifications: Mandor sends them, and holds them back while this window has the focus. The
-      window plays the bell; the sound can be chosen and tried
+      window plays the bell; the sound can be chosen and tried. On Linux, pressing one opens its
+      session in this window, which comes to the front where the desktop lets it
 - [x] What needs you: a list in the title bar and the sidebar's footer, a line across the window
       while Mandor can't be reached, limits and MCP servers in view under the message box
 - [x] Settings: general, appearance (theme, custom themes), sessions, notifications, groups,

@@ -32,6 +32,37 @@ pub fn open_url(url: String) -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Opens the window at `link`, or brings the one there is to the front: it gets what a second
+/// start was given. `token` is the desktop's leave to come to the front.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn open_window(
+    window: &std::path::Path,
+    link: Option<String>,
+    token: Option<String>,
+) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    const TOKEN: &str = "XDG_ACTIVATION_TOKEN";
+    let program = window.to_str().ok_or("the window's path isn't text")?;
+    let token = token.as_deref().map(|t| (TOKEN, t));
+    let mut cmd = crate::service::apart_with(program, token);
+    if token.is_none() {
+        // One that Mandor itself was started with is used up.
+        cmd.env_remove(TOKEN);
+    }
+    let child = cmd
+        .args(link)
+        .env_remove("DESKTOP_STARTUP_ID")
+        // Ctrl+C in Mandor's terminal isn't for the window.
+        .process_group(0)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("couldn't run `{program}`: {e}"))?;
+    reap_in_background(child);
+    Ok(())
+}
+
 /// GUI editors whose CLI opens a folder passed as its last argument.
 const KNOWN_EDITORS: &[(&str, &str)] = &[
     ("VS Code", "code"),
@@ -467,6 +498,36 @@ mod tests {
                 && lines[0].ends_with(&*dir.file_name().unwrap().to_string_lossy())
         );
         assert_eq!(lines[1], path);
+    }
+
+    #[test]
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn the_window_gets_the_link_as_one_argument_and_the_token() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mandor-window {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let window = dir.join("window");
+        let script = "#!/bin/sh\ncd \"${0%/*}\"\n\
+                      echo \"$#|$1|$XDG_ACTIVATION_TOKEN\" > new && mv new out\n";
+        std::fs::write(&window, script).unwrap();
+        std::fs::set_permissions(&window, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let out = dir.join("out");
+        let started = |link: Option<&str>, token: Option<&str>| {
+            let _ = std::fs::remove_file(&out);
+            super::open_window(&window, link.map(Into::into), token.map(Into::into)).unwrap();
+            for _ in 0..100 {
+                if let Ok(text) = std::fs::read_to_string(&out) {
+                    return text;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            String::new()
+        };
+        let odd = "mandor://session/a b;$(c)";
+        assert_eq!(started(Some(odd), Some("t1")), format!("1|{odd}|t1\n"));
+        assert_eq!(started(None, None), "0||\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

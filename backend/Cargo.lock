@@ -1555,6 +1555,7 @@ dependencies = [
  "url",
  "vt100",
  "web-push-native",
+ "zbus",
 ]
 
 [[package]]

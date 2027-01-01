@@ -7,6 +7,9 @@ use crate::app::App;
 
 use crate::session_tools::{record_flag, Settings};
 
+#[cfg(all(unix, not(target_os = "macos")))]
+mod bus;
+
 /// The user is at one of the clients, which shows what happens.
 fn looking(app: &App) -> bool {
     app.state::<crate::client_api::Viewing>()
@@ -48,9 +51,9 @@ pub fn send(
         return;
     }
     if desktop && !looking {
-        let (t, b) = (title.clone(), body.clone());
+        let (t, b, id) = (title.clone(), body.clone(), session_id.clone());
         crate::task::spawn_blocking(move || {
-            if let Err(e) = show_notification(&t, &b) {
+            if let Err(e) = show_notification(&t, &b, id) {
                 eprintln!("[mandor] notification: {e}");
             }
         });
@@ -60,28 +63,45 @@ pub fn send(
     });
 }
 
-/// Send a desktop notification via notify-rust (the same path `notify-send`
-/// uses).
-fn show_notification(title: &str, body: &str) -> Result<(), String> {
-    // App name is deliberately NOT "Mandor": GNOME resolves that to the running
-    // Mandor.desktop and then suppresses its banners (shows them only in the
-    // tray). A name with no matching .desktop is treated as a generic
-    // notification and always banners; the icon still ties it to Mandor.
-    let handle = notify_rust::Notification::new()
+// App name is deliberately NOT "Mandor": GNOME resolves that to the running
+// Mandor.desktop and then suppresses its banners (shows them only in the
+// tray). A name with no matching .desktop is treated as a generic
+// notification and always banners; the icon still ties it to Mandor.
+const APP_NAME: &str = "Mandor Sessions";
+
+/// Pressing it opens the window, with the session it is about.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn show_notification(title: &str, body: &str, session_id: Option<String>) -> Result<(), String> {
+    let window = crate::cli::window();
+    let shown = bus::show(APP_NAME, title, body, window.is_some()).map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let (Some(pressed), Some(window)) = (shown.wait(), window) else {
+            return;
+        };
+        let link = session_id.as_deref().map(link);
+        if let Err(e) = crate::programs::open_window(&window, link, pressed.token) {
+            eprintln!("[mandor] notification: {e}");
+        }
+    });
+    Ok(())
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn show_notification(title: &str, body: &str, _: Option<String>) -> Result<(), String> {
+    notify_rust::Notification::new()
         .summary(title)
         .body(body)
         .icon("mandor")
-        .appname("Mandor Sessions")
+        .appname(APP_NAME)
         .show()
-        .map_err(|e| e.to_string())?;
-    // GNOME Shell maps the sender to Mandor.desktop by PID, then destroys the
-    // notification the moment the sender's D-Bus connection goes away. The
-    // handle owns that connection, so keep it until the notification closes.
-    #[cfg(all(unix, not(target_os = "macos")))]
-    std::thread::spawn(move || handle.wait_for_action(|_| {}));
-    #[cfg(not(all(unix, not(target_os = "macos"))))]
-    let _ = handle;
-    Ok(())
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+/// What the window takes for a session.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn link(session_id: &str) -> String {
+    format!("mandor://session/{session_id}")
 }
 
 fn settings(app: &App, profile: Option<&str>) -> Settings {
@@ -132,5 +152,11 @@ mod tests {
     fn kinds_name_themselves_for_devices() {
         let kinds = [Kind::Question, Kind::Approval, Kind::Done].map(Kind::as_str);
         assert_eq!(kinds, ["question", "approval", "done"]);
+    }
+
+    #[test]
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn a_link_names_the_session() {
+        assert_eq!(link("5e-1f"), "mandor://session/5e-1f");
     }
 }

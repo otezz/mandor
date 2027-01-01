@@ -65,7 +65,7 @@ use chats::{ChatMsg, Chats};
 use compose::Added;
 pub use computers::Way;
 pub use connect::{Connecting, Whom};
-pub use device::{Device, Registration};
+pub use device::{Device, Registration, SCHEME};
 pub use find::FIND;
 pub use folders::{PickFor, Picking};
 pub use mcp::{Act, Servers};
@@ -670,7 +670,7 @@ impl App {
                         }
                         self.leave_out();
                         self.restore_current();
-                        self.open_told_before();
+                        self.open_told_before(machine.as_deref());
                         self.settle_split();
                         self.keep_view();
                         self.see_current();

@@ -9,6 +9,8 @@ use super::page::Push;
 use super::{App, Msg, Shown};
 use crate::api::Api;
 
+/// Of the links that Mandor opens.
+pub const SCHEME: &str = "mandor";
 const SESSION: &str = "mandor://session/";
 
 /// What the phone's program does for them.
@@ -311,5 +313,19 @@ mod tests {
         assert_eq!(app.current, Some(demo::here("titles")));
         app.open_address("mandor://else/config", &mut Tx::default());
         assert_eq!(app.current, Some(demo::here("titles")));
+    }
+
+    #[test]
+    fn a_closed_session_isnt_waited_for() {
+        let mut app = demo::app();
+        app.open_address("mandor://session/gone", &mut Tx::default());
+        app.open_told_before(Some("studio"));
+        assert!(app.told.is_some(), "this computer's list tells");
+        app.open_told_before(None);
+        assert!(app.told.is_none());
+        let (mut app, _) = phone();
+        app.open_told("gone");
+        app.open_told_before(None);
+        assert!(app.told.is_some(), "another computer may have it");
     }
 }

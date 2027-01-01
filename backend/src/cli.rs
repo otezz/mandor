@@ -307,7 +307,7 @@ fn open() -> Result<(), String> {
 }
 
 /// The window's program, beside this one.
-fn window() -> Option<PathBuf> {
+pub fn window() -> Option<PathBuf> {
     let own = crate::restart::own_program().ok()?;
     beside(&own)
 }

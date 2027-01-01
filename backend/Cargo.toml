@@ -11,7 +11,6 @@ serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
 portable-pty = "0.9.0"
 base64 = "0.22.1"
-notify-rust = "4"
 axum = { version = "0.8.9", features = ["ws"] }
 tower-http = { version = "0.7.0", features = ["fs", "compression-gzip", "compression-br"] }
 tokio = { version = "1.53.1", features = ["sync", "rt", "macros", "net", "io-util", "rt-multi-thread", "signal", "time"] }
@@ -38,6 +37,13 @@ memchr = "2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# Notifications on the desktop.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus = "5"
+
+[target.'cfg(not(all(unix, not(target_os = "macos"))))'.dependencies]
+notify-rust = "4"
 
 [profile.release]
 strip = true

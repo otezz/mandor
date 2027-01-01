@@ -146,20 +146,26 @@ impl App {
 
     /// Opens the session a notification was about, once it is known.
     pub fn open_told(&mut self, id: &str) {
+        match self.find_told(id) {
+            Some(at) => self.open(at),
+            None => {
+                self.told = Some(id.to_owned());
+                self.load(None);
+            }
+        }
+    }
+
+    fn find_told(&self, id: &str) -> Option<SessionRef> {
         // Elsewhere Mandor passes other computers on, and theirs notify by themselves.
         let known = self.sections.iter();
-        let known = known.filter(|s| self.phone || s.place.machine.is_none());
-        let at = known
+        known
+            .filter(|s| self.phone || s.place.machine.is_none())
             .flat_map(|s| s.list.sessions.iter().map(move |one| (s, one)))
             .find(|(_, one)| one.id == id)
             .map(|(s, one)| SessionRef {
                 place: s.place.clone(),
                 id: one.id.clone(),
-            });
-        match at {
-            Some(at) => self.open(at),
-            None => self.told = Some(id.to_owned()),
-        }
+            })
     }
 
     pub fn push(&self) -> Option<Push> {
@@ -213,10 +219,15 @@ impl App {
         });
     }
 
-    /// After a list was read.
-    pub(super) fn open_told_before(&mut self) {
-        if let Some(id) = self.told.take() {
-            self.open_told(&id);
+    /// After the list of `machine` was read.
+    pub(super) fn open_told_before(&mut self, machine: Option<&str>) {
+        let Some(id) = self.told.take() else { return };
+        match self.find_told(&id) {
+            Some(at) => self.open(at),
+            // Once this Mandor's list is there, a session that isn't in it was closed. A phone
+            // may still read those of other computers.
+            None if self.phone || machine.is_some() => self.told = Some(id),
+            None => {}
         }
     }
 }
