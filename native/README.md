@@ -134,7 +134,7 @@ Its API is listed in `docs/api-index.md` in its own repository.
       while Mandor can't be reached, limits and MCP servers in view under the message box
 - [x] Settings: general, appearance (theme, custom themes), sessions, notifications, groups,
       profiles, machines, claude executable, remote access (Mandor never tells the token)
-- [x] A link is dragged out of a reply to another program, such as a browser
+- [x] A link is dragged out of a reply to another program, such as a browser, and so is selected text
 - [x] The folder and branch under the session's name; a press opens the folder in any editor
       or terminal found, and the one used last has a button of its own
 - [x] Folder picker: typed and pasted paths, new folders, recent ones, on other machines too

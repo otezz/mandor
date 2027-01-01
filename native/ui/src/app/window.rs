@@ -367,8 +367,11 @@ impl App {
                 if a.over_link.as_deref() != url {
                     a.over_link = url.map(str::to_owned);
                     a.link_drawn = None;
+                    a.link_selected = false;
                 }
             },
+            selected: self.link_selected,
+            select: |a, selected| a.link_selected = selected,
             named: Self::draw_link,
             picture: |a| a.link_drawn.as_ref()?.1.clone(),
         }
@@ -397,7 +400,11 @@ impl App {
 
     /// Copies what was selected in a conversation, if that is wanted.
     pub fn selection_changed(&mut self, change: &SelectionChange, tx: &mut Tx) {
-        tx.live_only();
+        if change.cleared() && self.link_selected {
+            self.link_selected = false;
+        } else {
+            tx.live_only();
+        }
         if !self.copy_on_select || change.dragging() {
             return;
         }

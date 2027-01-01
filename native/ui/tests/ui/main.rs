@@ -3,6 +3,7 @@
 
 mod chat;
 mod consistency;
+mod drag_selection;
 mod find;
 mod menus;
 mod own;

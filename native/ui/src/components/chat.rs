@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rune::{
     DragImage, DragItem, El, GrowthSpec, Icon, Image, KeyboardDismissMode, Pixels, ScrollSpec,
-    SurfaceFit, TextHighlight, Tx, col, el, row, text,
+    SelectedText, SurfaceFit, TextHighlight, Tx, col, el, row, text,
 };
 use rune_kit::{Case, CodeFrame, Highlight, Markdown};
 
@@ -296,6 +296,10 @@ pub struct Links<S> {
     pub over: Option<String>,
     /// Is told when that changes.
     pub enter: fn(&mut S, Option<&str>),
+    /// The pointer is on a selected part of it, so a drag carries the selection.
+    pub selected: bool,
+    /// Is told when that may have changed.
+    pub select: fn(&mut S, bool),
     /// Is told the words of that one, to have a `link_chip` with them drawn.
     pub named: fn(&mut S, &Ui, &str, &mut Tx),
     /// That, once it is drawn: it is under the pointer while the link is dragged.
@@ -361,8 +365,27 @@ fn link_words(el: &El, url: &str) -> impl Fn(usize) -> Option<String> + 'static 
     }
 }
 
+/// Whether the byte `at` of the text `content` under the pointer is selected. Items of a list have
+/// no keys, so of two that say the same it can't tell which one is.
+fn is_selected(content: &str, at: usize, tx: &Tx) -> bool {
+    let under_pointer = |t: &SelectedText| {
+        let keys = t.path().split('/').filter(|part| !part.starts_with('#'));
+        tx.is_hovered(&keys.collect::<Vec<_>>().join("/"))
+    };
+    let covers = |t: &SelectedText| {
+        let range = t.range();
+        range.contains(&at)
+            && t.len() == content.len()
+            && content.get(range) == Some(t.text())
+            && under_pointer(t)
+    };
+    tx.text_selection()
+        .is_some_and(|selection| selection.texts.iter().any(covers))
+}
+
 /// Has the text with the link `url` carry it when it is dragged. All of the text would be, so
-/// this is only for while the pointer is on that link: elsewhere a drag selects.
+/// this is only for while the pointer is on that link: elsewhere a drag selects. Rune drags the
+/// selection by itself, unless the text there carries something.
 fn carries_link<S: 'static>(mut el: El, url: &str, ui: &Ui, links: &Links<S>) -> El {
     if !holds_link(&el, url) {
         return el;
@@ -376,15 +399,23 @@ fn carries_link<S: 'static>(mut el: El, url: &str, ui: &Ui, links: &Links<S>) ->
     if !has_link(&el, url) {
         return el;
     }
-    let (ui, named, picture) = (*ui, links.named, links.picture);
+    let (ui, named, picture, select) = (*ui, links.named, links.picture, links.select);
     let words = link_words(&el, url);
+    let content = el.text.as_ref().map(|t| t.content.to_string());
+    let content = content.unwrap_or_default();
     let url = url.to_owned();
-    el.on_hover_offset(move |s: &mut S, at, tx| {
-        if let Some(words) = at.and_then(&words) {
+    let el = el.on_hover_offset(move |s: &mut S, at, tx| {
+        // Nothing is told while a button is down.
+        let Some(at) = at else { return };
+        select(s, is_selected(&content, at, tx));
+        if let Some(words) = words(at) {
             named(s, &ui, &words, tx);
         }
-    })
-    .drag_out(move |s: &S| {
+    });
+    if links.selected {
+        return el;
+    }
+    el.drag_out(move |s: &S| {
         let item = DragItem::new().url(&url);
         Some(match picture(s).or_else(no_picture) {
             Some(image) => item.image(image),

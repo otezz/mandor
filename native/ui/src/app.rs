@@ -374,6 +374,8 @@ pub struct App {
     pub locations: HashMap<SessionRef, Location>,
     /// The link in a conversation that the pointer is on.
     pub over_link: Option<String>,
+    /// It is on a selected part of that.
+    link_selected: bool,
     /// The words of that, and what is under the pointer while it is dragged.
     link_drawn: Option<(String, Option<DragImage>)>,
     /// The Mandor to talk to is the one on this computer, so it can be started.
@@ -477,6 +479,7 @@ impl App {
             rung: HashSet::new(),
             locations: HashMap::new(),
             over_link: None,
+            link_selected: false,
             link_drawn: None,
             own_mandor: false,
             starting: false,
