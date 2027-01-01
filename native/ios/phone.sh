@@ -18,7 +18,8 @@ cd "$here"
 if [ "$again" != --again ]; then
     # One version for the Rust and the C code alike, else they don't link.
     export IPHONEOS_DEPLOYMENT_TARGET=15.0
-    cargo build -p mandor-ios --locked --release --target aarch64-apple-ios
+    MANDOR_BUILD_NUMBER=$(git rev-list --count HEAD) \
+        cargo build -p mandor-ios --locked --release --target aarch64-apple-ios
 fi
 
 # Xcode uses a saved profile for as long as it is valid, so a new one needs the old out of the way.

@@ -9,6 +9,8 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 build=${MANDOR_BUILD:-$repo/target}
 mkdir -p "$build/bin"
 cd "$repo"
+# The programs show it next to their version, and the packages are numbered by it.
+export MANDOR_BUILD_NUMBER=${MANDOR_BUILD_NUMBER:-$(git rev-list --count HEAD)}
 
 page() {
     [ "${MANDOR_PAGE:-}" != ready ] || return 0

@@ -8,6 +8,8 @@ native=$(cd "$(dirname "$0")/.." && pwd)
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$native/target}
 out=$CARGO_TARGET_DIR/web
 cd "$native"
+# The page shows it next to its version.
+export MANDOR_BUILD_NUMBER=${MANDOR_BUILD_NUMBER:-$(git rev-list --count HEAD)}
 rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]\{7\}\).*/\1/p' Cargo.toml)
 rune=$(ls -d ~/.cargo/git/checkouts/rune-*/"$rev" | head -1)
 flags=()

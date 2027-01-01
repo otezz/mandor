@@ -819,7 +819,8 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
 
 fn app_info() -> Value {
     json!({
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": crate::version::VERSION,
+        "build": crate::version::build(),
         "description": env!("CARGO_PKG_DESCRIPTION"),
         "host": crate::machines::self_host(),
         "instance": crate::backend::instance(),

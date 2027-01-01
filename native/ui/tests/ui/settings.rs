@@ -439,3 +439,14 @@ fn nothing_covers_the_words_with_the_largest_text() {
     let ([x, y, w, h], button) = (rect("words-Mandor"), rect("forget-access"));
     assert!(w >= 150.0 && (x + w <= button[0] || y + h <= button[1]));
 }
+
+#[test]
+fn the_app_tells_its_own_build_even_without_a_connection() {
+    let about = window(demo::settings(Section::About), (1240.0, 900.0));
+    assert_eq!(keys(&about, "setting-")[..2], ["Version", "This app"]);
+    let mut rt = phone(Section::Computers);
+    rt.state.trouble = Some("It is off.".into());
+    rt.invalidate();
+    rt.frame(0.02);
+    assert!(rt.find("setting-This app").is_some());
+}

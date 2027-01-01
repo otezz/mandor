@@ -34,6 +34,7 @@ mod shell_path;
 mod store;
 mod task;
 mod unsent;
+mod version;
 mod webserver;
 mod worktree;
 

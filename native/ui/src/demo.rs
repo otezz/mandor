@@ -14,6 +14,7 @@ use crate::sessions::{
 use crate::settings::{self, Profile, Program, Programs, Remote};
 use crate::start::{Earlier, Folder};
 use crate::terminal::Terminal;
+use crate::version::Built;
 
 const NOW: u64 = 1_800_000_000_000;
 const MINUTE: u64 = 60_000;
@@ -673,6 +674,10 @@ fn config() -> Vec<Value> {
 /// The settings page, with some things found on the computer.
 pub fn settings(section: settings::Section) -> App {
     let mut app = app();
+    app.built = Built {
+        manifest: "version = \"0.13.0\"",
+        number: Some("519"),
+    };
     app.open_settings();
     let page = app.settings.as_mut().unwrap();
     page.section = section;
@@ -690,11 +695,11 @@ pub fn settings(section: settings::Section) -> App {
     }];
     page.at_login = Some(false);
     page.on_boot = Some(true);
-    page.version = "0.11.0".into();
+    page.version = "0.13.0, build 524".into();
     page.host = "desk".into();
     page.checked = [(
         "studio".into(),
-        "Works: studio-mac with Mandor 0.11.0".into(),
+        "Works: studio-mac with Mandor 0.13.0, build 524".into(),
     )]
     .into();
     app.machines = Some(vec![

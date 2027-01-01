@@ -59,6 +59,7 @@ const HASTE: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_secs(1);
 
 const READ_COMMANDS: &[&str] = &[
+    "app_info",
     "session_list",
     "get_store",
     "get_profiles",

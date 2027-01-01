@@ -26,6 +26,7 @@ min=26
 # The NDK names the 32-bit one differently from Rust.
 clang=$ndk/${triple/#armv7-/armv7a-}$min-clang
 cd "$native"
+number=$(git rev-list --count HEAD)
 
 upper=$(tr 'a-z-' 'A-Z_' <<< "$triple")
 export "CC_${triple//-/_}=$clang" "AR_${triple//-/_}=$ndk/llvm-ar"
@@ -35,7 +36,7 @@ export "CARGO_TARGET_${upper}_LINKER=$clang"
 [ "$abi" != armeabi-v7a ] || export "CARGO_TARGET_${upper}_RUSTFLAGS=-C target-feature=+neon"
 flags=(--locked -p mandor-android --target "$triple")
 [ "$profile" = debug ] || flags+=(--release)
-cargo build "${flags[@]}"
+MANDOR_BUILD_NUMBER=$number cargo build "${flags[@]}"
 so=$target/$triple/$profile/libmandor_android.so
 
 rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]\{7\}\).*/\1/p' Cargo.toml)
@@ -73,7 +74,7 @@ cp -r android/res/. "$out/res"
 "$tools/aapt2" compile --dir "$out/res" -o "$out/res.zip"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../backend/Cargo.toml | head -1)
 "$tools/aapt2" link -I "$android" --version-name "$version" \
-    --version-code "$(git rev-list --count HEAD)" --manifest android/AndroidManifest.xml -o "$out/raw.apk" "$out/res.zip"
+    --version-code "$number" --manifest android/AndroidManifest.xml -o "$out/raw.apk" "$out/res.zip"
 "$ndk/llvm-strip" --strip-debug -o "$out/apk/lib/$abi/libmandor_android.so" "$so"
 # Not compressed, so that Android runs the library from where it is.
 (cd "$out/apk" && zip -q "$out/raw.apk" classes*.dex && zip -q0 "$out/raw.apk" lib/*/*.so)

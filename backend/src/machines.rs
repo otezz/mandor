@@ -431,7 +431,7 @@ pub fn machine_delete(app: App, id: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Reaches the machine and checks the token: `{ host, version }`.
+/// Reaches the machine and checks the token: `{ host, version, build }`.
 pub async fn machine_check(id: String) -> Result<Value, String> {
     crate::task::spawn_blocking(move || {
         let m = load()
@@ -443,7 +443,7 @@ pub async fn machine_check(id: String) -> Result<Value, String> {
         if let Some(h) = &host {
             update_host(&m.id, h);
         }
-        Ok(json!({ "host": host, "version": info["version"] }))
+        Ok(json!({ "host": host, "version": info["version"], "build": info["build"] }))
     })
     .await
     .map_err(|e| e.to_string())?

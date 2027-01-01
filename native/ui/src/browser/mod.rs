@@ -2,13 +2,18 @@
 
 mod push;
 
+use std::cell::Cell;
+
 use rune::AppSpec;
 
 use crate::api::Api;
 use crate::app::{App, Only};
+use crate::version::Built;
 use crate::{style, views};
 
 pub use push::{ask, look, on_open as on_notification, turn_off, turn_on};
+
+thread_local!(static BUILT: Cell<Built> = const { Cell::new(Built { manifest: "", number: None }) });
 
 fn load() -> App {
     let window = web_sys::window();
@@ -17,6 +22,7 @@ fn load() -> App {
     // The browser has a cookie that lets it in.
     let api = Api::new(from.unwrap_or_default(), String::new(), false);
     let mut app = App::new(Some(api));
+    app.built = BUILT.get();
     app.remember_in("mandor/window.json".into());
     let touch = window.is_some_and(|w| push::matches(&w, "(pointer: coarse)"));
     app.in_page(rune::web::current_url().unwrap_or_default(), touch);
@@ -26,7 +32,8 @@ fn load() -> App {
     app
 }
 
-pub fn run() {
+pub fn run(built: Built) {
+    BUILT.set(built);
     rune::App::new(AppSpec::<App> {
         families: (style::SANS, style::MONO),
         setup: Some(|app, waker| {

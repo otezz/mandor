@@ -20,6 +20,7 @@ rune::android_main!(start);
 
 fn start() {
     mandor_ui::phone::run_with(Phone {
+        built: mandor_ui::built!(),
         device: Some(&PUSH),
         scanner: Some(&scan::Camera),
         camera: Some(&shoot::Shoot),

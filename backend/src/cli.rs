@@ -12,6 +12,7 @@ mod new;
 use crate::older;
 use crate::service;
 use crate::store::{self, RemoteConfig};
+use crate::version;
 
 const HELP: &str = "\
 Mandor runs claude sessions in the background, for its window, a browser and phones.
@@ -114,7 +115,7 @@ pub fn run() -> ExitCode {
         Ok(Asked::Restart { when_idle: false }) => stop().and_then(|()| start_and_wait()),
         Ok(Asked::Service(on)) => at_boot(on),
         Ok(Asked::Version) => {
-            println!("mandor {}", env!("CARGO_PKG_VERSION"));
+            println!("mandor {}", version::own());
             Ok(())
         }
         Ok(Asked::Help) => {
@@ -359,7 +360,7 @@ fn status() -> Result<(), String> {
     let (config, info) = match find()? {
         Found::Own(config, info) => (config, info),
         Found::Older(info) => {
-            let version = info["version"].as_str().unwrap_or("before 0.13");
+            let version = version::told(&info).unwrap_or_else(|| "before 0.13".into());
             println!("An older Mandor, {version}, is running");
             return Ok(());
         }
@@ -368,7 +369,7 @@ fn status() -> Result<(), String> {
     let list = ask(&config, "session_list")?.unwrap_or_default();
     let sessions = list["sessions"].as_array().map_or(&[][..], Vec::as_slice);
     let live = sessions.iter().filter(|s| s["live"] == true).count();
-    let version = info["version"].as_str().unwrap_or("?");
+    let version = version::told(&info).unwrap_or_else(|| "?".into());
     println!(
         "Mandor {version} is running, with {live} of {} sessions active",
         sessions.len()

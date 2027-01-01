@@ -3,7 +3,7 @@
 
 use rune::El;
 
-use super::{act, event_line, flag_copy, notify, rows};
+use super::{act, event_line, flag_copy, notify, rows, this_app};
 use crate::app::{App, Confirm, Dialog, Way};
 use crate::components::icons::BACK;
 use crate::components::*;
@@ -57,6 +57,7 @@ fn first_page(app: &App, ui: &Ui, state: &Result<(), String>) -> Vec<El> {
         "Follows the text size in the phone's own settings.",
         nothing(),
     ));
+    all.push(this_app(app, ui));
     let name = app.main_name();
     all.push(setting_head(ui, &format!("Settings of {name}")).key("main-settings"));
     if state.is_err() {

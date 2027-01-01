@@ -726,13 +726,17 @@ fn about(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
         true => ". A newer one is installed: restart to use it.",
         false => "",
     };
-    let version = format!("{} on {}{newer}", page.version, page.host);
+    let version = match page.version.is_empty() {
+        true => "Not known yet".to_owned(),
+        false => format!("{}, on {}{newer}", page.version, page.host),
+    };
     let restart = match app.waits_to_restart() {
         true => "Waits until no session is busy.",
         false => "Its sessions stop, and start again when resuming after a restart is on.",
     };
     vec![
         setting_row(ui, "Version", &version, nothing()),
+        this_app(app, ui),
         setting_row(
             ui,
             "Restart Mandor",
@@ -753,6 +757,11 @@ fn about(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
             ask("quit", "Quit", Confirm::Quit),
         ),
     ]
+}
+
+/// It can be another build than the Mandor it talks to.
+fn this_app(app: &App, ui: &Ui) -> El {
+    setting_row(ui, "This app", &app.built.to_string(), nothing())
 }
 
 /// How Mandor is reached, by this window too.

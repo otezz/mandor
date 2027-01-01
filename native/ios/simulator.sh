@@ -12,7 +12,8 @@ cd "$here"
 # As phone.sh has it.
 export IPHONEOS_DEPLOYMENT_TARGET=15.0
 # Without an identity of its own the app gets no keychain, and forgets its connections.
-cargo rustc -p mandor-ios --locked --target aarch64-apple-ios-sim -- \
+MANDOR_BUILD_NUMBER=$(git rev-list --count HEAD) \
+    cargo rustc -p mandor-ios --locked --target aarch64-apple-ios-sim -- \
     -C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$here/ios/simulator.entitlements"
 ios/bundle.sh "$target/aarch64-apple-ios-sim/debug/mandor-ios" "$out" --target sim --debug
 codesign --force --sign - --timestamp=none "$out/Mandor.app/PlugIns/Share.appex"

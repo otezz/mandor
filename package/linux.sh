@@ -5,11 +5,11 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 export MANDOR_BUILD=${MANDOR_BUILD:-$repo/target}
-"$repo/package/build.sh"
-
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/backend/Cargo.toml" | head -1)
 # Counts up, so that a newer build always replaces an older one.
 release=$(git -C "$repo" rev-list --count HEAD)
+MANDOR_BUILD_NUMBER=$release "$repo/package/build.sh"
+
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/backend/Cargo.toml" | head -1)
 root=$MANDOR_BUILD/root
 rm -rf "$root"
 put() { install -Dm"$1" "$2" "$root/$3"; }

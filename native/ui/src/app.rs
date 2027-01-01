@@ -54,6 +54,7 @@ use crate::settings::{Page, Prefs, Programs};
 use crate::start::{Folder, Start};
 use crate::style::Ui;
 use crate::theme::{DEFAULT_THEME, Theme, builtin};
+use crate::version::Built;
 
 pub use approvals::Approval;
 pub use arrange::Dragged;
@@ -291,6 +292,8 @@ pub struct App {
     approvals_heard: u64,
     /// The request on screen, by its number, and since when.
     approval_since: Option<(u64, f64)>,
+    /// What this window, page or phone app was built from.
+    pub built: Built,
     /// A newer Mandor is installed than the one running.
     pub update: bool,
     pub when_idle: Option<bool>,
@@ -427,6 +430,7 @@ impl App {
             approvals: Vec::new(),
             approvals_heard: 0,
             approval_since: None,
+            built: Built::default(),
             update: false,
             when_idle: None,
             focused: true,

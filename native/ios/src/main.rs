@@ -11,6 +11,7 @@ use mandor_ui::phone::{self, Phone};
 
 fn main() {
     phone::run_with(Phone {
+        built: mandor_ui::built!(),
         #[cfg(target_os = "ios")]
         scanner: Some(&scan::Camera),
         #[cfg(target_os = "ios")]

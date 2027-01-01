@@ -9,6 +9,7 @@ use serde_json::json;
 use super::settings::SettingsMsg;
 use super::{App, Msg, computers};
 use crate::api::{Api, Barred, Refused, ServiceToken, Unreachable};
+use crate::version::told;
 
 /// What the credential store knows it by.
 const SERVICE: &str = "com.otezz.mandor-native";
@@ -316,10 +317,9 @@ impl App {
         if self.phone {
             self.link.call("app_info", json!({}), |info| {
                 let info = info.ok()?;
-                let word = |key: &str| info[key].as_str().unwrap_or("").to_owned();
                 Some(Msg::Settings(SettingsMsg::About {
-                    version: word("version"),
-                    host: word("host"),
+                    version: told(&info),
+                    host: info["host"].as_str().unwrap_or("").to_owned(),
                 }))
             });
         }

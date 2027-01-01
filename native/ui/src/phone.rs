@@ -7,6 +7,7 @@ use rune::{AppSpec, ColorScheme, Tx};
 
 use crate::api::Api;
 use crate::app::{App, Camera, Device, Scanner, Shared};
+use crate::version::Built;
 use crate::{demo, style, views};
 
 /// The Mandor that a test names, instead of asking for it.
@@ -44,6 +45,7 @@ fn folder() -> Option<PathBuf> {
 /// What the phone's own program can do besides.
 #[derive(Clone, Copy, Default)]
 pub struct Phone {
+    pub built: Built,
     /// Notifications while the app is closed.
     pub device: Option<&'static dyn Device>,
     pub scanner: Option<&'static dyn Scanner>,
@@ -53,13 +55,14 @@ pub struct Phone {
     pub shared: Option<fn() -> Option<PathBuf>>,
 }
 
-thread_local!(static PHONE: Cell<Phone> = const { Cell::new(Phone { device: None, scanner: None, camera: None, shared: None }) });
+thread_local!(static PHONE: Cell<Phone> = const { Cell::new(Phone { built: Built { manifest: "", number: None }, device: None, scanner: None, camera: None, shared: None }) });
 
 fn load() -> App {
     let phone = PHONE.get();
     let made_up = made_up();
     let demo = made_up.is_some();
     let mut app = made_up.unwrap_or_else(|| App::new(given()));
+    app.built = phone.built;
     app.on_phone();
     if let Some(camera) = phone.camera {
         app.on_camera(camera);

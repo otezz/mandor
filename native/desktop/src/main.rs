@@ -172,6 +172,9 @@ const SCENES: &[Scene] = &[
     ("settings-groups", |a| {
         replace(a, demo::settings(Section::Groups));
     }),
+    ("settings-about", |a| {
+        replace(a, demo::settings(Section::About))
+    }),
     ("question", |a| replace(a, demo::question())),
     ("plan", |a| replace(a, demo::plan())),
     ("limits", |a| {
@@ -289,6 +292,7 @@ fn load() -> App {
     }
     app.fixed_theme = std::env::var("MANDOR_THEME").ok();
     app.own_mandor = own_mandor();
+    app.built = mandor_ui::built!();
     app
 }
 

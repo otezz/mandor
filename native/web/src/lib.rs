@@ -3,5 +3,5 @@
 
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-    mandor_ui::browser::run();
+    mandor_ui::browser::run(mandor_ui::built!());
 }

@@ -225,7 +225,7 @@ A client of this Mandor can show those machines' sessions too, without knowing t
 - `machines_list`: `[{ id, name, url, host, hasToken }]`, the machines set up here.
 - `machine_save { machine: { id?, name, url, token? } }`: adds a machine, or changes the one with `id`, and returns it as in `machines_list`. It is saved only if it answers at `url` with `token`. Leave `token` out to keep the saved one; a new address needs it again. Never print the token: it gives full control of that machine.
 - `machine_delete { id }`.
-- `machine_check { id }`: `{ host, version }` if it can be reached, else an error that says why.
+- `machine_check { id }`: `{ host, version, build }` as its `app_info` tells them if it can be reached, else an error that says why.
 - `machine_invoke { machine, command, args? }`: runs `command` of this API on machine `machine` (its `id`) and returns its result, or its error. Commands starting with `machine` are refused: a call goes one machine far.
 - `machine_upload { machine, path }`: copies the file `path` of the Mandor machine to machine `machine`, up to 50 MB, and returns its path there. Save a client's own file with `/api/upload` first.
 - `machine_resize { machine, id, cols, rows, claim? }`: `resize_pty` for a terminal session on machine `machine`, after `claim_control` when `claim` is true. Use it rather than `machine_invoke` with a `clientId` of your own: the size then goes when the connection to that machine does.
@@ -259,7 +259,7 @@ Each message replaces the last, and ends with the socket. Mandor answers with `{
 - `create_dir { path, name }`: makes the folder `name` in `path` and returns its path.
 - `recent_dir_forget { profileId?, path }`: takes `path` off `recentDirs` in the store.
 - `POST /api/upload?token=&name=<file>` with the raw bytes: saves a file on the Mandor machine and returns `{ path }`, to reference in a message.
-- `app_info`: `{ version, description, host, instance, window }`; `host` is the machine's name for itself, `instance` is another one at each start (absent before 0.13), and `window` is always false: it is kept for older clients.
+- `app_info`: `{ version, build, description, host, instance, window }`; `build` is the number of the build, which tells two of the same version apart (null or absent when it isn't known), `host` is the machine's name for itself, `instance` is another one at each start (absent before 0.13), and `window` is always false: it is kept for older clients.
 - `get_profiles`.
 - `update_available`: true when a newer Mandor is installed than the one running. `restart_app` starts that one, which stops every session.
 - `restart_when_idle { on? }`: with `on` true Mandor restarts once no session has been busy for ten seconds, with false it no longer waits. Returns `{ on, busy }`, where `busy` has the ids of the sessions in the way, of any profile: those that work, wait for an answer, have background tasks or are incognito. Without `on` it only tells. The setting `updateWhenIdle` has Mandor do this by itself after an update is installed.

@@ -193,7 +193,7 @@ fn initialize_result(params: &Value) -> Value {
     json!({
         "protocolVersion": version,
         "capabilities": { "tools": { "listChanged": false } },
-        "serverInfo": { "name": "mandor", "version": env!("CARGO_PKG_VERSION") },
+        "serverInfo": { "name": "mandor", "version": crate::version::VERSION },
         "instructions": INSTRUCTIONS,
     })
 }

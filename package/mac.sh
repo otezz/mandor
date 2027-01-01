@@ -10,7 +10,8 @@ kind=${1:-app}
 [ $# -eq 0 ] || shift
 case $kind in app | dmg) ;; *) echo "package/mac.sh doesn't know \"$kind\"" >&2; exit 2 ;; esac
 export MACOSX_DEPLOYMENT_TARGET=13.0
-"$repo/package/build.sh" "$@"
+number=$(git -C "$repo" rev-list --count HEAD)
+MANDOR_BUILD_NUMBER=$number "$repo/package/build.sh" "$@"
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/backend/Cargo.toml" | head -1)
 image=$MANDOR_BUILD/image
@@ -19,7 +20,7 @@ rm -rf "$image"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m755 "$MANDOR_BUILD/bin/mandor" "$MANDOR_BUILD/bin/mandor-native" "$app/Contents/MacOS/"
 install -m644 "$repo/package/icons/icon.icns" "$app/Contents/Resources/icon.icns"
-sed -e "s/@version@/$version/" -e "s/@build@/$(git -C "$repo" rev-list --count HEAD)/" \
+sed -e "s/@version@/$version/" -e "s/@build@/$number/" \
     -e "s/@system@/$MACOSX_DEPLOYMENT_TARGET/" \
     "$repo/package/mac/Info.plist" > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"

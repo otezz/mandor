@@ -12,6 +12,7 @@ use crate::settings::{
     Line, Page, Prefs, Profile, Program, Programs, Remote, Section, parse_palette,
 };
 use crate::theme::DEFAULT_THEME;
+use crate::version::told;
 
 pub enum SettingsMsg {
     Programs(Programs),
@@ -99,10 +100,9 @@ impl App {
                 api.invoke("get_profiles", json!({})).await,
             )));
             let info = api.invoke("app_info", json!({})).await.unwrap_or_default();
-            let word = |key: &str| info[key].as_str().unwrap_or("").to_owned();
             post(SettingsMsg::About {
-                version: word("version"),
-                host: word("host"),
+                version: told(&info),
+                host: info["host"].as_str().unwrap_or("").to_owned(),
             });
             let on_boot = api.invoke("start_on_boot", json!({})).await.ok();
             post(SettingsMsg::OnBoot(on_boot.and_then(|on| on.as_bool())));
@@ -436,8 +436,8 @@ impl App {
         self.act(&Place::default(), async move |api, _| {
             let found = match api.invoke("machine_check", json!({ "id": id })).await {
                 Ok(info) => {
-                    let word = |key: &str| info[key].as_str().unwrap_or("").to_owned();
-                    format!("Works: {} with Mandor {}", word("host"), word("version"))
+                    let host = info["host"].as_str().unwrap_or("");
+                    format!("Works: {host} with Mandor {}", told(&info))
                 }
                 Err(e) => format!("{e:#}"),
             };
