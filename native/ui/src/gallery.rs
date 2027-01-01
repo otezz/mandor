@@ -510,10 +510,10 @@ pub fn chat(app: &App, cx: &mut Cx<App>) -> El {
             ),
         ))
         .child(one(
-            "Link while it is dragged",
+            "Link or selected text while it is dragged",
             stack([
-                link_chip(ui, "a link"),
-                link_chip(
+                drag_chip(ui, "a link"),
+                drag_chip(
                     ui,
                     "a link with more words than there is room for in one line",
                 ),

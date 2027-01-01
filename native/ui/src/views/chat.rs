@@ -66,7 +66,9 @@ fn plan_page(app: &App, ui: &Ui, id: &str, plan: &Arc<str>) -> El {
         CodeActions::copy(App::copy),
         app.links(),
     );
-    reading_page(ui, format!("plan-{id}"), words).on_selection_change(App::selection_changed)
+    reading_page(ui, format!("plan-{id}"), words)
+        .on_selection_change(App::selection_changed)
+        .selection_drag_image(App::selection_picture)
 }
 
 /// What the header says about the session, at its end.
@@ -145,6 +147,7 @@ fn body(app: &App, ui: &Ui, at: &SessionRef) -> El {
     let build = move |app: &App, i| row(app, &ui, &row_at, i);
     transcript(&ui, transcript_key(at), rows, seen, key, build)
         .on_selection_change(App::selection_changed)
+        .selection_drag_image(App::selection_picture)
         .on_at_bottom(move |a: &mut App, at_bottom| a.set_at_bottom(&end_at, at_bottom))
 }
 

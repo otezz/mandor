@@ -378,6 +378,8 @@ pub struct App {
     link_selected: bool,
     /// The words of that, and what is under the pointer while it is dragged.
     link_drawn: Option<(String, Option<DragImage>)>,
+    /// What is under the pointer while the selected text is dragged.
+    selection_drawn: Option<window::SelectionDrawn>,
     /// The Mandor to talk to is the one on this computer, so it can be started.
     pub own_mandor: bool,
     /// It was started and isn't there yet.
@@ -481,6 +483,7 @@ impl App {
             over_link: None,
             link_selected: false,
             link_drawn: None,
+            selection_drawn: None,
             own_mandor: false,
             starting: false,
             frame: None,
@@ -538,6 +541,7 @@ impl App {
         }
         self.keep_look();
         self.name_window(tx);
+        self.redraw_selection(tx);
         if self.over {
             tx.quit();
         }

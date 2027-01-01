@@ -7,7 +7,8 @@ use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
 use rune::login_item::{self, LoginItemOptions, LoginItemStatus};
 use rune::{
-    CloseResponse, Key, KeyEvent, Mods, SelectionChange, SubtreeCaptureOptions, Tx, WindowPlacement,
+    CloseResponse, DragImage, Key, KeyEvent, Mods, SelectionChange, SubtreeCaptureOptions,
+    TextSelection, Tx, WindowPlacement,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -15,7 +16,7 @@ use serde_json::json;
 #[cfg(not(target_arch = "wasm32"))]
 use super::settings::SettingsMsg;
 use super::{App, Msg, Shown};
-use crate::components::{LINK_CHIP, Links, link_chip};
+use crate::components::{DRAG_CHIP, Links, drag_chip};
 use crate::keep;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::own;
@@ -25,6 +26,40 @@ use crate::style::Ui;
 
 /// Next to the look of the main window: the colour of each window's title bar.
 const COLORS: &str = "window-colors.json";
+
+/// How much of a selection is on its label, in characters. More than there is room for.
+const LABEL_MOST: usize = 120;
+
+/// The label of selected text, and what it was drawn for.
+pub(super) struct SelectionDrawn {
+    words: String,
+    ui: Ui,
+    zoom: f32,
+    picture: Option<DragImage>,
+}
+
+/// The start of `text` in one line.
+fn label_of(text: &str) -> String {
+    let mut label = String::new();
+    let (mut count, mut space) = (0, false);
+    for c in text.chars() {
+        if c.is_whitespace() {
+            space = count > 0;
+            continue;
+        }
+        if count >= LABEL_MOST {
+            label.push('…');
+            break;
+        }
+        if std::mem::take(&mut space) {
+            label.push(' ');
+            count += 1;
+        }
+        label.push(c);
+        count += 1;
+    }
+    label
+}
 
 const ZOOMS: [f32; 11] = [0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5];
 
@@ -253,8 +288,12 @@ impl App {
 
     /// Whether the narrow layout is on screen.
     pub(super) fn is_narrow(&self) -> bool {
-        let drawn = self.drawn.get();
-        drawn.is_some_and(|d| self.ui(d.size.0 as f32 / self.zoom).narrow)
+        self.drawn_ui().is_some_and(|ui| ui.narrow)
+    }
+
+    fn drawn_ui(&self) -> Option<Ui> {
+        let drawn = self.drawn.get()?;
+        Some(self.ui(drawn.size.0 as f32 / self.zoom))
     }
 
     /// The user closes the window: the program ends with it, unless it stays in the tray.
@@ -383,34 +422,106 @@ impl App {
             return;
         }
         self.link_drawn = Some((words.to_owned(), None));
-        let (words, zoom) = (words.to_owned(), self.zoom);
+        let owned = words.to_owned();
+        self.draw_chip(ui, words, tx, move |a, chip| {
+            if let Some((now, picture)) = &mut a.link_drawn
+                && *now == owned
+            {
+                *picture = chip;
+            }
+        });
+    }
+
+    fn draw_chip(
+        &self,
+        ui: &Ui,
+        words: &str,
+        tx: &mut Tx,
+        drawn: impl FnOnce(&mut Self, Option<DragImage>) + 'static,
+    ) {
+        let zoom = self.zoom;
         tx.capture_el_with(
-            link_chip(ui, &words),
-            LINK_CHIP,
+            drag_chip(ui, words),
+            DRAG_CHIP,
             SubtreeCaptureOptions::new(),
-            move |a: &mut Self, chip, _| match (&mut a.link_drawn, chip) {
-                (Some((now, picture)), Ok(chip)) if *now == words => {
-                    *picture = dragged_chip(&chip, zoom);
+            move |a: &mut Self, chip, tx| {
+                // Only a drag reads it, so nothing on screen has to be built again.
+                tx.live_only();
+                match chip {
+                    Ok(chip) => drawn(a, dragged_chip(&chip, zoom)),
+                    Err(e) => log::warn!("the picture of what is dragged: {e}"),
                 }
-                (_, Err(e)) => log::warn!("the picture of a link: {e}"),
-                _ => {}
             },
         );
     }
 
-    /// Copies what was selected in a conversation, if that is wanted.
+    /// Has the label of selected text drawn before it is dragged: then there is no time for it.
+    fn draw_selection(&mut self, words: String, tx: &mut Tx) {
+        let Some(ui) = self.drawn_ui().filter(|_| !words.is_empty()) else {
+            self.selection_drawn = None;
+            return;
+        };
+        let zoom = self.zoom;
+        let same = move |now: &SelectionDrawn, words: &str| {
+            now.words == words && now.ui == ui && now.zoom == zoom
+        };
+        if self
+            .selection_drawn
+            .as_ref()
+            .is_some_and(|now| same(now, &words))
+        {
+            return;
+        }
+        let owned = words.clone();
+        self.draw_chip(&ui, &words, tx, move |a, chip| {
+            if let Some(now) = &mut a.selection_drawn
+                && same(now, &owned)
+            {
+                now.picture = chip;
+            }
+        });
+        self.selection_drawn = Some(SelectionDrawn {
+            words,
+            ui,
+            zoom,
+            picture: None,
+        });
+    }
+
+    /// Draws the label anew once the theme or the zoom is another.
+    pub(super) fn redraw_selection(&mut self, tx: &mut Tx) {
+        if let Some(now) = &self.selection_drawn {
+            self.draw_selection(now.words.clone(), tx);
+        }
+    }
+
+    /// The label of `selection`, or nothing while only that of an earlier one is there.
+    pub fn selection_picture(&self, selection: &TextSelection) -> Option<DragImage> {
+        let now = self.selection_drawn.as_ref()?;
+        let picture = now.picture.as_ref()?;
+        (now.words == label_of(selection.text())).then(|| picture.clone())
+    }
+
+    /// Has a finished selection's label drawn, and copies it, if that is wanted.
     pub fn selection_changed(&mut self, change: &SelectionChange, tx: &mut Tx) {
         if change.cleared() && self.link_selected {
             self.link_selected = false;
         } else {
             tx.live_only();
         }
-        if !self.copy_on_select || change.dragging() {
+        if change.dragging() {
             return;
         }
-        let words = change.selection().map_or("", |s| s.text.as_str());
-        if !words.is_empty() {
-            tx.copy(words);
+        let Some(selection) = change.selection() else {
+            // One in another conversation may have taken its place.
+            if tx.text_selection().is_none() {
+                self.selection_drawn = None;
+            }
+            return;
+        };
+        self.draw_selection(label_of(selection.text()), tx);
+        if self.copy_on_select && !selection.text().is_empty() {
+            tx.copy(selection.text());
         }
     }
 
@@ -599,6 +710,17 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::Only;
+
+    #[test]
+    fn the_label_of_a_selection_is_the_start_of_it_in_one_line() {
+        assert_eq!(label_of("one"), "one");
+        assert_eq!(label_of(" \n one\r\n\n\ttwo  three \n"), "one two three");
+        assert_eq!(label_of(" \n\t \u{a0}"), "");
+        let most = "é".repeat(LABEL_MOST);
+        assert_eq!(label_of(&most), most);
+        assert_eq!(label_of(&format!("{most}\n ")), most);
+        assert_eq!(label_of(&"é".repeat(1_000_000)), format!("{most}…"));
+    }
 
     #[test]
     fn zoom_steps_and_stops_at_the_ends() {

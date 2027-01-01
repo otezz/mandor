@@ -4,8 +4,10 @@ use std::sync::Arc;
 
 use mandor_ui::app::{App, COMPOSER};
 use mandor_ui::chat::model::Kind;
+use mandor_ui::components::{DRAG_CHIP, drag_chip};
+use mandor_ui::pictures::dragged_chip;
 use mandor_ui::{demo, views};
-use rune::{AppSpec, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime, clipboard};
+use rune::{AppSpec, DragImage, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime, clipboard};
 
 const PAGE: &str = "https://example.com/docs";
 const BLOCKS: &str = "AAAA first words here.\n\n- BBBB in a list\n- CCCC with more\n\n> DDDD quoted\n\n| EEEE | FFFF |\n|---|---|\n| GGGG | HHHH |\n\n```rust\nfn IIII() {\n    jjjj();\n}\n```\n\nKKKK last words here.";
@@ -360,4 +362,130 @@ fn a_selection_in_the_paragraph_that_grows_is_dragged() {
     press_and_move(&mut rt, (a.0 + 10.0, a.1));
     reply(&mut rt, "AAAA still being written");
     assert_eq!(leave(&mut rt, a.1).0, Some(selected));
+}
+
+/// What is under the pointer while the selection is dragged out by `from`.
+fn picture_under(rt: &mut Runtime<App>, from: At) -> Option<DragImage> {
+    press(rt, from);
+    picture_taken(rt, from)
+}
+
+fn picture_taken(rt: &mut Runtime<App>, (x, y): At) -> Option<DragImage> {
+    rt.pointer_move(x + 20.0, y);
+    rt.pointer_move(-20.0, y);
+    let carried = rt.take_drag_out().expect("a drag").item;
+    rt.pointer_up(-20.0, y);
+    settle(rt);
+    carried.drag_image().cloned()
+}
+
+fn label(rt: &mut Runtime<App>, words: &str) -> Option<DragImage> {
+    let ui = rt.state.ui(1240.0);
+    let (zoom, scale) = (rt.state.zoom, rt.env.scale);
+    let chip = rt.capture_el_pixels(drag_chip(&ui, words), DRAG_CHIP, scale);
+    Some(dragged_chip(&chip.unwrap(), zoom).expect("a picture"))
+}
+
+fn in_one_line(words: &str) -> String {
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn dragged_text_has_a_label_with_its_start() {
+    let mut rt = replying(BLOCKS);
+    let (a, c, k) = (
+        at(&rt, "AAAA", 0.0),
+        at(&rt, "CCCC", 30.0),
+        at(&rt, "KKKK", 60.0),
+    );
+    for (from, to) in [(a, (a.0 + 40.0, a.1)), (a, c), (a, k), (c, k)] {
+        let selected = select(&mut rt, from, to);
+        let expected = label(&mut rt, &in_one_line(&selected));
+        let on = (from.0 + 5.0, from.1);
+        assert_eq!(picture_under(&mut rt, on), expected, "{selected}");
+    }
+}
+
+#[test]
+fn a_very_long_selection_has_a_label_of_the_same_size() {
+    let mut rt = replying(&format!("{}AAAA the end.", "Some words.\n\n".repeat(2000)));
+    let start = at(&rt, "AAAA", 30.0);
+    click(&mut rt, start);
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: CTRL,
+    });
+    rt.frame(1.0);
+    settle(&mut rt);
+    let selected = rt.selected_text().unwrap();
+    let expected = label(&mut rt, &in_one_line(&selected));
+    let picture = picture_under(&mut rt, start);
+    assert_eq!(picture, expected);
+    assert_eq!(picture.unwrap().points(), Some(DRAG_CHIP));
+}
+
+#[test]
+fn a_label_is_never_that_of_an_earlier_selection() {
+    let mut rt = replying(BLOCKS);
+    let (a, k) = (at(&rt, "AAAA", 0.0), at(&rt, "KKKK", 0.0));
+    let first = select(&mut rt, a, (a.0 + 60.0, a.1));
+    let first = label(&mut rt, &first);
+    assert_eq!(picture_under(&mut rt, (a.0 + 5.0, a.1)), first);
+
+    rt.pointer_move(k.0, k.1);
+    settle(&mut rt);
+    rt.frame(1.0);
+    rt.pointer_down(k.0, k.1);
+    rt.pointer_move(k.0 + 60.0, k.1);
+    rt.pointer_up(k.0 + 60.0, k.1);
+    // Dragged before anything is drawn again.
+    let on = (k.0 + 10.0, k.1);
+    rt.pointer_move(on.0, on.1);
+    rt.pointer_down(on.0, on.1);
+    assert_eq!(picture_taken(&mut rt, on), None);
+
+    let second = rt.selected_text().unwrap();
+    assert!(second.starts_with("KKKK"), "{second}");
+    let second = label(&mut rt, &second);
+    assert_ne!(first, second);
+    rt.frame(1.0);
+    assert_eq!(picture_under(&mut rt, on), second);
+}
+
+#[test]
+fn a_label_follows_the_theme_and_the_zoom() {
+    let mut rt = replying(BLOCKS);
+    rt.poll = Some(App::poll);
+    let a = at(&rt, "AAAA", 0.0);
+    let selected = select(&mut rt, a, (a.0 + 60.0, a.1));
+    let dark = label(&mut rt, &selected);
+    assert_eq!(picture_under(&mut rt, (a.0 + 5.0, a.1)), dark);
+
+    rt.state.fixed_theme = Some("neutral-light".into());
+    rt.state.zoom = 1.25;
+    rt.invalidate();
+    settle(&mut rt);
+    let light = label(&mut rt, &selected);
+    assert_ne!(dark, light);
+    let a = at(&rt, "AAAA", 5.0);
+    let picture = picture_under(&mut rt, a);
+    assert_eq!(picture, light);
+    let (w, h) = DRAG_CHIP;
+    assert_eq!(picture.unwrap().points(), Some((w * 1.25, h * 1.25)));
+}
+
+#[test]
+fn a_link_in_the_selection_is_dragged_with_the_label_of_all_of_it() {
+    let mut rt = replying(&format!("AAAA before [the documents]({PAGE}) and after"));
+    let link = rt.find(PAGE).expect("the link");
+    let alone = {
+        press(&mut rt, link);
+        picture_taken(&mut rt, link)
+    };
+    assert_eq!(alone, label(&mut rt, "the documents"));
+    rt.frame(1.0);
+    let start = at(&rt, "AAAA", 0.0);
+    let selected = select(&mut rt, start, (start.0 + 500.0, start.1));
+    let expected = label(&mut rt, &selected);
+    assert_eq!(picture_under(&mut rt, link), expected);
 }

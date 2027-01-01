@@ -300,19 +300,19 @@ pub struct Links<S> {
     pub selected: bool,
     /// Is told when that may have changed.
     pub select: fn(&mut S, bool),
-    /// Is told the words of that one, to have a `link_chip` with them drawn.
+    /// Is told the words of that one, to have a `drag_chip` with them drawn.
     pub named: fn(&mut S, &Ui, &str, &mut Tx),
     /// That, once it is drawn: it is under the pointer while the link is dragged.
     pub picture: fn(&S) -> Option<DragImage>,
 }
 
-/// The room that `link_chip` is drawn in, in points.
-pub const LINK_CHIP: (f32, f32) = (332.0, 44.0);
+/// The room that `drag_chip` is drawn in, in points.
+pub const DRAG_CHIP: (f32, f32) = (332.0, 44.0);
 
-/// A link while it is dragged to another program. The pointer is at its top left corner, with a
-/// gap so that it doesn't hide the words. The gap is in the picture, as not every desktop heeds
-/// where a picture is asked to be.
-pub fn link_chip(ui: &Ui, words: &str) -> El {
+/// A link or selected text while it is dragged to another program. The pointer is at its top left
+/// corner, with a gap so that it doesn't hide the words. The gap is in the picture, as not every
+/// desktop heeds where a picture is asked to be.
+pub fn drag_chip(ui: &Ui, words: &str) -> El {
     let words = text(words).font(ui.reading()).color(ui.c.text).truncate();
     let chip = row()
         .h_full()
@@ -324,7 +324,7 @@ pub fn link_chip(ui: &Ui, words: &str) -> El {
         .border(1.0, ui.c.line)
         .child(words);
     row()
-        .size(LINK_CHIP.0, LINK_CHIP.1)
+        .size(DRAG_CHIP.0, DRAG_CHIP.1)
         .pt(space::S3)
         .pl(space::S3)
         .child(chip)

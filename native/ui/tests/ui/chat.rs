@@ -3,7 +3,7 @@
 use mandor_ui::app::{App, COMPOSER, Menu, Shown};
 use mandor_ui::chat::info::Command;
 use mandor_ui::chat::model::Kind;
-use mandor_ui::components::{LINK_CHIP, link_chip};
+use mandor_ui::components::{DRAG_CHIP, drag_chip};
 use mandor_ui::pictures::dragged_chip;
 use mandor_ui::sessions::LimitStop;
 use mandor_ui::{demo, views};
@@ -587,7 +587,7 @@ fn rest_on(rt: &mut Runtime<App>, (x, y): (f32, f32)) {
 fn picture_of(rt: &mut Runtime<App>, words: &str) -> DragImage {
     let ui = rt.state.ui(1240.0);
     let (zoom, scale) = (rt.zoom(), rt.env.scale);
-    let chip = rt.capture_el_pixels(link_chip(&ui, words), LINK_CHIP, scale);
+    let chip = rt.capture_el_pixels(drag_chip(&ui, words), DRAG_CHIP, scale);
     dragged_chip(&chip.unwrap(), zoom).expect("a picture")
 }
 
@@ -689,7 +689,7 @@ fn the_picture_of_a_link_follows_the_zoom_and_the_screen() {
     let dragged = dragged_picture(&mut rt, (x, y));
     assert_eq!(
         dragged.points(),
-        Some((LINK_CHIP.0 * 1.25, LINK_CHIP.1 * 1.25))
+        Some((DRAG_CHIP.0 * 1.25, DRAG_CHIP.1 * 1.25))
     );
     let png = image::load_from_memory(dragged.png_data()).unwrap();
     assert_eq!((png.width(), png.height()), (830, 110));

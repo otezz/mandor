@@ -10,7 +10,7 @@ use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader};
 use rune::{DragImage, Pixels};
 
-use crate::components::LINK_CHIP;
+use crate::components::DRAG_CHIP;
 use crate::conversation::Attachment;
 
 /// The API takes up to 5 MB of base64, and scales down anything over about 1568 px itself.
@@ -104,11 +104,11 @@ pub fn quote_paths(paths: &[String]) -> String {
     paths.iter().map(quote).collect::<Vec<_>>().join(" ")
 }
 
-/// What the pixels of a `link_chip` are as the picture of a drag, in a window at `zoom`.
+/// What the pixels of a `drag_chip` are as the picture of a drag, in a window at `zoom`.
 pub fn dragged_chip(chip: &Pixels, zoom: f32) -> Option<DragImage> {
     let (w, h, pixels) = chip.to_rgba()?;
     let image = DragImage::rgba(w, h, &pixels)?;
-    let (w, h) = LINK_CHIP;
+    let (w, h) = DRAG_CHIP;
     Some(image.size(w * zoom, h * zoom).hotspot(0.0, 0.0))
 }
 
