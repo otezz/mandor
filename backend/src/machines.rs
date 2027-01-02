@@ -20,6 +20,8 @@ use serde_json::{json, Value};
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+/// In bytes, as the clients have it: a long conversation is a few MB.
+const REPLY_MAX: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -305,9 +307,13 @@ fn post(
     }
     let mut res = req.send(body).map_err(|e| offline_error(&m.name, &e))?;
     let status = res.status().as_u16();
-    let body = res.body_mut().read_to_string().unwrap_or_default();
+    let body = res.body_mut().with_config().limit(REPLY_MAX).read_to_vec();
+    if let Err(ureq::Error::Timeout(_)) = body {
+        return Err(format!("machine \"{}\" didn't answer in time", m.name));
+    }
+    let body = body.unwrap_or_default();
     match status {
-        200 => serde_json::from_str(&body)
+        200 => serde_json::from_slice(&body)
             .map_err(|_| format!("machine \"{}\" sent a reply Mandor can't read", m.name)),
         401 => Err(format!(
             "machine \"{}\" refused the token; update it under Settings, Machines",
@@ -318,7 +324,7 @@ fn post(
             m.name
         )),
         _ => {
-            let msg = serde_json::from_str::<Value>(&body)
+            let msg = serde_json::from_slice::<Value>(&body)
                 .ok()
                 .and_then(|v| v["error"].as_str().map(str::to_string))
                 .unwrap_or_else(|| format!("HTTP {status}"));
@@ -649,6 +655,46 @@ mod tests {
         assert_eq!(name_for_host(&ms, "STUDIO-MAC"), ("M2".into(), true));
         assert_eq!(name_for_host(&ms, "pc"), ("PC".into(), true));
         assert_eq!(name_for_host(&ms, "laptop"), ("laptop".into(), false));
+    }
+
+    /// A machine that gives this answer, byte for byte.
+    fn answering(answer: String) -> Machine {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut socket = server.accept().unwrap().0;
+            let mut asked = Vec::new();
+            while !asked.ends_with(b"{}") {
+                let mut part = [0; 4096];
+                let n = socket.read(&mut part).unwrap();
+                asked.extend_from_slice(&part[..n]);
+            }
+            let _ = socket.write_all(answer.as_bytes());
+        });
+        Machine {
+            name: "m2".into(),
+            url,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_long_reply_is_passed_on_whole_and_a_broken_one_is_an_error() {
+        let ask = |length: usize, body: &str| {
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
+            let m = answering(head + body);
+            call(&m, "chat_open", &json!({}), CALL_TIMEOUT)
+        };
+        for size in [11, 30] {
+            let long = json!({ "text": "word ".repeat(size << 18) });
+            let body = long.to_string();
+            assert!(ask(body.len(), &body).unwrap() == long);
+        }
+        for (length, body) in [(900, "{\"history\":["), (6, "<html>"), (0, "")] {
+            let why = ask(length, body).unwrap_err();
+            assert_eq!(why, "machine \"m2\" sent a reply Mandor can't read");
+        }
     }
 
     #[tokio::test]

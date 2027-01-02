@@ -60,17 +60,20 @@ impl Client {
         let post = headers
             .iter()
             .fold(post, |post, (name, value)| post.header(*name, value));
-        let mut res = post.send(&body[..]).map_err(|e| {
+        let failed = |e: ureq::Error| {
             log::warn!("{what}: {e}");
             NoReply {
                 late: matches!(e, ureq::Error::Timeout(_)),
             }
-        })?;
+        };
+        let mut res = post.send(&body[..]).map_err(failed)?;
         let status = res.status().as_u16();
+        let barred = barred(status, res.headers());
+        let body = res.body_mut().with_config().limit(MOST).read_to_vec();
         Ok(Reply {
             status,
-            barred: barred(status, res.headers()),
-            body: res.body_mut().read_json().unwrap_or(Value::Null),
+            barred,
+            body: body.map_err(failed),
         })
     }
 }

@@ -50,7 +50,6 @@ struct Inner {
     only_directs: AtomicBool,
 }
 
-/// The commands a read-only client may call: they never change the server's state.
 /// How long a connection may take, and stay silent although it was asked for a sign of life.
 const PATIENCE: Duration = Duration::from_secs(15);
 /// The same while somebody waits for it.
@@ -58,6 +57,11 @@ const HASTE: Duration = Duration::from_secs(2);
 /// The least time from one try to connect to the next.
 const PAUSE: Duration = Duration::from_secs(1);
 
+/// The longest reply that is read, in bytes. A long conversation is a few MB; a phone has to hold
+/// it in memory.
+const MOST: u64 = 64 * 1024 * 1024;
+
+/// The commands a read-only client may call: they never change the server's state.
 const READ_COMMANDS: &[&str] = &[
     "app_info",
     "session_list",
@@ -125,6 +129,18 @@ impl std::fmt::Display for Unreachable {
 
 impl std::error::Error for Unreachable {}
 
+/// Mandor answered, but not in a way that can be understood.
+#[derive(Debug)]
+pub struct Unreadable;
+
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Mandor's answer is incomplete or too large.")
+    }
+}
+
+impl std::error::Error for Unreadable {}
+
 /// Whether an address is this computer's own.
 pub fn is_local(base: &str) -> bool {
     let host = base.split("://").last().unwrap_or_default();
@@ -135,10 +151,10 @@ pub fn is_local(base: &str) -> bool {
 }
 
 /// In words for the user; the log has the rest.
-fn no_answer(base: &str, late: bool) -> anyhow::Error {
-    match late {
-        true => anyhow!("Mandor didn't answer in time. It may still have done this."),
-        false => Unreachable(base.to_owned()).into(),
+fn late(what: &str) -> anyhow::Error {
+    match READ_COMMANDS.contains(&what) {
+        true => anyhow!("Mandor didn't answer in time."),
+        false => anyhow!("Mandor didn't answer in time. It may still have done this."),
     }
 }
 
@@ -147,10 +163,11 @@ struct Reply {
     status: u16,
     /// Cloudflare Access answered instead of Mandor.
     barred: bool,
-    body: Value,
+    /// As it came, unless it broke off.
+    body: Result<Vec<u8>, NoReply>,
 }
 
-/// There was no answer, and whether that is because it took too long.
+/// There was no answer, or not all of it, and whether that is because it took too long.
 struct NoReply {
     late: bool,
 }
@@ -281,16 +298,40 @@ impl Api {
         all
     }
 
-    async fn post(&self, what: &str, path: &str, kind: &str, body: Vec<u8>) -> Result<Reply> {
+    /// The status and what came with it. That is always something for a 200: whoever asked would
+    /// take nothing for an empty answer.
+    async fn post(
+        &self,
+        what: &str,
+        path: &str,
+        kind: &str,
+        body: Vec<u8>,
+    ) -> Result<(u16, Value)> {
         let (base, token) = self.access();
         let url = format!("{base}{path}");
         let mut own = self.credentials(&token);
         own.push(("Content-Type", kind.to_owned()));
         let reply = self.inner.client.post(what, &url, &own, body).await;
-        let reply = reply.map_err(|e| no_answer(&base, e.late))?;
-        match reply.barred {
-            true => Err(Barred.into()),
-            false => Ok(reply),
+        let reply = reply.map_err(|e| match e.late {
+            true => late(what),
+            false => Unreachable(base).into(),
+        })?;
+        if reply.barred {
+            return Err(Barred.into());
+        }
+        let read = match reply.body {
+            // Taken apart it is several times as large. A browser has no limit of its own.
+            Ok(body) if body.len() as u64 > MOST => Err(Unreadable.into()),
+            Ok(body) => serde_json::from_slice(&body).map_err(|e| {
+                log::warn!("{what}: {} bytes that can't be read: {e}", body.len());
+                Unreadable.into()
+            }),
+            Err(e) if e.late => Err(late(what)),
+            Err(_) => Err(Unreadable.into()),
+        };
+        match read {
+            Err(e) if reply.status == 200 => Err(e),
+            read => Ok((reply.status, read.unwrap_or_default())),
         }
     }
 
@@ -346,8 +387,7 @@ impl Api {
         }
         let path = format!("/api/invoke/{command}");
         let args = serde_json::to_vec(&args)?;
-        let Reply { status, body, .. } =
-            self.post(command, &path, "application/json", args).await?;
+        let (status, body) = self.post(what, &path, "application/json", args).await?;
         if status == 200 {
             Ok(body)
         } else if status == 401 {
@@ -410,7 +450,7 @@ impl Api {
         }
         let bytes = file.read().await?;
         let path = format!("/api/upload?name={}", in_query(file.name()));
-        let Reply { body, .. } = self
+        let (_, body) = self
             .post("upload", &path, "application/octet-stream", bytes)
             .await?;
         match body["path"].as_str() {
@@ -573,6 +613,46 @@ pub(crate) mod tests {
         assert_eq!(told(), format!("Can't reach Mandor at {base}."));
     }
 
+    /// What Mandor answers when there is nothing to tell.
+    const NOTHING: &str = "200 OK\r\nContent-Length: 4\r\n\r\nnull";
+
+    /// A whole answer with this body.
+    pub(crate) fn whole(body: &str) -> &'static str {
+        let length = body.len();
+        format!("200 OK\r\nContent-Length: {length}\r\n\r\n{body}").leak()
+    }
+
+    #[test]
+    fn a_long_answer_is_read_whole() {
+        for size in [11, 30] {
+            let long = json!({ "text": "word ".repeat(size << 18) });
+            let (base, _asked) = answering(Box::leak(Box::new([whole(&long.to_string())])));
+            let api = Api::new(base, "t".into(), false);
+            assert!(block_on(api.invoke("chat_open", json!({}))).unwrap() == long);
+        }
+    }
+
+    #[test]
+    fn an_answer_that_can_not_be_read_does_not_pass_for_an_empty_one() {
+        let most = usize::try_from(MOST).unwrap();
+        let answers = [
+            "200 OK\r\nContent-Length: 900\r\n\r\n{\"history\":[",
+            "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nnull\r\n",
+            whole("<html>Sign in</html>"),
+            whole("{\"history\":["),
+            whole(""),
+            whole(&format!("{}null", " ".repeat(most))),
+            "502 Bad\r\nContent-Length: 6\r\n\r\n<html>",
+        ];
+        let (base, _asked) = answering(Box::leak(Box::new(answers)));
+        let api = Api::new(base, "t".into(), false);
+        let why = || block_on(api.invoke("chat_open", json!({}))).unwrap_err();
+        for answer in 0..6 {
+            assert!(why().is::<Unreadable>(), "{answer}");
+        }
+        assert_eq!(why().to_string(), "Mandor couldn't do this (error 502).");
+    }
+
     /// Answers each request with the next of `answers`, and tells what was asked.
     pub(crate) fn answering(
         answers: &'static [&str],
@@ -596,7 +676,8 @@ pub(crate) mod tests {
                 }
                 let asked = String::from_utf8(asked).unwrap().to_lowercase();
                 tx.send(asked).unwrap();
-                write!(socket, "HTTP/1.1 {answer}\r\nConnection: close\r\n\r\n").unwrap();
+                // Whoever asked may not want all of it.
+                let _ = write!(socket, "HTTP/1.1 {answer}\r\nConnection: close\r\n\r\n");
             }
         });
         (base, rx)
@@ -604,7 +685,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_service_token_goes_with_every_request() {
-        let (base, asked) = answering(&["200 OK\r\nContent-Length: 0", "500 Oops"]);
+        let (base, asked) = answering(&[NOTHING, "500 Oops"]);
         let service = ServiceToken {
             id: "id.access".into(),
             secret: "secret".into(),
@@ -627,9 +708,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_request_and_a_token_go_only_to_their_own_computer() {
-        const OK: &str = "200 OK\r\nContent-Length: 0";
-        let (main, passed_on) = answering(&[OK]);
-        let (there, direct) = answering(&["500 Oops\r\nContent-Length: 0", OK]);
+        let (main, passed_on) = answering(&[NOTHING]);
+        let (there, direct) = answering(&["500 Oops\r\nContent-Length: 0", NOTHING]);
         let main = Api::new(main, "main-token".into(), false);
         let id = "own".to_owned();
         let api = main.add_direct(&id, Api::new(there, "own-token".into(), false));
@@ -784,7 +864,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_file_without_a_path_is_always_copied() {
-        let (base, asked) = answering(&["200 OK\r\nContent-Length: 0"]);
+        let (base, asked) = answering(&[NOTHING]);
         let file = FileHandle::from_bytes("a note.txt", "{own words}");
         let api = Api::new(base, String::new(), false);
         assert!(

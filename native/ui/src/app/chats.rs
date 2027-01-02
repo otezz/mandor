@@ -12,7 +12,7 @@ use super::compose::Suggest;
 use super::mcp::is_own_command;
 use super::menus::profiled;
 use super::{ASIDE, App, Dialog, Link, Msg, Shown, transcript_key};
-use crate::api::Api;
+use crate::api::{Api, Unreadable};
 use crate::chat::text::shell_words;
 use crate::chat::{AskKind, ChatModel, Kind, Signal};
 use crate::components::ROW_TOP;
@@ -188,7 +188,11 @@ async fn opened(api: &Api, at: &SessionRef) -> Result<(Value, Option<Value>, Val
         Err(e) => return Err(e),
     }
     let history = api.invoke_on(machine, "chat_history", args).await?;
-    let snapshot = api.invoke_on(machine, "chat_snapshot", id).await.ok();
+    let snapshot = match api.invoke_on(machine, "chat_snapshot", id).await {
+        Err(e) if e.is::<Unreadable>() => return Err(e),
+        // It isn't running.
+        snapshot => snapshot.ok(),
+    };
     Ok((history, snapshot, Value::Null))
 }
 
@@ -371,6 +375,14 @@ impl App {
             .iter()
             .filter_map(|at| Some((at.place.machine.as_deref()?, at.id.as_str())));
         api.watch_machines(&self.machine_ids(), away);
+    }
+
+    /// Reads a conversation once more that couldn't be read.
+    pub fn read_again(&mut self, at: &SessionRef) {
+        if let Some(c) = self.chats.open.get_mut(at) {
+            c.reload();
+        }
+        self.show_streams();
     }
 
     /// The socket to where these are is new: nothing was sent since the last one closed.
@@ -1461,6 +1473,57 @@ mod tests {
             _ => None,
         });
         assert!(last.is_some_and(|n| n.contains("pictures were lost")));
+    }
+
+    /// What is on screen of a session that was opened with these answers.
+    fn open_with(answers: Vec<&'static str>) -> Conversation {
+        let (base, _asked) = crate::api::tests::answering(answers.leak());
+        let api = Api::new(base, "t".into(), false);
+        let at = crate::demo::here("stream");
+        let loaded = futures::executor::block_on(read(&api, &at, "/w", 0));
+        let mut app = crate::demo::app();
+        let mut c = Conversation::default();
+        c.load = Load::Reading;
+        let number = c.reads;
+        app.put_conversation(at.clone(), c);
+        app.chat_msg(at.clone(), ChatMsg::Loaded(number, loaded));
+        app.chats.open.remove(&at).unwrap()
+    }
+
+    #[test]
+    fn a_long_conversation_opens_whole_and_one_that_can_not_be_read_says_so() {
+        use crate::api::tests::whole;
+        let said = |n: usize| json!({ "type": "user", "message": { "content": format!("{n} {}", "word ".repeat(450)) } });
+        let event = |n: usize| {
+            let mut ev = said(n);
+            ev["seq"] = json!(n + 1);
+            ev
+        };
+        let history: Vec<_> = (0..600).map(said).collect();
+        let events: Vec<_> = (0..5000).map(event).collect();
+        let long = json!({ "history": history, "unsent": [],
+            "snapshot": { "events": events, "busy": false } });
+        let long = long.to_string();
+        assert!(long.len() > 11 << 20);
+        let c = open_with(vec![whole(&long)]);
+        assert_eq!((&c.load, c.model.entries.len()), (&Load::Ready, 5600));
+
+        let unknown =
+            "400 Bad\r\nContent-Length: 38\r\n\r\n{\"error\":\"unknown command: chat_open\"}";
+        for answers in [
+            vec![whole(&long[..long.len() - 9])],
+            vec![whole("<html></html>")],
+            // An older Mandor, of which only the end is missing.
+            vec![unknown, whole("[]"), whole("{\"events\":[")],
+        ] {
+            let c = open_with(answers);
+            assert!(matches!(c.load, Load::Failed(_)), "{:?}", c.load);
+        }
+
+        let new =
+            json!({ "history": [], "snapshot": { "events": [], "busy": false }, "unsent": [] });
+        let c = open_with(vec![whole(&new.to_string())]);
+        assert!(c.load == Load::Ready && c.is_empty());
     }
 
     #[test]

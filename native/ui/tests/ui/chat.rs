@@ -4,6 +4,7 @@ use mandor_ui::app::{App, COMPOSER, Menu, Shown};
 use mandor_ui::chat::info::Command;
 use mandor_ui::chat::model::Kind;
 use mandor_ui::components::{DRAG_CHIP, drag_chip};
+use mandor_ui::conversation::Load;
 use mandor_ui::pictures::dragged_chip;
 use mandor_ui::sessions::LimitStop;
 use mandor_ui::{demo, views};
@@ -60,6 +61,17 @@ fn a_session_that_does_not_run_has_a_resume_button() {
     assert!(rt.find(Menu::Model.key()).is_none());
     click(&mut rt, "resume");
     assert!(rt.state.current == Some(at), "it stays open");
+}
+
+#[test]
+fn a_conversation_that_can_not_be_read_offers_to_try_again() {
+    let mut app = demo::app();
+    let c = app.conversation_mut().unwrap();
+    c.load = Load::Failed("Mandor's answer is incomplete or too large.".into());
+    let mut rt = window(app);
+    click(&mut rt, "read-again");
+    assert_eq!(rt.state.conversation().unwrap().load, Load::Asked);
+    assert!(rt.find("read-again").is_none());
 }
 
 #[test]

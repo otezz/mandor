@@ -13,6 +13,7 @@ use mandor_ui::api::{Api, access};
 use mandor_ui::app::{
     App, Confirm, Dialog, Frame, From, HIDDEN, LOGIN_ID, Menu, Only, SCHEME, Target,
 };
+use mandor_ui::conversation::Load;
 use mandor_ui::find::Find;
 use mandor_ui::settings::Section;
 use mandor_ui::{demo, gallery, style, views};
@@ -129,6 +130,11 @@ const SCENES: &[Scene] = &[
     ("attention", |a| {
         replace(a, demo::app());
         a.menu = Some(Menu::Attention);
+    }),
+    ("unread", |a| {
+        replace(a, demo::app());
+        let why = "Mandor's answer is incomplete or too large.".into();
+        a.conversation_mut().unwrap().load = Load::Failed(why);
     }),
     ("lost", |a| {
         replace(a, demo::app());

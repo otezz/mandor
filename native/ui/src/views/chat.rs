@@ -21,8 +21,8 @@ use rune::{El, Tx};
 use crate::app::{App, Menu, transcript_key};
 use crate::chat::{Kind, Queued};
 use crate::components::{
-    CodeActions, Seek, live_line, note, nothing, picture_viewer, prose, reading_page, tasks_button,
-    transcript, transcript_row, usage,
+    CodeActions, Seek, button, button_row, live_line, note, nothing, picture_viewer, prose,
+    reading_page, tasks_button, transcript, transcript_row, usage,
 };
 use crate::conversation::{Conversation, Load, Sending};
 use crate::sessions::SessionRef;
@@ -120,7 +120,13 @@ fn body(app: &App, ui: &Ui, at: &SessionRef) -> El {
     };
     let empty = c.is_empty();
     match &c.load {
-        Load::Failed(why) => return note(ui, "This conversation can't be read", why),
+        Load::Failed(why) => {
+            let at = at.clone();
+            let again = button(ui, "Try again", true)
+                .key("read-again")
+                .on_press(move |a: &mut App| a.read_again(&at));
+            return note(ui, "This conversation can't be read", why).child(button_row([again]));
+        }
         Load::Asked | Load::Reading if empty => return note(ui, "", "Opening"),
         Load::Ready if empty => {
             let at = at.clone();

@@ -55,12 +55,15 @@ async fn ask(url: &str, headers: &[(&str, String)], body: &[u8]) -> Result<Reply
     init.set_redirect(RequestRedirect::Manual);
     let answer = JsFuture::from(window.fetch_with_str_and_init(url, &init)).await?;
     let answer: Response = answer.dyn_into()?;
-    let words = JsFuture::from(answer.text()?).await?;
-    let words = words.as_string().unwrap_or_default();
+    let words = JsFuture::from(answer.text()?).await;
+    let words = words.map(|words| words.as_string().unwrap_or_default());
     Ok(Reply {
         status: answer.status(),
         barred: answer.type_() == web_sys::ResponseType::Opaqueredirect,
-        body: serde_json::from_str(&words).unwrap_or(Value::Null),
+        body: words.map(String::into_bytes).map_err(|e| {
+            log::warn!("the answer ended early: {e:?}");
+            NoReply { late: false }
+        }),
     })
 }
 
