@@ -69,7 +69,12 @@ fn a_conversation_that_can_not_be_read_offers_to_try_again() {
     let c = app.conversation_mut().unwrap();
     c.load = Load::Failed("Mandor's answer is incomplete or too large.".into());
     let mut rt = window(app);
-    click(&mut rt, "read-again");
+    let (x, y) = rt.find("read-again").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(0.02);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
     assert_eq!(rt.state.conversation().unwrap().load, Load::Asked);
     assert!(rt.find("read-again").is_none());
 }

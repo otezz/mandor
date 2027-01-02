@@ -133,6 +133,7 @@ const SCENES: &[Scene] = &[
     }),
     ("unread", |a| {
         replace(a, demo::app());
+        a.shown = mandor_ui::app::Shown::Session;
         let why = "Mandor's answer is incomplete or too large.".into();
         a.conversation_mut().unwrap().load = Load::Failed(why);
     }),

@@ -426,3 +426,47 @@ fn a_turn_is_timed_from_its_message() {
     m.apply_events(&[json!({"seq": 3, "type": "mandor_user", "text": "more"})]);
     assert_eq!(m.busy_secs(75_000), Some(5));
 }
+
+#[test]
+fn a_conversation_that_starts_in_the_middle_is_read_as_it_stands() {
+    let ask = |id: &str| {
+        json!({ "type": "control_request", "request_id": id, "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": id, "input": {} } })
+    };
+    let mut events = [
+        json!({ "type": "system", "subtype": "init", "cwd": "/w", "model": "m" }),
+        json!({ "type": "system", "subtype": "status", "permissionMode": "plan" }),
+        json!({ "type": "mandor_user", "text": "wait", "queued": 7, "uuid": "u7" }),
+        ask("open"),
+        ask("answered"),
+        // From here on it is whole: the calls of these two came before.
+        result("gone", json!("out")),
+        json!({ "type": "mandor_resolved", "request_id": "answered", "behavior": "allow" }),
+        says(
+            "m1",
+            json!([tool("here", "Bash", json!({ "command": "ls" }))]),
+        ),
+        result("here", json!("out")),
+        says(
+            "m2",
+            json!([tool("left", "Bash", json!({ "command": "ls" }))]),
+        ),
+        json!({ "type": "result", "subtype": "success" }),
+        json!({ "type": "mandor_delivered", "ids": [7] }),
+    ];
+    for (n, ev) in events.iter_mut().enumerate() {
+        ev["seq"] = json!(n * 2 + 1);
+    }
+    let mut m = ChatModel::new("/w", 0);
+    m.load_snapshot(&json!({ "events": events, "busy": false }));
+    assert_eq!(
+        outline(&m),
+        [
+            "* Allowed: Run a command?",
+            "[Bash:Done Bash:Stopped]",
+            "> wait"
+        ]
+    );
+    assert_eq!((m.asks.len(), m.queued.len()), (1, 0));
+    assert_eq!((m.info.model.as_str(), m.info.mode.as_str()), ("m", "plan"));
+}

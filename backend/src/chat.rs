@@ -39,6 +39,12 @@ const MCP_CHECK_AFTER: Duration = Duration::from_secs(10);
 const FLUSH_EVENTS: usize = 256;
 const LOG_CAP: usize = 5000;
 const HISTORY_CAP: usize = 600;
+// What is sent of a conversation when it is opened. Apps up to build 530 read
+// no reply over 10 MiB, which also has claude's commands and the unsent messages.
+const OPENED_BYTES: usize = 9 * 1024 * 1024;
+const LOG_BYTES: usize = 7 * 1024 * 1024;
+// What one event counts for at most, so a huge one doesn't drive out the rest.
+const EVENT_BYTES: usize = 1024 * 1024;
 // Tool results (file reads, command output) can be megabytes; the UI shows a
 // collapsed preview, so cap what crosses IPC and the remote socket.
 const TOOL_RESULT_CAP: usize = 8 * 1024;
@@ -125,6 +131,9 @@ struct Shared {
     // Kept serialized: a snapshot then copies pointers, not event trees, and a
     // serialized event takes a third of the memory of its Value.
     log: VecDeque<Arc<RawValue>>,
+    log_bytes: usize,
+    // What the log dropped that still holds, with its number: see `keep_state`.
+    kept: HashMap<String, (u64, Arc<RawValue>)>,
     // Numbers logged events, so a client merging a snapshot with live events
     // can drop the ones it already has.
     seq: u64,
@@ -168,13 +177,29 @@ struct Shared {
 }
 
 impl Shared {
+    /// What the log dropped that a client still needs, in order: it skips an event whose number
+    /// is lower than that of the one before.
+    fn still_holds(&self) -> Vec<&Arc<RawValue>> {
+        let first = self.seq + 1 - self.log.len() as u64;
+        let tasks = self.tasks_event.iter().filter(|(seq, _)| *seq < first);
+        let mut all: Vec<_> = tasks.chain(self.kept.values()).collect();
+        all.sort_by_key(|(seq, _)| *seq);
+        all.dedup_by_key(|(seq, _)| *seq);
+        all.into_iter().map(|(_, ev)| ev).collect()
+    }
+
+    /// Permission requests that are still unanswered, oldest first.
+    fn asked(&self) -> Vec<String> {
+        let all = self.still_holds().into_iter().chain(&self.log);
+        waiting_permissions(&parse_matching(all, &PERMISSION_EVENTS))
+    }
+
     /// The part of a compaction that the session asked for that is to be sent now: claude is
     /// idle, and whatever the user wrote or was asked comes first.
     fn own_due(&self) -> Option<String> {
         let idle = self.compaction.is_open() && !self.busy && self.queued.is_empty();
         let text = self.compaction.due().filter(|_| idle)?;
-        let asked = waiting_permissions(&parse_matching(self.log.iter(), &PERMISSION_EVENTS));
-        asked.is_empty().then_some(text)
+        self.asked().is_empty().then_some(text)
     }
 }
 
@@ -508,6 +533,66 @@ fn trim_event(mut ev: Value) -> Value {
     ev
 }
 
+/// Leaves out of claude's own messages what no client reads, as thousands of them are sent when a
+/// session is opened. Only once Mandor itself has read them. `init` is what clients got already.
+fn slim_logged_event(ev: &mut Value, init: Option<&RawValue>) {
+    let in_agent = ev.get("parent_tool_use_id").is_some_and(|p| !p.is_null());
+    let Some(obj) = ev.as_object_mut() else {
+        return;
+    };
+    let kind = obj.get("type").and_then(Value::as_str).unwrap_or("");
+    let subtype = obj.get("subtype").and_then(Value::as_str);
+    let plain = |v: &Value| !v.is_object() && !v.is_array();
+    match (kind, subtype) {
+        // Over 10 KB with every turn, nearly all of it lists of what claude could use.
+        ("system", Some("init")) => {
+            let known = init.is_some_and(|init| init.get().contains(r#""commands":[{"#));
+            obj.retain(|k, v| plain(v) || k == "mcp_servers" || (k == "slash_commands" && !known));
+        }
+        // The reply is in the log already.
+        ("result", _) => {
+            let well = went_well(ev);
+            let obj = ev.as_object_mut().unwrap();
+            obj.retain(|k, v| plain(v) && !(well && k == "result"));
+        }
+        ("user" | "assistant", _) => {
+            obj.remove("request_id");
+            // `at` says it.
+            obj.remove("timestamp");
+            slim_message(ev, in_agent);
+        }
+        _ => return,
+    }
+    if let Some(obj) = ev.as_object_mut() {
+        obj.retain(|k, v| !v.is_null() && k != "session_id" && k != "uuid");
+    }
+}
+
+fn slim_message(ev: &mut Value, in_agent: bool) {
+    let is = |flag: &str| ev.get(flag) == Some(&Value::Bool(true));
+    // claude tells itself these, such as a whole skill.
+    let hidden = is("isMeta") || (is("isSynthetic") && !is("isReplay"));
+    let Some(obj) = ev.get_mut("message").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if hidden {
+        obj.insert("content".into(), json!(""));
+    }
+    obj.retain(|k, _| matches!(k.as_str(), "id" | "role" | "content"));
+    let blocks = obj.get_mut("content").and_then(Value::as_array_mut);
+    for block in blocks.into_iter().flatten().filter(|_| in_agent) {
+        // Clients show the steps of an agent, not what came of each, nor its thoughts.
+        let unread = match block.get("type").and_then(Value::as_str) {
+            Some("tool_result") => "content",
+            Some("thinking") => "thinking",
+            _ => continue,
+        };
+        if let Some(block) = block.as_object_mut() {
+            block.remove(unread);
+        }
+    }
+}
+
 /// A message another claude session sent with claude's own SendMessage tool, as
 /// the `mandor_peer` event the chat view draws. claude marks it as its own text:
 /// a user entry when it starts a turn, a `queued_command` attachment in the
@@ -537,11 +622,18 @@ fn peer_event(ev: &Value) -> Option<Value> {
 }
 
 /// Conversation entries (user/assistant) of a transcript, read up to `until`
-/// bytes and capped to the newest `HISTORY_CAP`.
+/// bytes and capped to the newest `HISTORY_CAP`, or fewer that leave room for
+/// the log of a running session.
 fn read_history(path: &Path, until: Option<u64>) -> Vec<Value> {
     let mut out = VecDeque::new();
+    let mut room = OPENED_BYTES - until.map_or(0, |_| LOG_BYTES);
     lines_back(path, until.unwrap_or(u64::MAX), |line| {
         if let Some(entry) = history_entry(line) {
+            let size = counted(entry.to_string().len());
+            if size > room && !out.is_empty() {
+                return ControlFlow::Break(());
+            }
+            room = room.saturating_sub(size);
             out.push_front(entry);
         }
         if out.len() == HISTORY_CAP {
@@ -574,6 +666,7 @@ fn history_entry(line: &[u8]) -> Option<Value> {
             slim[flag] = json!(true);
         }
     }
+    slim_message(&mut slim, false);
     Some(trim_event(slim))
 }
 
@@ -649,10 +742,85 @@ fn push_log(sh: &mut Shared, ev: &mut Value) {
         if is_task_list(ev) {
             sh.tasks_event = Some((sh.seq, raw.clone()));
         }
+        sh.log_bytes += counted(raw.get().len());
         sh.log.push_back(raw);
     }
-    if sh.log.len() > LOG_CAP {
-        sh.log.pop_front();
+    while sh.log.len() > LOG_CAP || (sh.log_bytes > LOG_BYTES && sh.log.len() > 1) {
+        drop_oldest(sh);
+    }
+}
+
+fn counted(bytes: usize) -> usize {
+    bytes.min(EVENT_BYTES)
+}
+
+fn drop_oldest(sh: &mut Shared) {
+    let seq = sh.seq + 1 - sh.log.len() as u64;
+    if let Some(raw) = sh.log.pop_front() {
+        sh.log_bytes -= counted(raw.get().len());
+        keep_state(sh, seq, &raw);
+    }
+}
+
+/// What the events that `keep_state` looks at contain.
+const STATE_EVENTS: [&str; 8] = [
+    r#""subtype":"can_use_tool""#,
+    r#""type":"control_cancel_request""#,
+    r#""type":"control_response""#,
+    r#""type":"mandor_delivered""#,
+    r#""type":"mandor_peer""#,
+    r#""type":"mandor_resolved""#,
+    r#""type":"mandor_user""#,
+    r#""type":"system""#,
+];
+
+/// Keeps a dropped event while it says how things are: open questions, messages that wait, and
+/// the newest of the message that was sent, the mode, model, servers and context. The log may go
+/// on with less than a turn.
+fn keep_state(sh: &mut Shared, seq: u64, raw: &Arc<RawValue>) {
+    let Some(ev) = parse_matching([raw].into_iter(), &STATE_EVENTS).pop() else {
+        return;
+    };
+    let of = |what: &str, id: &Value| format!("{what} {id}");
+    let request = &ev["request_id"];
+    let mut keep = |key: String| drop(sh.kept.insert(key, (seq, raw.clone())));
+    match str_at(&ev, "/type") {
+        "control_request" => keep(of("ask", request)),
+        "control_cancel_request" | "mandor_resolved" => {
+            sh.kept.remove(&of("ask", request));
+        }
+        "mandor_user" if !ev["queued"].is_null() => keep(of("queued", &ev["queued"])),
+        "mandor_user" | "mandor_peer" => keep("said".into()),
+        "mandor_delivered" => {
+            for id in ev["ids"].as_array().into_iter().flatten() {
+                sh.kept.remove(&of("queued", id));
+            }
+        }
+        "system" => match str_at(&ev, "/subtype") {
+            "init" => keep("init".into()),
+            "status" => {
+                if ev["permissionMode"].is_string() {
+                    keep("mode".into());
+                }
+                keep("status".into());
+            }
+            _ => {}
+        },
+        "control_response" => {
+            let reply = &ev["response"]["response"];
+            for part in ["applied", "contextUsage", "mcpServers"] {
+                if !reply[part].is_null() {
+                    keep(part.into());
+                }
+            }
+            if reply["cancelled"] == true {
+                let uuid = str_at(reply, "/message_uuid");
+                sh.kept.retain(|key, (_, ev)| {
+                    !key.starts_with("queued ") || uuid.is_empty() || !ev.get().contains(uuid)
+                });
+            }
+        }
+        _ => {}
     }
 }
 
@@ -721,9 +889,7 @@ fn went_well(result: &Value) -> bool {
 /// What a notification says when a turn ends with `result`; None when the user
 /// stopped it or a permission prompt is still open (they were told about that).
 fn turn_done(sh: &mut Shared, result: &Value) -> Option<String> {
-    if std::mem::take(&mut sh.interrupted)
-        || !waiting_permissions(&parse_matching(sh.log.iter(), &PERMISSION_EVENTS)).is_empty()
-    {
+    if std::mem::take(&mut sh.interrupted) || !sh.asked().is_empty() {
         return None;
     }
     // claude says in the reply which limit it was and when it resets.
@@ -1237,7 +1403,11 @@ fn observe(sh: &mut Shared, ev: &Value) -> bool {
             }
         }
         "result" => sh.busy = false,
-        "rate_limit_event" => sh.limit_resets_at = crate::limits::resets_at(ev),
+        "rate_limit_event" => {
+            sh.limit_resets_at = crate::limits::resets_at(ev);
+            return false;
+        }
+        "tool_progress" => return false,
         "system" => match ev.get("subtype").and_then(Value::as_str) {
             Some("init") => {
                 sh.busy = true;
@@ -1255,7 +1425,10 @@ fn observe(sh: &mut Shared, ev: &Value) -> bool {
                 sh.agents = tasks.map_or(0, |t| t.iter().filter(shown).filter(agent).count());
             }
             // Live-only: nothing renders them from a snapshot.
-            Some("thinking_tokens" | "commands_changed") => return false,
+            Some(
+                "thinking_tokens" | "commands_changed" | "task_started" | "task_progress"
+                | "task_updated" | "hook_started" | "hook_progress" | "hook_response",
+            ) => return false,
             _ => {}
         },
         _ => {}
@@ -1451,7 +1624,9 @@ pub fn open_chat(
                     // shown, unless another session sent it.
                     let shown = peer_event(&ev).or_else(|| (!is_echo(&ev)).then_some(ev));
                     for mut ev in shown.into_iter().chain(delivered) {
-                        if observe(&mut sh, &ev) {
+                        let logged = observe(&mut sh, &ev);
+                        slim_logged_event(&mut ev, sh.init.as_deref());
+                        if logged {
                             push_log(&mut sh, &mut ev);
                         }
                         events.push(ev);
@@ -2184,12 +2359,14 @@ pub fn chat_snapshot_now(state: &ChatState, id: &str) -> Result<ChatSnapshot, St
 }
 
 fn snapshot(sh: &Shared) -> ChatSnapshot {
-    let first = sh.seq + 1 - sh.log.len() as u64;
-    let dropped = sh.tasks_event.as_ref().filter(|(seq, _)| *seq < first);
-    let dropped = dropped.map(|(_, ev)| ev.clone());
     ChatSnapshot {
         init: sh.init.clone(),
-        events: dropped.into_iter().chain(sh.log.iter().cloned()).collect(),
+        events: sh
+            .still_holds()
+            .into_iter()
+            .chain(&sh.log)
+            .cloned()
+            .collect(),
         busy: sh.busy,
     }
 }
@@ -2501,7 +2678,7 @@ pub async fn chat_status(
         let status = ChatStatus {
             busy: sh.busy,
             seq: sh.seq,
-            waiting: waiting_permissions(&parse_matching(sh.log.iter(), &PERMISSION_EVENTS)),
+            waiting: sh.asked(),
             last_reply: last_logged_reply(&sh.log),
         };
         Ok((status, s.history_offset))
@@ -3945,5 +4122,421 @@ mod tests {
     #[test]
     fn history_of_a_missing_transcript_is_empty() {
         assert!(read_history(Path::new("/nonexistent/x.jsonl"), None).is_empty());
+    }
+
+    #[test]
+    fn logged_events_keep_what_clients_read() {
+        let known = to_raw_value(&json!({"commands": [{"name": "x"}]})).unwrap();
+        let slim = |mut ev: Value| {
+            slim_logged_event(&mut ev, Some(&known));
+            ev
+        };
+        let init = json!({"type": "system", "subtype": "init", "cwd": "/w", "model": "m",
+            "permissionMode": "plan", "mcp_servers": [{"name": "a", "status": "connected"}],
+            "slash_commands": ["x"], "tools": ["Bash"], "session_id": "s", "uuid": "u"});
+        let kept = json!({"type": "system", "subtype": "init", "cwd": "/w", "model": "m",
+            "permissionMode": "plan", "mcp_servers": [{"name": "a", "status": "connected"}]});
+        assert_eq!(slim(init.clone()), kept);
+        let mut early = init;
+        slim_logged_event(&mut early, None);
+        assert_eq!(
+            early["slash_commands"],
+            json!(["x"]),
+            "the only list so far"
+        );
+
+        let end = |subtype: &str, error: bool| {
+            slim(
+                json!({"type": "result", "subtype": subtype, "is_error": error,
+                "result": "why", "num_turns": 3, "usage": {"input_tokens": 1}, "uuid": "u"}),
+            )
+        };
+        assert_eq!(
+            end("success", false),
+            json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 3})
+        );
+        for failed in [end("success", true), end("error_max_turns", false)] {
+            assert_eq!(failed["result"], "why");
+        }
+
+        let call =
+            json!({"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "ls"}});
+        let thought = json!({"type": "thinking", "thinking": "hm"});
+        let says = |parent: Value| {
+            slim(
+                json!({"type": "assistant", "parent_tool_use_id": parent, "request_id": "r",
+                "session_id": "s", "message": {"id": "m", "role": "assistant", "model": "m",
+                    "stop_reason": null, "content": [thought, call]}}),
+            )
+        };
+        assert_eq!(
+            says(Value::Null),
+            json!({"type": "assistant", "message": {"id": "m", "role": "assistant",
+                "content": [thought, call]}})
+        );
+        let agents = says(json!("p"));
+        assert_eq!(agents["parent_tool_use_id"], "p");
+        assert_eq!(
+            agents["message"]["content"],
+            json!([{"type": "thinking"}, call])
+        );
+
+        let result = json!([{"type": "tool_result", "tool_use_id": "t", "content": "out"}]);
+        let got = |ev: Value| slim(ev)["message"]["content"].clone();
+        let user = |parent: Value| {
+            json!({"type": "user", "parent_tool_use_id": parent,
+            "message": {"content": result}})
+        };
+        assert_eq!(got(user(Value::Null)), result);
+        assert_eq!(
+            got(user(json!("p"))),
+            json!([{"type": "tool_result", "tool_use_id": "t"}])
+        );
+        let synthetic =
+            json!({"type": "user", "isSynthetic": true, "message": {"content": "a skill"}});
+        assert_eq!(got(synthetic.clone()), "");
+        let mut replay = synthetic;
+        replay["isReplay"] = json!(true);
+        assert_eq!(got(replay), "a skill");
+
+        for own in [
+            json!({"type": "mandor_user", "uuid": "u", "text": "hi", "at": 1}),
+            json!({"type": "control_request", "request_id": "r", "uuid": "u"}),
+            json!({"type": "system", "subtype": "status", "uuid": "u"}),
+        ] {
+            assert_eq!(slim(own.clone()), own);
+        }
+    }
+
+    #[test]
+    fn the_log_is_limited_in_size_and_keeps_open_questions_and_tasks() {
+        let mut sh = Shared::default();
+        let tell = |sh: &mut Shared, mut ev: Value| {
+            if observe(sh, &ev) {
+                push_log(sh, &mut ev);
+            }
+        };
+        let ask = |id: &str| {
+            json!({"type": "control_request", "request_id": id,
+                "request": {"subtype": "can_use_tool", "tool_name": "Bash"}})
+        };
+        tell(&mut sh, ask("open"));
+        tell(&mut sh, ask("answered"));
+        tell(
+            &mut sh,
+            json!({"type": "system", "subtype": "background_tasks_changed",
+            "tasks": [{"description": "dev server"}]}),
+        );
+        tell(&mut sh, ask("later"));
+        tell(
+            &mut sh,
+            json!({"type": "mandor_resolved", "request_id": "answered", "behavior": "allow"}),
+        );
+        let big = json!({"type": "assistant", "message": {"content": "x".repeat(1 << 20)}});
+        for _ in 0..20 {
+            tell(&mut sh, big.clone());
+        }
+        let held: usize = sh.log.iter().map(|ev| ev.get().len()).sum();
+        assert!(
+            held <= LOG_BYTES + 6 * 200 && sh.log.len() == 7,
+            "{}",
+            sh.log.len()
+        );
+        assert_eq!(sh.asked(), ["open", "later"]);
+
+        let events = sent(&sh);
+        let seqs: Vec<_> = events
+            .iter()
+            .map(|ev| ev["seq"].as_u64().unwrap())
+            .collect();
+        assert_eq!(
+            seqs[..4],
+            [1, 3, 4, 19],
+            "in order, without the one answered"
+        );
+        assert!(seqs.is_sorted());
+
+        tell(
+            &mut sh,
+            json!({"type": "mandor_resolved", "request_id": "open", "behavior": "allow"}),
+        );
+        assert_eq!(sh.asked(), ["later"]);
+        for _ in 0..20 {
+            tell(&mut sh, big.clone());
+        }
+        assert_eq!(sh.asked(), ["later"], "the answer was dropped too");
+    }
+
+    /// The events a client gets that opens the session now.
+    fn sent(sh: &Shared) -> Vec<Value> {
+        let events = snapshot(sh).events;
+        let parse = |ev: &Arc<RawValue>| serde_json::from_str(ev.get()).unwrap();
+        events.iter().map(parse).collect()
+    }
+
+    #[test]
+    fn one_huge_event_does_not_drive_out_the_others() {
+        let mut sh = Shared::default();
+        let small = json!({"type": "assistant", "message": {"content": "small"}});
+        for _ in 0..50 {
+            push_log(&mut sh, &mut small.clone());
+        }
+        let picture = "x".repeat(LOG_BYTES + 1);
+        push_log(
+            &mut sh,
+            &mut json!({"type": "mandor_user", "text": "", "images": [picture]}),
+        );
+        push_log(&mut sh, &mut small.clone());
+        assert_eq!(sh.log.len(), 52);
+        for _ in 0..20 {
+            push_log(
+                &mut sh,
+                &mut json!({"type": "assistant", "message": picture}),
+            );
+        }
+        assert_eq!((sh.log.len(), sh.log_bytes), (7, 7 * EVENT_BYTES));
+        push_log(&mut sh, &mut small.clone());
+        assert_eq!(sh.log.len(), 7);
+    }
+
+    #[test]
+    fn what_still_holds_outlives_the_log() {
+        let mut sh = Shared::default();
+        let reply = |body: Value| {
+            json!({"type": "control_response", "response": {
+            "request_id": "r", "subtype": "success", "response": body}})
+        };
+        let message = |n: u64| json!({"type": "mandor_user", "queued": n, "uuid": format!("u{n}"), "text": "wait"});
+        let status = |more: Value| {
+            let mut ev = json!({"type": "system", "subtype": "status"});
+            ev.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            ev
+        };
+        let before = [
+            json!({"type": "mandor_user", "text": "first"}),
+            json!({"type": "mandor_user", "text": "last"}),
+            json!({"type": "system", "subtype": "init", "model": "old"}),
+            json!({"type": "system", "subtype": "init", "model": "new"}),
+            status(json!({"permissionMode": "plan", "status": "compacting"})),
+            status(json!({"status": null})),
+            reply(json!({"applied": {"effort": "high"}})),
+            reply(json!({"contextUsage": {"percentage": 40}})),
+            reply(json!({"mcpServers": [{"name": "a"}]})),
+            message(1),
+            message(2),
+            message(3),
+            message(4),
+            json!({"type": "mandor_delivered", "ids": [1]}),
+            reply(json!({"cancelled": true, "message_uuid": "u2"})),
+        ];
+        let kept: Vec<Value> = [1, 3, 4, 5, 6, 7, 8, 11, 12]
+            .iter()
+            .map(|i| before[*i].clone())
+            .collect();
+        for mut ev in before {
+            push_log(&mut sh, &mut ev);
+        }
+        for _ in 0..LOG_CAP - 1 {
+            push_log(&mut sh, &mut json!({"type": "x"}));
+        }
+        // Its message stays, as this is where it comes in.
+        push_log(
+            &mut sh,
+            &mut json!({"type": "mandor_delivered", "ids": [3]}),
+        );
+        let all = sent(&sh);
+        let seqs: Vec<_> = all.iter().map(|ev| ev["seq"].as_u64().unwrap()).collect();
+        assert!(seqs.is_sorted_by(|a, b| a < b), "a client skips the rest");
+        let dropped = all[..all.len() - LOG_CAP].iter().cloned().map(|mut ev| {
+            let fields = ev.as_object_mut().unwrap();
+            fields.retain(|k, _| k != "seq" && k != "at");
+            ev
+        });
+        assert_eq!(dropped.collect::<Vec<_>>(), kept);
+        for _ in 0..LOG_CAP {
+            push_log(&mut sh, &mut json!({"type": "x"}));
+        }
+        let queued: Vec<_> = sent(&sh)
+            .iter()
+            .filter_map(|ev| ev["queued"].as_u64())
+            .collect();
+        assert_eq!(queued, [4]);
+    }
+
+    #[test]
+    fn history_leaves_room_for_the_log_of_a_running_session() {
+        let line = json!({"type": "assistant", "message": {"content": "x".repeat(1 << 19)}});
+        let path = transcript("room.jsonl", &vec![line; 30]);
+        let size = |until| read_history(&path, until).len();
+        assert_eq!(size(Some(u64::MAX)), 3);
+        assert_eq!(size(None), 17);
+        let huge = json!({"type": "user", "message": {"content": "x".repeat(OPENED_BYTES)}});
+        let small = json!({"type": "user", "message": {"content": "hi"}});
+        let path = transcript("huge.jsonl", &[small.clone(), huge, small]);
+        assert_eq!(read_history(&path, Some(u64::MAX)).len(), 3);
+    }
+
+    /// Letters that don't repeat, as compression would make nothing of those that do.
+    fn words(seed: &mut u64, length: usize) -> String {
+        let mut out = String::with_capacity(length + 12);
+        while out.len() < length {
+            *seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let word = *seed >> 40;
+            out.push_str(
+                [
+                    "the ", "let ", "value ", "self.", "return ", "// ", "\n    ", "fn ",
+                ][(word & 7) as usize],
+            );
+            out.extend(
+                (0..2 + (word >> 3 & 7)).map(|i| (b'a' + (word >> (6 + i * 2)) as u8 % 26) as char),
+            );
+            out.push(' ');
+        }
+        out.truncate(length);
+        out
+    }
+
+    /// The transcript and the events of a made-up session of more than a day, as claude writes them.
+    fn long_session() -> (Vec<Value>, Vec<Value>) {
+        let mut seed = 7;
+        let seed = &mut seed;
+        let ids = |ev: &mut Value| {
+            ev["session_id"] = json!("5f0c1a52-7f3e-4b57-9d57-0a8f5c1f2b11");
+            ev["uuid"] = json!(new_uuid());
+        };
+        let says = |n: usize, parent: Option<&str>, block: Value| {
+            let mut ev = json!({"type": "assistant", "parent_tool_use_id": parent,
+                "request_id": format!("req_{n:024}"),
+                "message": {"id": format!("msg_{n:024}"), "type": "message", "role": "assistant",
+                    "model": "claude-opus-5-6", "stop_reason": null, "stop_sequence": null,
+                    "stop_details": null, "context_management": null,
+                    "usage": {"input_tokens": 1, "output_tokens": 2}, "content": [block]}});
+            ids(&mut ev);
+            ev
+        };
+        let result = |id: &str, parent: Option<&str>, text: String| {
+            let mut ev = json!({"type": "user", "parent_tool_use_id": parent,
+                "timestamp": "2026-11-30T09:15:00.000Z", "tool_use_result": {"stdout": text},
+                "message": {"role": "user", "content": [{"type": "tool_result",
+                    "tool_use_id": id, "is_error": false, "content": text}]}});
+            ids(&mut ev);
+            ev
+        };
+        let history = (0..300).flat_map(|n| {
+            let id = format!("toolu_h{n:022}");
+            let call = json!({"type": "tool_use", "id": id, "name": "Bash",
+                "input": {"command": words(seed, 300), "description": words(seed, 40)}});
+            [says(n, None, call), result(&id, None, words(seed, 1900))]
+        });
+        let history = history.map(|mut ev| {
+            ev["timestamp"] = json!("2026-11-30T09:15:00.000Z");
+            ev
+        });
+        let history = history.collect();
+        let list = |seed: &mut u64, n: usize, length| -> Vec<_> {
+            (0..n).map(|_| words(seed, length)).collect()
+        };
+        let servers: Vec<_> = (0..20)
+            .map(|n| json!({"name": format!("server {n}"), "status": "connected"}))
+            .collect();
+        let mut init = json!({"type": "system", "subtype": "init", "cwd": "/w",
+            "model": "claude-opus-5-6", "permissionMode": "auto", "mcp_servers": servers,
+            "tools": list(seed, 260, 44), "slash_commands": list(seed, 90, 22),
+            "skills": list(seed, 90, 22), "agents": list(seed, 10, 20), "plugins": list(seed, 10, 80)});
+        let mut events = Vec::new();
+        for turn in 0..146 {
+            events.push(json!({"type": "mandor_user", "text": words(seed, 200),
+                "images": [format!("data:image/jpeg;base64,{}", words(seed, 5500))]}));
+            ids(&mut init);
+            events.push(init.clone());
+            let agent = format!("toolu_a{turn:022}");
+            for n in 0..14 {
+                let id = format!("toolu_{:024}", turn * 100 + n);
+                // One turn in five has an agent do part of the work.
+                let in_agent = (turn % 5 == 0 && n > 4).then_some(agent.as_str());
+                let block = match n {
+                    4 => json!({"type": "tool_use", "id": agent, "name": "Agent",
+                        "input": {"description": "look", "prompt": words(seed, 900)}}),
+                    _ if n % 4 == 1 => {
+                        json!({"type": "tool_use", "id": id, "name": "Edit", "input": {
+                        "file_path": "/w/src/a.rs", "old_string": words(seed, 500),
+                        "new_string": words(seed, 700)}})
+                    }
+                    _ => json!({"type": "tool_use", "id": id, "name": "Bash",
+                        "input": {"command": words(seed, 250)}}),
+                };
+                events.push(says(turn * 100 + n, in_agent, block));
+                let length = [300, 600, 2100, 2900][n % 4];
+                if n != 4 {
+                    events.push(result(&id, in_agent, words(seed, length)));
+                }
+            }
+            events.push(result(&agent, None, words(seed, 1500)));
+            for n in 0..2 {
+                let text = json!({"type": "text", "text": words(seed, 900)});
+                events.push(says(turn * 100 + 50 + n, None, text));
+            }
+            let mut end = json!({"type": "result", "subtype": "success", "is_error": false,
+                "result": words(seed, 1500), "duration_ms": 81234, "num_turns": 9,
+                "total_cost_usd": 1.25, "permission_denials": [],
+                "usage": {"input_tokens": 1, "iterations": [], "detail": words(seed, 900)},
+                "modelUsage": {"claude-opus-5-6": {"detail": words(seed, 900)}}});
+            ids(&mut end);
+            events.push(end);
+        }
+        (history, events)
+    }
+
+    #[test]
+    fn a_long_session_is_sent_much_smaller() {
+        let (history, events) = long_session();
+        let path = transcript("long.jsonl", &history);
+        let init = json!({"commands": [{"name": "review", "description": "Look"}]});
+        let mut whole = Vec::new();
+        let mut sh = Shared {
+            init: Some(to_raw_value(&init).unwrap().into()),
+            ..Default::default()
+        };
+        let mut logging = Duration::ZERO;
+        for ev in events {
+            let mut ev = trim_event(ev);
+            let mut before = ev.clone();
+            before["seq"] = json!(whole.len() + 1);
+            before["at"] = json!(now_ms());
+            whole.push(before);
+            if observe(&mut sh, &ev) {
+                let began = Instant::now();
+                slim_logged_event(&mut ev, sh.init.as_deref());
+                push_log(&mut sh, &mut ev);
+                logging += began.elapsed();
+            }
+        }
+        let opened = |history: Vec<Value>, events: Value| {
+            json!({"history": history, "unsent": [],
+                "snapshot": {"init": init, "events": events, "busy": false}})
+            .to_string()
+        };
+        let old: Vec<_> = history
+            .iter()
+            .map(|h| trim_event(json!({"type": h["type"], "timestamp": h["timestamp"], "message": h["message"]})))
+            .collect();
+        let before = opened(old, json!(whole));
+        let now = serde_json::to_value(snapshot(&sh).events).unwrap();
+        let now = opened(read_history(&path, Some(u64::MAX)), now);
+        if let Ok(folder) = std::env::var("MANDOR_LONG_SESSION") {
+            std::fs::write(format!("{folder}/before.json"), &before).unwrap();
+            std::fs::write(format!("{folder}/now.json"), &now).unwrap();
+        }
+        println!(
+            "{} events, logged in {logging:?}, {} bytes, now {}",
+            whole.len(),
+            before.len(),
+            now.len()
+        );
+        assert!(now.len() * 5 <= before.len() * 3);
     }
 }
