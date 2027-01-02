@@ -38,6 +38,8 @@ pub struct Registration {
     wanted: bool,
     /// Where computers send them, as `push_subscribe` takes it.
     subscription: Option<Value>,
+    /// What the phone calls itself.
+    device: Option<String>,
     /// Why it ended by itself.
     trouble: Option<String>,
     /// Tells one time from the next with the same reason.
@@ -68,8 +70,8 @@ impl Registration {
     }
 }
 
-async fn subscribe(api: &Api, subscription: Value) -> anyhow::Result<()> {
-    let args = json!({ "subscription": subscription });
+async fn subscribe(api: &Api, subscription: Value, name: Option<String>) -> anyhow::Result<()> {
+    let args = json!({ "subscription": subscription, "name": name });
     api.invoke("push_subscribe", args).await?;
     Ok(())
 }
@@ -129,8 +131,9 @@ impl App {
         let Some(to) = registered.and_then(|r| r.subscription.clone()) else {
             return;
         };
+        let name = registered.and_then(|r| r.device.clone());
         crate::task::run(async move || {
-            if let Err(e) = subscribe(&api, to).await {
+            if let Err(e) = subscribe(&api, to, name).await {
                 log::warn!("{} can't notify this phone: {e:#}", api.address());
             }
         });

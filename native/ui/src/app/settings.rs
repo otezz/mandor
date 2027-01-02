@@ -9,7 +9,7 @@ use super::{App, Msg, Shown};
 use crate::conversation::decode;
 use crate::sessions::{Machine, Place};
 use crate::settings::{
-    Line, Page, Prefs, Profile, Program, Programs, Remote, Section, parse_palette,
+    Line, Notified, Page, Prefs, Profile, Program, Programs, Remote, Section, parse_palette,
 };
 use crate::theme::DEFAULT_THEME;
 use crate::version::told;
@@ -20,6 +20,7 @@ pub enum SettingsMsg {
     /// The remote settings are saved so.
     RemoteSaved(Remote),
     Profiles(Vec<Profile>),
+    Notified(Option<Notified>),
     About {
         version: String,
         host: String,
@@ -110,7 +111,25 @@ impl App {
             let remote = remote.and_then(|r| serde_json::from_value(r).ok());
             post(SettingsMsg::Remote(remote));
         });
+        self.look_for_devices();
         self.look_for_programs();
+    }
+
+    /// Reads which devices get notifications, while the page is open.
+    pub(super) fn look_for_devices(&self) {
+        if self.settings.is_none() {
+            return;
+        }
+        self.link.work(async |link, api| {
+            let all = api.invoke("push_devices", json!({})).await.ok();
+            let all = all.and_then(|all| serde_json::from_value(all).ok());
+            link.post(Msg::Settings(SettingsMsg::Notified(all)));
+        });
+    }
+
+    /// Mandor tells when it is done, and the list is read again.
+    pub fn remove_device(&mut self, id: &str) {
+        self.act_simply(&Place::default(), "push_remove", json!({ "id": id }));
     }
 
     pub(super) fn look_for_programs(&self) {
@@ -177,6 +196,9 @@ impl App {
             page.code_shown = false;
             page.section = section;
         }
+        if section == Section::Notifications {
+            self.look_for_devices();
+        }
     }
 
     pub(super) fn settings_msg(&mut self, msg: SettingsMsg) -> bool {
@@ -201,6 +223,7 @@ impl App {
                 page.take_remote(Some(remote));
             }
             SettingsMsg::Profiles(profiles) => page.profiles = profiles,
+            SettingsMsg::Notified(all) => page.notified = all,
             SettingsMsg::About { version, host } => (page.version, page.host) = (version, host),
             SettingsMsg::AtLogin(starts) => page.at_login = starts,
             SettingsMsg::OnBoot(starts) => page.on_boot = starts,

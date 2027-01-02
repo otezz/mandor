@@ -131,6 +131,7 @@ object Push {
             .put("allowed", allowed())
             .put("wanted", kept.contains("token"))
             .putOpt("subscription", subscription)
+            .put("device", Build.MODEL)
             .putOpt("trouble", kept.getString("trouble", null))
             .put("troubleAt", kept.getLong("troubleAt", 0))
             .toString()

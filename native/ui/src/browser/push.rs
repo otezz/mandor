@@ -13,7 +13,7 @@ use web_sys::{
 };
 
 use crate::api::Api;
-use crate::app::Push;
+use crate::app::{Push, browser_name};
 
 fn failed(e: JsValue) -> anyhow::Error {
     let words = e.dyn_ref::<js_sys::Error>().map(|e| e.message().into());
@@ -61,7 +61,8 @@ async fn subscription(r: &ServiceWorkerRegistration) -> Result<Option<PushSubscr
 async fn tell_mandor(api: &Api, subscription: &PushSubscription) -> Result<()> {
     let words = JSON::stringify(subscription).map_err(failed)?;
     let subscription: Value = serde_json::from_str(&String::from(words))?;
-    let args = json!({ "subscription": subscription });
+    let agent = window()?.navigator().user_agent().unwrap_or_default();
+    let args = json!({ "subscription": subscription, "name": browser_name(&agent) });
     api.invoke("push_subscribe", args).await?;
     Ok(())
 }

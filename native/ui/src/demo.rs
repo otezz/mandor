@@ -11,7 +11,7 @@ use crate::sessions::{
     CutOff, Group, Heading, LimitStop, Machine, Place, PullRequest, Section, Session, SessionList,
     SessionRef,
 };
-use crate::settings::{self, Profile, Program, Programs, Remote};
+use crate::settings::{self, Device, Notified, Paused, Profile, Program, Programs, Remote};
 use crate::start::{Earlier, Folder};
 use crate::terminal::Terminal;
 use crate::version::Built;
@@ -679,6 +679,7 @@ pub fn settings(section: settings::Section) -> App {
         number: Some("519"),
     };
     app.open_settings();
+    let now = app.now_ms();
     let page = app.settings.as_mut().unwrap();
     page.section = section;
     page.take_remote(Some(Remote {
@@ -693,6 +694,29 @@ pub fn settings(section: settings::Section) -> App {
         id: "p1".into(),
         name: "Personal".into(),
     }];
+    let ago = |minutes: u64| Some(now - minutes * 60_000);
+    page.notified = Some(Notified {
+        devices: vec![
+            Device {
+                id: "phone".into(),
+                name: Some("Pixel 9".into()),
+                service: "push.example.com".into(),
+                added: ago(9 * 24 * 60),
+                seen: ago(12),
+                sent: ago(95),
+            },
+            Device {
+                id: "old".into(),
+                service: "push.example.com".into(),
+                sent: ago(3 * 24 * 60),
+                ..Device::default()
+            },
+        ],
+        paused: vec![Paused {
+            service: "push.example.com".into(),
+            until: now + 150 * 60_000,
+        }],
+    });
     page.at_login = Some(false);
     page.on_boot = Some(true);
     page.version = "0.13.0, build 524".into();

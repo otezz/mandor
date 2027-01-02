@@ -178,6 +178,9 @@ const SCENES: &[Scene] = &[
     ("settings-remote", |a| {
         replace(a, demo::settings(Section::Remote))
     }),
+    ("settings-notifications", |a| {
+        replace(a, demo::settings(Section::Notifications));
+    }),
     ("settings-groups", |a| {
         replace(a, demo::settings(Section::Groups));
     }),

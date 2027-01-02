@@ -11,9 +11,10 @@ use crate::app::{
 use crate::components::icons::{BACK, CLOSE, CODE, TERMINAL};
 use crate::components::*;
 use crate::sessions::Place;
-use crate::settings::{Line, Page, Program, Remote, SECTIONS, Section};
+use crate::settings::{Line, Notified, Page, Program, Remote, SECTIONS, Section};
 use crate::start::{MODELS, folder_name};
 use crate::style::Ui;
+use crate::when::clock_text;
 
 const HOURS: (f64, f64) = (1.0, 168.0);
 const POINTS: (f64, f64) = (6.0, 24.0);
@@ -56,7 +57,7 @@ fn rows(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
         Section::General | Section::Computers => general(app, ui, page),
         Section::Appearance => appearance(app, ui, page),
         Section::Sessions => sessions(app, ui),
-        Section::Notifications => notifications(app, ui),
+        Section::Notifications => notifications(app, ui, page),
         Section::Groups => groups(app, ui),
         Section::Profiles => profiles(ui, page),
         Section::Machines => machines(app, ui, page),
@@ -441,7 +442,7 @@ fn notify(ui: &Ui, push: Push, set: fn(&mut App, bool)) -> El {
     setting_row(ui, name, push.about(), switch)
 }
 
-fn notifications(app: &App, ui: &Ui) -> Vec<El> {
+fn notifications(app: &App, ui: &Ui, page: &Page) -> Vec<El> {
     let sound = app.prefs.string(BELL_FILE);
     let file_name = |path: &str| match path {
         "" => "The one that comes with Mandor.".to_owned(),
@@ -476,7 +477,7 @@ fn notifications(app: &App, ui: &Ui) -> Vec<El> {
             ui,
             "notifyTurnDone",
             "Also when a turn finishes",
-            "Not only when Claude asks something.",
+            "Not only when Claude asks something. Phones get it a minute later, unless the session goes on.",
         ),
         flag(
             app,
@@ -502,7 +503,50 @@ fn notifications(app: &App, ui: &Ui) -> Vec<El> {
         ),
         setting_row(ui, "Sound", &file_name(sound), setting_buttons(buttons)),
     ];
-    here.into_iter().chain(rows).collect()
+    let paused = page.notified.iter().flat_map(|n| &n.paused);
+    let paused = paused.filter(|p| p.until > app.now_ms()).map(|p| {
+        let name = format!("{} takes no more notifications", p.service);
+        let about = format!(
+            "Until {}. Questions that are still open then are sent after that.",
+            clock_text(p.until, app.now_ms())
+        );
+        setting_row(ui, &name, &about, nothing()).key(format!("paused-{}", p.service))
+    });
+    let devices = page.notified.iter().flat_map(|n| devices(app, ui, n));
+    let rows = here.into_iter().chain(rows);
+    paused.chain(rows).chain(devices).collect()
+}
+
+/// The phones and browsers that are notified.
+fn devices(app: &App, ui: &Ui, all: &Notified) -> Vec<El> {
+    let about = match all.devices.is_empty() {
+        true => "None yet. A phone is added when you turn notifications on in its own app.",
+        false => "One that you remove comes back when its app connects, unless it is off there.",
+    };
+    let mut rows = vec![
+        setting_head(ui, "Notified devices"),
+        dialog_text(ui, about).key("about-devices"),
+    ];
+    rows.extend(all.devices.iter().map(|d| {
+        let at = |what: &str, at: Option<u64>| {
+            at.map(|at| format!("{what} {}", clock_text(at, app.now_ms())))
+        };
+        let lines = [
+            Some(d.service.clone()),
+            at("Added", d.added),
+            at("Last connected", d.seen),
+            at("Last notified", d.sent),
+        ];
+        let lines: Vec<_> = lines.into_iter().flatten().collect();
+        let id = d.id.clone();
+        let remove = act(ui, &format!("remove-device-{id}"), "Remove", move |a| {
+            a.remove_device(&id);
+        });
+        let name = d.name.as_deref().unwrap_or("Unknown device");
+        setting_row(ui, name, &lines.join("\n"), setting_buttons([remove]))
+            .key(format!("device-{}", d.id))
+    }));
+    rows
 }
 
 fn groups(app: &App, ui: &Ui) -> Vec<El> {

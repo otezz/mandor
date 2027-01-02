@@ -98,6 +98,34 @@ pub struct Remote {
     pub token: bool,
 }
 
+/// Who gets notifications, and the services that take none now.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Notified {
+    pub devices: Vec<Device>,
+    pub paused: Vec<Paused>,
+}
+
+/// Times are in ms since 1970, and missing for what an older Mandor didn't keep.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Device {
+    pub id: String,
+    pub name: Option<String>,
+    /// The host that brings them to it.
+    pub service: String,
+    pub added: Option<u64>,
+    pub seen: Option<u64>,
+    pub sent: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Paused {
+    pub service: String,
+    pub until: u64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Profile {
@@ -197,6 +225,8 @@ pub struct Page {
     pub profiles: Vec<Profile>,
     /// As it is saved; `None` when this Mandor can't tell.
     pub remote: Option<Remote>,
+    /// `None` when this Mandor can't tell.
+    pub notified: Option<Notified>,
     pub port: TextEdit,
     pub token: TextEdit,
     /// It was changed, and Mandor has to restart for it.

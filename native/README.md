@@ -128,6 +128,7 @@ Its API is listed in `docs/api-index.md` in its own repository.
   phone"): an app such as ntfy receives them and passes them on (UnifiedPush), encrypted by Mandor
   for this phone alone. Pressing one opens its session, and the session on screen makes none. Not on
   an iPhone, as that needs a paid Apple account.
+- [x] The devices that get notifications, which of their services takes none now, and until when
 - [x] Notifications: Mandor sends them, and holds them back while this window has the focus. The
       window plays the bell; the sound can be chosen and tried. On Linux, pressing one opens its
       session in this window, which comes to the front where the desktop lets it

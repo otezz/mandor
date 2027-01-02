@@ -142,6 +142,31 @@ fn every_section_fits_a_small_window() {
 }
 
 #[test]
+fn the_devices_that_get_notifications_are_listed() {
+    let listed = || demo::settings(Section::Notifications);
+    for size in [(1240.0, 1600.0), (400.0, 3000.0)] {
+        let rt = window(listed(), size);
+        assert_eq!(keys(&rt, "device-"), ["phone", "old"]);
+        assert_eq!(keys(&rt, "remove-device-"), ["phone", "old"]);
+        assert_eq!(keys(&rt, "paused-"), ["push.example.com"]);
+
+        let mut app = listed();
+        let all = app.settings.as_mut().unwrap().notified.as_mut().unwrap();
+        all.paused[0].until = 1;
+        all.devices.clear();
+        let rt = window(app, size);
+        assert!(keys(&rt, "paused-").is_empty(), "it is over");
+        assert!(rt.find("about-devices").is_some());
+
+        let mut older = listed();
+        older.settings.as_mut().unwrap().notified = None;
+        let rt = window(older, size);
+        assert!(rt.find("about-devices").is_none(), "it can't tell");
+        assert!(rt.find("set-notifications").is_some());
+    }
+}
+
+#[test]
 fn a_machine_is_added_and_changed_in_the_same_form() {
     let mut rt = at(Section::Machines);
     click(&mut rt, "add-machine");

@@ -61,6 +61,37 @@ impl Push {
     }
 }
 
+/// "Firefox on Android", from what a browser tells of itself.
+#[cfg(any(target_arch = "wasm32", test))]
+pub fn browser_name(agent: &str) -> String {
+    // Most say that they are several: the first that fits is the one.
+    let first = |known: &[(&str, &'static str)]| {
+        let found = known.iter().find(|(sign, _)| agent.contains(sign));
+        found.map(|(_, name)| *name)
+    };
+    let browser = first(&[
+        ("Edg", "Edge"),
+        ("OPR/", "Opera"),
+        ("SamsungBrowser/", "Samsung Internet"),
+        ("Firefox/", "Firefox"),
+        ("FxiOS/", "Firefox"),
+        ("CriOS/", "Chrome"),
+        ("Chrome/", "Chrome"),
+        ("Safari/", "Safari"),
+        ("AppleWebKit/", "Safari"),
+    ]);
+    let system = first(&[
+        ("iPhone", "iPhone"),
+        ("iPad", "iPad"),
+        ("Android", "Android"),
+        ("Windows", "Windows"),
+        ("Macintosh", "Mac"),
+        ("Linux", "Linux"),
+    ]);
+    let browser = browser.unwrap_or("Browser");
+    system.map_or_else(|| browser.to_owned(), |on| format!("{browser} on {on}"))
+}
+
 /// A change of `Push`, or why it can't be made.
 type Changed = anyhow::Result<Push>;
 
@@ -228,6 +259,39 @@ impl App {
             // may still read those of other computers.
             None if self.phone || machine.is_some() => self.told = Some(id),
             None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_browser_is_named_with_what_it_runs_on() {
+        let webkit = "AppleWebKit/605.1.15 (KHTML, like Gecko)";
+        for (agent, name) in [
+            (
+                "Mozilla/5.0 (Android 16; Mobile; rv:146.0) Gecko/146.0 Firefox/146.0".to_owned(),
+                "Firefox on Android",
+            ),
+            (
+                format!("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) {webkit}"),
+                "Safari on iPhone",
+            ),
+            (
+                format!("Mozilla/5.0 (X11; Linux x86_64) {webkit} Chrome/143.0 Safari/537.36"),
+                "Chrome on Linux",
+            ),
+            (
+                format!(
+                    "Mozilla/5.0 (Windows NT 10.0) {webkit} Chrome/143.0 Safari/537.36 Edg/143"
+                ),
+                "Edge on Windows",
+            ),
+            (String::new(), "Browser"),
+        ] {
+            assert_eq!(browser_name(&agent), name);
         }
     }
 }

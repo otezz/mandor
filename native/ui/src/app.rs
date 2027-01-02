@@ -73,6 +73,8 @@ pub use menus::{Context, Dialog, From, Part, Target, Worktree};
 pub use naming::{Joins, NAME, NAME_HERE};
 pub use only::Only;
 pub use page::Push;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use page::browser_name;
 pub use scan::{Found, Scanner, is_mandors};
 use settings::SettingsMsg;
 pub use settings::{Confirm, GroupEdit};
@@ -805,6 +807,10 @@ impl App {
             "restart-when-idle" if machine.is_none() => {
                 let on = p["on"].as_bool();
                 std::mem::replace(&mut self.when_idle, on) != on
+            }
+            "push-changed" if machine.is_none() => {
+                self.look_for_devices();
+                false
             }
             "machines-changed" if machine.is_none() => {
                 self.load_machines();
