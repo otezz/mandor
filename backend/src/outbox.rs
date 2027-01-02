@@ -82,10 +82,36 @@ struct Queue {
     /// One for each device, oldest first.
     kept: Vec<Kept>,
     wake: Option<u64>,
+    /// Somebody sends the kept ones, and looks again afterwards.
+    resending: bool,
 }
 
 #[derive(Default)]
 pub struct Outbox(Mutex<Queue>);
+
+/// The only one who may take what is kept, until it is dropped.
+pub struct Resending<'a>(&'a Outbox);
+
+impl Resending<'_> {
+    /// The newest of those whose service may take notifications again, with where it goes.
+    pub fn take_kept(&self, now: u64) -> Option<(Message, Vec<String>)> {
+        let mut q = self.0.queue();
+        let ready = |k: &Kept| !ahead(k.until, now, crate::push::LONGEST_PAUSE);
+        let message = q.kept.iter().rfind(|k| ready(k))?.message.clone();
+        let to = q
+            .kept
+            .extract_if(.., |k| ready(k) && k.message == message)
+            .map(|k| k.endpoint)
+            .collect();
+        Some((message, to))
+    }
+}
+
+impl Drop for Resending<'_> {
+    fn drop(&mut self) {
+        self.0.queue().resending = false;
+    }
+}
 
 impl Outbox {
     fn queue(&self) -> MutexGuard<'_, Queue> {
@@ -157,29 +183,23 @@ impl Outbox {
         }
     }
 
-    /// The newest of those whose service may take notifications again, with where it goes.
-    pub fn take_kept(&self, now: u64) -> Option<(Message, Vec<String>)> {
-        let mut q = self.queue();
-        let ready = |k: &Kept| !ahead(k.until, now, crate::push::LONGEST_PAUSE);
-        let message = q.kept.iter().rfind(|k| ready(k))?.message.clone();
-        let to = q
-            .kept
-            .extract_if(.., |k| ready(k) && k.message == message)
-            .map(|k| k.endpoint)
-            .collect();
-        Some((message, to))
-    }
-
     /// The device doesn't want them any more.
     pub fn forget_device(&self, endpoint: &str) {
         self.queue().kept.retain(|k| k.endpoint != endpoint);
+    }
+
+    /// `None` while somebody else does it.
+    pub fn resend(&self) -> Option<Resending<'_>> {
+        let before = std::mem::replace(&mut self.queue().resending, true);
+        (!before).then(|| Resending(self))
     }
 
     /// When to look again, if nothing else will by then.
     pub fn wake_at(&self) -> Option<u64> {
         let mut q = self.queue();
         let held = q.held.iter().map(|m| m.at + HOLD);
-        let next = held.chain(q.kept.iter().map(|k| k.until)).min()?;
+        let kept = q.kept.iter().filter(|_| !q.resending).map(|k| k.until);
+        let next = held.chain(kept).min()?;
         if q.wake.is_some_and(|w| w <= next) {
             return None;
         }
@@ -252,6 +272,10 @@ mod tests {
         all.iter().map(|m| m.title.as_str()).collect()
     }
 
+    fn take_kept(out: &Outbox, now: u64) -> Option<(Message, Vec<String>)> {
+        out.resend().unwrap().take_kept(now)
+    }
+
     fn refused(endpoint: &str, until: u64) -> Vec<(String, u64)> {
         vec![(endpoint.into(), until)]
     }
@@ -295,7 +319,7 @@ mod tests {
         out.keep(&asks("b", T), refused("x", T + 1000));
         let before = T - 3 * crate::push::LONGEST_PAUSE;
         assert_eq!(out.take_finished(before).len(), 1);
-        assert!(out.take_kept(before).is_some());
+        assert!(take_kept(&out, before).is_some());
     }
 
     #[test]
@@ -330,12 +354,12 @@ mod tests {
         out.keep(&asks("b", T + 1), refused("x", T + 1000));
         out.keep(&asks("a", T + 2), refused("x", T + 1000));
         out.keep(&asks("c", T + 3), refused("y", T + 9000));
-        assert_eq!(out.take_kept(T + 999), None);
-        let (first, to) = out.take_kept(T + 1000).unwrap();
+        assert_eq!(take_kept(&out, T + 999), None);
+        let (first, to) = take_kept(&out, T + 1000).unwrap();
         assert_eq!((first.at, to), (T + 2, vec!["x".to_owned()]));
-        assert_eq!(out.take_kept(T + 1000).unwrap().0.title, "B");
-        assert_eq!(out.take_kept(T + 1000), None, "the other service's waits");
-        assert_eq!(out.take_kept(T + 9000).unwrap().0.title, "C");
+        assert_eq!(take_kept(&out, T + 1000).unwrap().0.title, "B");
+        assert_eq!(take_kept(&out, T + 1000), None, "the other service's waits");
+        assert_eq!(take_kept(&out, T + 9000).unwrap().0.title, "C");
     }
 
     #[test]
@@ -343,8 +367,8 @@ mod tests {
         let out = Outbox::default();
         out.keep(&asks("a", T + 5), refused("x", T));
         out.keep(&asks("a", T), refused("x", T));
-        assert_eq!(out.take_kept(T).unwrap().0.at, T + 5);
-        assert_eq!(out.take_kept(T), None);
+        assert_eq!(take_kept(&out, T).unwrap().0.at, T + 5);
+        assert_eq!(take_kept(&out, T), None);
     }
 
     #[test]
@@ -356,7 +380,7 @@ mod tests {
         }
         out.keep(&asks("other", T), refused("y", T));
         let mut left = Vec::new();
-        while let Some((m, to)) = out.take_kept(T) {
+        while let Some((m, to)) = take_kept(&out, T) {
             left.extend(to.contains(&"x".to_owned()).then_some(m.at - T));
         }
         assert_eq!(left.len(), MOST_KEPT);
@@ -369,7 +393,7 @@ mod tests {
         let both = [refused("x", T), refused("y", T)].concat();
         out.keep(&asks("a", T), both);
         out.forget_device("x");
-        assert_eq!(out.take_kept(T).unwrap().1, ["y"]);
+        assert_eq!(take_kept(&out, T).unwrap().1, ["y"]);
     }
 
     #[test]
@@ -382,7 +406,7 @@ mod tests {
             out.keep(&approval, refused("x", T));
         }
         out.works_again("a");
-        let left: Vec<_> = std::iter::from_fn(|| out.take_kept(T)).collect();
+        let left: Vec<_> = std::iter::from_fn(|| take_kept(&out, T)).collect();
         let about: Vec<_> = left.iter().map(|(m, _)| m.about.clone()).collect();
         assert_eq!(about, [About::Approval(2), About::Approval(1)]);
     }
@@ -400,5 +424,19 @@ mod tests {
         assert!(out.woke(T + HOLD));
         out.take_finished(T + HOLD);
         assert_eq!(out.wake_at(), Some(T + 500_000));
+    }
+
+    #[test]
+    fn one_at_a_time_sends_what_was_kept() {
+        let out = Outbox::default();
+        out.keep(&asks("a", T), refused("x", T));
+        let first = out.resend().unwrap();
+        assert!(out.resend().is_none());
+        assert_eq!(out.wake_at(), None, "the first looks again at its end");
+        out.hold(done("b", T));
+        assert_eq!(out.wake_at(), Some(T + HOLD));
+        drop(first);
+        assert_eq!(out.wake_at(), Some(T));
+        assert!(out.resend().is_some());
     }
 }

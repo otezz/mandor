@@ -42,7 +42,7 @@ impl Kind {
 }
 
 /// Between two that were refused before, so that they don't get refused again.
-const APART: Duration = Duration::from_secs(1);
+const APART: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 1000 });
 /// A computer that slept is late for what was due, but not more than this.
 const LONGEST_SLEEP: Duration = Duration::from_secs(300);
 
@@ -161,13 +161,19 @@ fn look(app: &App) {
     if let Some(message) = together(finished.collect()) {
         push(app, &message, None);
     }
+    let Some(kept) = outbox.resend() else {
+        return look_later(app);
+    };
+    // Those that finish meanwhile don't wait for the kept ones.
     look_later(app);
-    while let Some((message, to)) = outbox.take_kept(pushes.now()) {
+    while let Some((message, to)) = kept.take_kept(pushes.now()) {
         if let Some(message) = still_due(app, message) {
             push(app, &message, Some(&to));
             std::thread::sleep(APART);
         }
     }
+    drop(kept);
+    look_later(app);
 }
 
 /// The message as it is to be sent now, if it still matters.
@@ -329,6 +335,7 @@ mod tests {
         // No test shows anything on the user's desktop.
         settings["notifications"] = json!(false);
         let store = json!({ "settings": settings, "sessions": [session("a"), session("b"),
+            session("c"), session("d"), session("e"), session("f"),
             { "id": "quiet", "cwd": "/tmp", "muted": true }] });
         (App::with(pushes, store), time, service)
     }
@@ -444,6 +451,47 @@ mod tests {
     }
 
     #[test]
+    fn kept_ones_go_out_apart_and_hold_up_no_finished_one() {
+        let mut answers = vec!["429 Too Many Requests\r\nRetry-After: 1"];
+        answers.resize(7, TAKEN);
+        let on = json!({ "notifyTurnDone": true });
+        let (app, time, service) = mandor("apart", on, &answers);
+        let done = About::Session("f".into());
+        // Due 300 ms after the pause is over.
+        let done = Message {
+            at: T - 60_000 + 1300,
+            ..message(&app, Kind::Done, done)
+        };
+        app.state::<Outbox>().hold(done);
+        for (i, id) in (0..).zip(["a", "b", "c", "d", "e"]) {
+            time.store(T + i, Ordering::SeqCst);
+            push(
+                &app,
+                &message(&app, Kind::Question, About::News(id.into())),
+                None,
+            );
+        }
+        assert_eq!(got(&service).len(), 1, "the one that was refused");
+
+        time.store(T + 1000, Ordering::SeqCst);
+        let mut all = Vec::new();
+        while all.len() < 6 {
+            let (_, body) = service.got.recv_timeout(Duration::from_secs(10)).unwrap();
+            all.push((read(body)["title"].clone(), std::time::Instant::now()));
+            time.store(T + 1300, Ordering::SeqCst);
+        }
+        let finished = all.iter().position(|(title, _)| title == "F").unwrap();
+        assert!(finished < 5, "it waited for all that were kept");
+        all.remove(finished);
+        let titles: Vec<_> = all.iter().map(|(title, _)| title.clone()).collect();
+        assert_eq!(titles, ["E", "D", "C", "B", "A"]);
+        for two in all.windows(2) {
+            let gap = two[1].1 - two[0].1;
+            assert!(gap > APART / 2, "only {gap:?} apart");
+        }
+    }
+
+    #[test]
     fn a_removed_device_gets_nothing_more() {
         let (app, time, service) = mandor("removed", json!({}), &[REFUSED, TAKEN]);
         push(
@@ -453,7 +501,13 @@ mod tests {
         );
         forget_device(&app, &format!("{}/a", service.base)).unwrap();
         time.store(T + 60_000, Ordering::SeqCst);
-        assert_eq!(app.state::<Outbox>().take_kept(T + 60_000), None);
+        assert_eq!(
+            app.state::<Outbox>()
+                .resend()
+                .unwrap()
+                .take_kept(T + 60_000),
+            None
+        );
     }
 
     #[test]
