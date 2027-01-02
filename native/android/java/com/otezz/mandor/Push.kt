@@ -19,6 +19,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import dev.rune.RuneActivity
@@ -107,6 +108,11 @@ object Push {
 
     private val manager get() = app.getSystemService(NotificationManager::class.java)
 
+    /** As the user knows it from the phone's settings. */
+    private fun name(): String =
+        Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME)
+            ?.takeIf { it.isNotBlank() } ?: Build.MODEL
+
     private fun allowed() = manager.areNotificationsEnabled()
 
     private fun distributor(): String? {
@@ -131,7 +137,7 @@ object Push {
             .put("allowed", allowed())
             .put("wanted", kept.contains("token"))
             .putOpt("subscription", subscription)
-            .put("device", Build.MODEL)
+            .put("device", name())
             .putOpt("trouble", kept.getString("trouble", null))
             .put("troubleAt", kept.getLong("troubleAt", 0))
             .toString()
