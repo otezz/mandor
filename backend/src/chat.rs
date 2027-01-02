@@ -908,7 +908,7 @@ fn turn_done(sh: &mut Shared, result: &Value) -> Option<String> {
 
 const DONE_TEXT_MAX: usize = 140;
 
-fn clip(text: &str, max: usize) -> String {
+pub(crate) fn clip(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", &text[..i]),
         None => text.to_string(),
@@ -976,6 +976,10 @@ impl SessionRuntime for Shared {
 
     fn waiting(&mut self) -> bool {
         self.waiting
+    }
+
+    fn unanswered(&mut self) -> bool {
+        !self.asked().is_empty()
     }
 
     fn background_tasks(&self) -> usize {
@@ -3896,6 +3900,25 @@ mod tests {
                           "message": {"content": "top"}})];
         assert_eq!(last_reply(top.iter()).as_deref(), Some("top"));
         assert_eq!(last_reply([].iter()), None);
+    }
+
+    #[test]
+    fn a_question_is_open_until_it_is_answered() {
+        let mut sh = Shared::default();
+        assert!(!sh.unanswered());
+        push_log(
+            &mut sh,
+            &mut json!({"type": "control_request", "request_id": "a",
+                "request": {"subtype": "can_use_tool", "tool_name": "Bash"}}),
+        );
+        // An agent that goes on beside it answers nothing.
+        push_log(&mut sh, &mut json!({"type": "assistant", "message": {}}));
+        assert!(sh.unanswered());
+        push_log(
+            &mut sh,
+            &mut json!({"type": "mandor_resolved", "request_id": "a"}),
+        );
+        assert!(!sh.unanswered());
     }
 
     #[test]

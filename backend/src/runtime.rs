@@ -43,6 +43,8 @@ pub trait SessionRuntime: Send {
     fn ack_attention(&mut self, now: Instant);
     /// Claude is blocked on a prompt (a permission, a question) the user must answer.
     fn waiting(&mut self) -> bool;
+    /// What it last asked the user is still open.
+    fn unanswered(&mut self) -> bool;
     /// What claude started and left running; a terminal doesn't say.
     fn background_tasks(&self) -> usize {
         0
@@ -286,6 +288,11 @@ impl SessionRuntime for PtyRuntime {
         let cols = screen.size().1.get();
         screen.rows(0, cols).any(|l| l.contains("Esc to cancel"))
     }
+
+    /// Its bell doesn't tell a question from the end of a turn: both are open until looked at.
+    fn unanswered(&mut self) -> bool {
+        self.attention || self.waiting()
+    }
 }
 
 pub fn ack_attention(app: App, id: String) {
@@ -349,6 +356,9 @@ pub fn publish(app: &App) {
     // One may have opened a pull request.
     crate::pull_requests::check_soon(app, ended);
     for (id, (status, waiting, background_tasks)) in changes {
+        if status == Status::Working {
+            app.state::<crate::outbox::Outbox>().works_again(&id);
+        }
         app.emit(
             "session-status",
             SessionStatus {

@@ -84,6 +84,16 @@ fn save_to_disk_at(path: &Path, value: &Value) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
+impl StoreState {
+    /// The default profile's store.
+    pub fn holding(store: Value) -> Self {
+        let state = Self::default();
+        state.cache.lock().unwrap().insert(String::new(), store);
+        state
+    }
+}
+
 pub fn get_store(state: &StoreState, profile_id: Option<String>) -> Value {
     read(state, &profile_id.unwrap_or_default())
 }

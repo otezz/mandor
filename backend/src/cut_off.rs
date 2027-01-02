@@ -312,7 +312,7 @@ pub async fn go_on_after_start(app: &App) {
 
 fn say(app: &App, profile: &str, id: &str, words: String) {
     let profile = Some(profile.to_owned()).filter(|p| !p.is_empty());
-    crate::notifier::session_asked(app, id, profile, words);
+    crate::notifier::session_news(app, id, profile, words);
 }
 
 #[cfg(test)]

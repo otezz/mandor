@@ -355,7 +355,7 @@ fn change<T>(
 pub fn after_turn(app: &App, profile: Option<&str>, id: &str, stopped: Option<u64>) {
     if change(app, profile, id, |r| turn_ended(r, stopped)) == Ok(true) {
         let words = format!("Reached the limit again after going on {MAX_TRIES} times by itself");
-        crate::notifier::session_asked(app, id, profile.map(str::to_owned), words);
+        crate::notifier::session_news(app, id, profile.map(str::to_owned), words);
     }
 }
 
@@ -486,7 +486,7 @@ pub async fn go_on_when_reset(app: &App) {
         })
         .await;
         let words = format!("Couldn't continue after the limit reset: {e}");
-        crate::notifier::session_asked(app, &id, profile, words);
+        crate::notifier::session_news(app, &id, profile, words);
     }
 }
 

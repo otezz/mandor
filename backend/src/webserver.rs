@@ -618,6 +618,7 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
                     .map_err(|e| format!("missing/invalid field: ids ({e})"))?,
                 Some(flag(&args, "focused")),
             );
+            crate::notifier::came_back(app);
             Ok(Value::Null)
         }
         "chat_send" => {
@@ -773,15 +774,25 @@ async fn dispatch(app: &App, command: &str, args: Value) -> Result<Value, String
         "app_info" => Ok(app_info()),
         "detect_editors" => to_value(crate::programs::detect_editors().await),
         "detect_terminals" => to_value(crate::programs::detect_terminals().await),
-        "push_public_key" => Ok(json!(crate::push::push_public_key()?)),
+        "push_public_key" => Ok(json!(app.state::<crate::push::Pushes>().public_key()?)),
         "push_subscribe" => {
             let sub = serde_json::from_value(args.get("subscription").cloned().unwrap_or_default())
                 .map_err(|e| e.to_string())?;
-            crate::push::push_subscribe(sub)?;
+            let name = opt_str(&args, "name");
+            app.state::<crate::push::Pushes>().subscribe(sub, name)?;
+            app.emit("push-changed", Value::Null);
             Ok(Value::Null)
         }
         "push_unsubscribe" => {
-            crate::push::push_unsubscribe(req_str(&args, "endpoint")?)?;
+            crate::notifier::forget_device(app, &req_str(&args, "endpoint")?)?;
+            Ok(Value::Null)
+        }
+        "push_devices" => to_value(app.state::<crate::push::Pushes>().overview()?),
+        "push_remove" => {
+            let pushes = app.state::<crate::push::Pushes>();
+            if let Some(endpoint) = pushes.endpoint(&req_str(&args, "id")?)? {
+                crate::notifier::forget_device(app, &endpoint)?;
+            }
             Ok(Value::Null)
         }
         "open_session_folder" => {
@@ -911,7 +922,7 @@ async fn ws_handler(State(app): State<App>, uri: Uri, ws: WebSocketUpgrade) -> R
     ws.on_upgrade(move |socket| bridge(socket, app, client_id, streams))
 }
 
-const BRIDGED_EVENTS: [&str; 13] = [
+const BRIDGED_EVENTS: [&str; 14] = [
     "session-started",
     "session-status",
     "pty-output",
@@ -925,6 +936,7 @@ const BRIDGED_EVENTS: [&str; 13] = [
     "machines-changed",
     "restart-when-idle",
     "limits",
+    "push-changed",
 ];
 
 /// How far behind a client may fall before it is dropped. It reconnects and

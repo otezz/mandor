@@ -58,9 +58,25 @@ parts! {
     limits: crate::limits::Known,
     at_work: crate::cut_off::AtWork,
     on_the_way: crate::unsent::OnTheWay,
+    pushes: crate::push::Pushes,
+    outbox: crate::outbox::Outbox,
 }
 
 impl App {
+    /// With a store that is only in memory.
+    #[cfg(test)]
+    pub fn with(pushes: crate::push::Pushes, store: serde_json::Value) -> Self {
+        let parts = Parts {
+            pushes,
+            store: crate::store::StoreState::holding(store),
+            ..Parts::default()
+        };
+        Self(Arc::new(Inner {
+            parts,
+            ..Inner::default()
+        }))
+    }
+
     pub fn state<T: Part>(&self) -> &T {
         T::of(&self.0.parts)
     }

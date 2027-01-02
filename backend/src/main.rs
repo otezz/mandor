@@ -18,6 +18,7 @@ mod machines;
 mod mcp;
 mod notifier;
 mod older;
+mod outbox;
 mod page;
 mod programs;
 mod pty;

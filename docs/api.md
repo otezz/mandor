@@ -160,10 +160,22 @@ Mandor works out each live session's status itself and pushes changes as `sessio
 
 ### Notifications
 
-Mandor sends desktop notifications and Web Push itself (subscribe with `push_subscribe`). A push payload is `{ title, body, sessionId, kind }`; `sessionId` is null for approvals, and `kind` is `question` (a session asks something or rings its bell), `approval` or `done` (a chat turn finished). Muted sessions send nothing. Two settings (`settings_update`) change when they go out, both off by default:
+Mandor sends desktop notifications and Web Push itself. A push payload is `{ title, body, sessionId, kind }`; `sessionId` is null for approvals, and `kind` is `question` (a session asks something or rings its bell), `approval` or `done` (a chat turn finished). Muted sessions send nothing. Two settings (`settings_update`) change when they go out, both off by default:
 
 - `notifyTurnDone`: also notify when a chat turn finishes. The body is the first line of the reply, which limit was reached, or `Stopped with an error`. Not sent when the user stopped the turn, or when a question is still open.
 - `pushWhileFocused`: push to devices even while the desktop window is focused. Desktop notifications still wait until it isn't.
+
+Questions and approvals are pushed at once. A `done` push waits a minute, and isn't sent when its session works or asks something again by then, or the user is back at a client. Several that are due together go out as one: `title` is then `3 sessions finished`, `body` has their names and `sessionId` is the one that finished last.
+
+When a push service answers 429, Mandor sends it nothing until its `Retry-After` is over, or for a growing time of up to an hour when it names none, and never for longer than a day. Questions and approvals of that time are kept, the newest 20 for each device and one for each session, and sent afterwards if they are still open. `done` pushes aren't kept, and a restart of Mandor loses what is kept.
+
+- `push_public_key`: the key for the browser's `pushManager.subscribe`.
+- `push_subscribe { subscription, name? }`: `subscription` is what the browser's `toJSON()` gives. `name` is what the list of devices calls this one; leaving it out keeps the name from before. Do this on each connection, as the user may have removed the device.
+- `push_unsubscribe { endpoint }`
+- `push_devices`: `{ devices, paused }`. A device is `{ id, name, service, added, seen, sent }`: the host of its push service, and when it was added, last subscribed and was last sent something, in ms since 1970. All but `id` and `service` can be null. `paused` lists the services that take nothing now, as `{ service, until }`. The endpoints aren't told, as anybody who has one can send to it.
+- `push_remove { id }`: takes a device off the list.
+
+The event `push-changed` (without a payload) says that `push_devices` may tell something else.
 
 With the setting `messageWithoutAsking` (off by default), Mandor itself allows a chat session's request to use `mcp__mandor__send_message`, in every permission mode. Clients never see that request.
 

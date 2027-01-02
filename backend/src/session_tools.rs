@@ -1180,7 +1180,7 @@ async fn ask_approval(
         notifications,
         "Mandor needs your approval".into(),
         req.title,
-        None,
+        crate::outbox::About::Approval(id),
         crate::notifier::Kind::Approval,
     );
     matches!(
@@ -1195,6 +1195,10 @@ pub fn approval_reply(state: &Approvals, id: u64, approved: bool) {
     if let Some(p) = pending {
         let _ = p.answer.send(approved);
     }
+}
+
+pub fn is_pending(state: &Approvals, id: u64) -> bool {
+    state.pending.lock().is_ok_and(|p| p.contains_key(&id))
 }
 
 /// The approvals still waiting, for a client that opened after they were asked.
